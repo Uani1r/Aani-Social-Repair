@@ -50,6 +50,19 @@ type NotificationsModalProps = {
    * بطاقة اقتراح): التبويب والقائمة والتخطيّات والتمرير بلا جلسة جديدة.
    */
   restoreSuggestionsSession?: boolean;
+  /**
+   * إعادة فتح الشاشة على جلسة الإشعارات المحفوظة (رجوع من وجهة داخلية فُتحت
+   * من إشعار): القسم والقائمة والترتيب وموضع التمرير بلا جلب صفحة أولى.
+   */
+  restoreNotificationsSession?: boolean;
+  /** يُستدعى مرة واحدة بعد استهلاك إشارة استعادة الإشعارات. */
+  onNotificationsRestoreHandled?: () => void;
+  /**
+   * خيار هارنس الاختبار وحده: يُظهر إشعارات الرسائل/المكالمات القديمة التي
+   * تُخفيها القائمة العامة عمداً، لاختبار الرجوع من وجهتي المحادثة والمكالمة.
+   * القيمة الافتراضية false فلا يتغيّر سلوك التطبيق.
+   */
+  includeLegacyMessageCallNotifications?: boolean;
 };
 
 type NotificationEntry = NotificationItem & {
@@ -124,6 +137,45 @@ const suggestionsSessionByUser = new Map<string, SuggestionsSessionState>();
  * الرجوع من مسار الملف الشخصي يعيد الفتح حتى لو فُقد سياق المدخل.
  */
 let pendingSuggestionRestore = false;
+
+/**
+ * جلسة قائمة الإشعارات المحفوظة لكل حساب قبل الانتقال من شاشة الإشعارات إلى
+ * وجهة داخلية (ملف شخصي، منشور، تعليق، ريلز، قصة، محادثة، مكالمة): القسم
+ * المختار والقائمة بترتيبها وآخر صفحة محمّلة ومكان التمرير نفسه.
+ */
+type NotificationsSessionState = {
+  activeFilter: NotificationFilter;
+  items: NotificationEntry[];
+  scrollTop: number;
+  offset: number;
+  hasMore: boolean;
+  /** صاحب الجلسة: تمنع استعادة جلسة حساب آخر. */
+  userId: string;
+  /** رقم الجلسة: يمنع استعادة جلسة قديمة لا تطابق نية الرجوع الحالية. */
+  token: number;
+};
+
+const notificationsSessionByUser = new Map<string, NotificationsSessionState>();
+/**
+ * هل خرج المستخدم من الإشعارات نحو وجهة داخلية، وما زال الرجوع يستحق إعادة
+ * فتحها؟ احتياط لا يعتمد على بقاء history.state في WebView: الرجوع من مسار
+ * الوجهة يعيد فتح الإشعارات حتى لو فُقد سياق المدخل. مسار الوجهة يُحفظ كي لا
+ * تُستعاد الجلسة في رجوع/انتقال لا علاقة له بها، والنية مربوطة بمعرّف المستخدم
+ * ورقم الجلسة كي لا تُستعاد جلسة حساب آخر أو جلسة قديمة.
+ */
+let pendingNotificationsRestore = false;
+let pendingNotificationsRestoreTarget = '';
+let pendingNotificationsRestoreUserId = '';
+let pendingNotificationsRestoreToken = 0;
+let notificationsSessionSequence = 0;
+
+const clearPendingNotificationsRestore = () => {
+  pendingNotificationsRestore = false;
+  pendingNotificationsRestoreTarget = '';
+  pendingNotificationsRestoreUserId = '';
+  pendingNotificationsRestoreToken = 0;
+};
+
 const DEFAULT_NOTIFICATION_SETTINGS: ProfileNotificationSettings = {
   messages: true,
   followers: true,
@@ -166,8 +218,11 @@ const isStoryNotification = (item: NotificationEntry) => {
 // النصوص هنا احتياط لسجلات قديمة لا يحمل نوعها أحد الأنواع المثبتة.
 const SUPPRESSED_NOTIFICATION_PATTERNS = ['مكالمة صوتية', 'أرسل لك رسالة'];
 
-const isSuppressedLegacyNotification = (item: NotificationEntry): boolean => {
-  if (isLegacyMessageCallNotification(item.type)) return true;
+const isSuppressedLegacyNotification = (
+  item: NotificationEntry,
+  includeLegacyMessageCall = false,
+): boolean => {
+  if (!includeLegacyMessageCall && isLegacyMessageCallNotification(item.type)) return true;
   const text = `${item.content || ''}`;
   return SUPPRESSED_NOTIFICATION_PATTERNS.some(pattern => text.includes(pattern));
 };
@@ -408,13 +463,18 @@ export default function NotificationsModal({
   onOpenFollowRequestsHandled,
   onOpenFollowRequests,
   restoreSuggestionsSession = false,
+  restoreNotificationsSession = false,
+  onNotificationsRestoreHandled,
+  includeLegacyMessageCallNotifications = false,
 }: NotificationsModalProps) {
   // التمرير الافتراضي لا يعالج null، فنُطبّع القيمة هنا قبل كل استخدام
   const settings = notificationSettings ?? DEFAULT_NOTIFICATION_SETTINGS;
   // زر الرجوع (الهاتف/المتصفح) يغلق الإشعارات ويعيدك لنفس المكان.
   // في الإغلاق باستعادة السياق يُستبدل المدخل الحالي بدل دفع مدخل مكرر
   // (الرجوع من ملف شخصي فُتح من بطاقة اقتراح يعيد فتح الشاشة نفسها).
-  useOverlayBack(isOpen, onClose, { replaceHistory: restoreSuggestionsSession === true });
+  useOverlayBack(isOpen, onClose, {
+    replaceHistory: restoreSuggestionsSession === true || restoreNotificationsSession === true,
+  });
   const [path, setLocation] = useLocation();
   const [items, setItems] = useState<NotificationEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -449,8 +509,81 @@ export default function NotificationsModal({
   const restoreSuggestionsRef = useRef(false);
   const [restoreScrollTarget, setRestoreScrollTarget] = useState<number | null>(null);
 
+  // استعادة جلسة الإشعارات عند الرجوع من وجهة داخلية فُتحت من إشعار.
+  const notificationOffsetRef = useRef(0);
+  const notificationHasMoreRef = useRef(true);
+  const [restoreNotificationScroll, setRestoreNotificationScroll] = useState<number | null>(null);
+  const restoreNotificationsRef = useRef(false);
+  // هل استُهلكت إشارة الاستعادة في هذه الفتحة؟ (تمنع الاستهلاك المكرر والفتح مرتين)
+  const notificationsRestoreConsumedRef = useRef(false);
+  // رقم آخر جلسة إشعارات حُفظت، لربط نية الرجوع بها ومنع استعادة جلسة قديمة.
+  const savedNotificationsTokenRef = useRef(0);
+  // هل انتهت استعادة تمرير هذه الفتحة؟ يمنع إعادة تطبيق الموضع القديم عند
+  // أي إعادة رسم لاحقة للقائمة (وصول عناصر جديدة مثلاً).
+  const notificationsScrollRestoreFinishedRef = useRef(false);
+
+  /** حفظ جلسة الإشعارات الحالية للحساب: القسم والقائمة وآخر صفحة محمّلة والتمرير. */
+  const saveNotificationsSession = useCallback(() => {
+    const token = ++notificationsSessionSequence;
+    savedNotificationsTokenRef.current = token;
+    notificationsSessionByUser.set(currentUserId, {
+      activeFilter,
+      items,
+      scrollTop: listRef.current?.scrollTop ?? 0,
+      offset: notificationOffsetRef.current,
+      hasMore: notificationHasMoreRef.current,
+      userId: currentUserId,
+      token,
+    });
+  }, [currentUserId, activeFilter, items]);
+
+  /** استعادة الجلسة المحفوظة بلا جلب صفحة أولى؛ تعيد false إن لم توجد جلسة صالحة. */
+  const restoreNotificationsState = useCallback(() => {
+    // نية الرجوع لحساب آخر لا تستعيد جلسة هذا الحساب.
+    if (pendingNotificationsRestore
+      && pendingNotificationsRestoreUserId
+      && pendingNotificationsRestoreUserId !== currentUserId) {
+      return false;
+    }
+    const saved = notificationsSessionByUser.get(currentUserId);
+    if (!saved) return false;
+    if (saved.userId !== currentUserId) {
+      notificationsSessionByUser.delete(currentUserId);
+      return false;
+    }
+    // جلسة قديمة لا تطابق نية الرجوع الحالية: لا تُستعاد ولا تبقى للاستعمال لاحقاً.
+    if (pendingNotificationsRestore
+      && pendingNotificationsRestoreToken
+      && saved.token !== pendingNotificationsRestoreToken) {
+      notificationsSessionByUser.delete(currentUserId);
+      return false;
+    }
+    // تُستهلك الجلسة مرة واحدة فلا تُستعاد في رجوع لاحق لا علاقة له بها.
+    notificationsSessionByUser.delete(currentUserId);
+
+    setActiveFilter(saved.activeFilter);
+    setItems(saved.items);
+
+    notificationOffsetRef.current = saved.offset;
+    notificationHasMoreRef.current = saved.hasMore;
+
+    setHasMore(saved.hasMore);
+    setLoading(false);
+    setLoadingMore(false);
+    setError('');
+
+    setRestoreNotificationScroll(saved.scrollTop);
+    restoreNotificationsRef.current = true;
+
+    return true;
+  }, [currentUserId]);
+
   useEffect(() => {
     if (!isOpen) return undefined;
+    // استعادة الجلسة المحفوظة (رجوع من وجهة فُتحت من إشعار): لا تُصفَّر القائمة
+    // ولا تُطلب الصفحة الأولى، وتستمر التخطيّات من آخر صفحة محمّلة.
+    const restoring = restoreNotificationsRef.current;
+    restoreNotificationsRef.current = false;
     if (!supabaseConfigured) {
       setError('إعدادات Supabase غير مكتملة.');
       setItems([]);
@@ -460,16 +593,25 @@ export default function NotificationsModal({
     }
 
     let active = true;
-    let nextOffset = 0;
-    let canLoadMore = true;
+    let nextOffset = restoring ? notificationOffsetRef.current : 0;
+    let canLoadMore = restoring ? notificationHasMoreRef.current : true;
     let pageRequestInProgress = false;
     let realtimeRefreshPending = false;
-    setItems([]);
-    setLoading(true);
-    setLoadingMore(false);
-    setHasMore(true);
-    setError('');
-    setReadError('');
+    if (restoring) {
+      setLoading(false);
+      setLoadingMore(false);
+      setError('');
+      setReadError('');
+    } else {
+      setItems([]);
+      setLoading(true);
+      setLoadingMore(false);
+      setHasMore(true);
+      setError('');
+      setReadError('');
+      notificationOffsetRef.current = 0;
+      notificationHasMoreRef.current = true;
+    }
 
     let fetchPage: (offset: number, replace: boolean) => Promise<void>;
     fetchPage = async (offset: number, replace: boolean) => {
@@ -598,6 +740,9 @@ export default function NotificationsModal({
           ? offset + (data || []).length
           : Math.max(nextOffset, offset + (data || []).length);
         canLoadMore = (data || []).length === PAGE_SIZE;
+        // مؤشرات الترقيم تُحدَّث بعد كل جلب ناجح كي تستمر «المزيد» من المكان الصحيح.
+        notificationOffsetRef.current = nextOffset;
+        notificationHasMoreRef.current = canLoadMore;
         setHasMore(canLoadMore);
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'تعذر تحميل الإشعارات.');
@@ -631,7 +776,7 @@ export default function NotificationsModal({
       await fetchPage(0, true);
     };
 
-    void loadInitialPage();
+    if (!restoring) void loadInitialPage();
     const channel = supabase.channel(`aani-notifications-modal-${currentUserId}`)
       .on('postgres_changes', {
         event: 'INSERT',
@@ -881,6 +1026,148 @@ export default function NotificationsModal({
     return () => window.clearTimeout(timer);
   }, [path]);
 
+  // مغادرة مسار الوجهة الذي خرجنا إليه من الإشعارات بتنقّل جديد (لا رجوع) تُلغي
+  // نية استعادة الإشعارات، فلا تُفتح لاحقاً في رجوع لا علاقة له بها. التأجيل صفر
+  // ضروري لأن Wouter قد يعالج popstate ويُحدّث المسار قبل مستمع الاحتياط.
+  useEffect(() => {
+    if (!pendingNotificationsRestore) return undefined;
+    // نية حساب آخر لا تُبقي نية هذا الحساب معلّقة.
+    if (pendingNotificationsRestoreUserId && pendingNotificationsRestoreUserId !== currentUserId) {
+      clearPendingNotificationsRestore();
+      return undefined;
+    }
+    if (!pendingNotificationsRestoreTarget || path === pendingNotificationsRestoreTarget) return undefined;
+    const timer = window.setTimeout(() => {
+      if (!pendingNotificationsRestore) return;
+      if (pendingNotificationsRestoreTarget && window.location.pathname === pendingNotificationsRestoreTarget) return;
+      // تنقّل جديد لا رجوع يُلغي نية الاستعادة وحدها؛ الجلسة المحفوظة تُستهلك
+      // عند الاستعادة أو تُنسى عند الفتح اليدوي.
+      clearPendingNotificationsRestore();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [currentUserId, path]);
+
+  // استهلاك إشارة استعادة الإشعارات مرة واحدة: تُستعاد الجلسة المحفوظة ثم
+  // تُصفَّر الإشارة في Shell كي لا تؤثر في الفتح اليدوي اللاحق.
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      notificationsRestoreConsumedRef.current = false;
+      notificationsScrollRestoreFinishedRef.current = false;
+      return;
+    }
+    if (!restoreNotificationsSession || notificationsRestoreConsumedRef.current) return;
+    notificationsRestoreConsumedRef.current = true;
+    notificationsScrollRestoreFinishedRef.current = false;
+    restoreNotificationsState();
+    clearPendingNotificationsRestore();
+  }, [currentUserId, isOpen, restoreNotificationsSession, restoreNotificationsState]);
+
+  useEffect(() => {
+    if (!isOpen || !restoreNotificationsSession || !notificationsRestoreConsumedRef.current) return;
+    onNotificationsRestoreHandled?.();
+  }, [isOpen, onNotificationsRestoreHandled, restoreNotificationsSession]);
+
+  // فتح الشاشة يدوياً = جلسة إشعارات جديدة: تُنسى الجلسة المحفوظة ونية الرجوع
+  // (الاستعادة من الرجوع تتولاها الإشارة أعلاه ولا تُمسّ هنا).
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    if (restoreNotificationsSession || notificationsRestoreConsumedRef.current) return undefined;
+    clearPendingNotificationsRestore();
+    notificationsSessionByUser.delete(currentUserId);
+    notificationOffsetRef.current = 0;
+    notificationHasMoreRef.current = true;
+    notificationsScrollRestoreFinishedRef.current = false;
+    setRestoreNotificationScroll(null);
+    return undefined;
+  }, [currentUserId, isOpen, restoreNotificationsSession]);
+
+  // احتياط الرجوع عند فقدان aaniOverlayRestore من history.state: إن كنا قد خرجنا
+  // من الإشعارات إلى وجهة داخلية ثم رجعنا إلى مسار آخر فالرجوع يعيد فتح
+  // الإشعارات من جلستها المحفوظة، بشرط أن تكون الجلسة والنية لهذا الحساب.
+  useEffect(() => {
+    const onPopstate = (event: PopStateEvent) => {
+      if (!pendingNotificationsRestore) return;
+      if (pendingNotificationsRestoreUserId !== currentUserId) return;
+      const stateRestore = (event.state as { aaniOverlayRestore?: unknown } | null)?.aaniOverlayRestore;
+      if (stateRestore) return; // overlayBack يتولى الإطلاق من حالة المدخل.
+      const targetPath = pendingNotificationsRestoreTarget;
+      if (targetPath && window.location.pathname === targetPath) return;
+      const saved = notificationsSessionByUser.get(currentUserId);
+      if (!saved || saved.userId !== currentUserId) {
+        clearPendingNotificationsRestore();
+        return;
+      }
+      if (pendingNotificationsRestoreToken && saved.token !== pendingNotificationsRestoreToken) {
+        clearPendingNotificationsRestore();
+        return;
+      }
+      clearPendingNotificationsRestore();
+      window.dispatchEvent(new CustomEvent('aani:restore-overlay', {
+        detail: { type: 'notifications', userId: currentUserId, token: saved.token },
+      }));
+    };
+    window.addEventListener('popstate', onPopstate);
+    return () => window.removeEventListener('popstate', onPopstate);
+  }, [currentUserId]);
+
+  // إعادة مكان تمرير قائمة الإشعارات نفسه بعد أن تُرسم القائمة المستعادة.
+  useLayoutEffect(() => {
+    if (
+      restoreNotificationScroll === null
+      || !isOpen
+      || activeFilter === 'suggestions'
+      || notificationsScrollRestoreFinishedRef.current
+    ) {
+      return undefined;
+    }
+    const target = restoreNotificationScroll;
+    const startedAt = Date.now();
+    let timer = 0;
+    const list = listRef.current;
+    const apply = () => {
+      const element = listRef.current;
+      if (element) element.scrollTop = target;
+    };
+    let resizeObserver: ResizeObserver | null = null;
+    // أي تفاعل من المستخدم مع القائمة يوقف الاستعادة فوراً حتى لا تقاوم حركته.
+    const stopOnUser = () => {
+      notificationsScrollRestoreFinishedRef.current = true;
+      resizeObserver?.disconnect();
+      if (timer) window.clearTimeout(timer);
+    };
+    list?.addEventListener('pointerdown', stopOnUser, { once: true });
+    list?.addEventListener('touchstart', stopOnUser, { once: true, passive: true });
+    list?.addEventListener('wheel', stopOnUser, { once: true, passive: true });
+    list?.addEventListener('keydown', stopOnUser, { once: true });
+    if (typeof ResizeObserver === 'function' && list) {
+      resizeObserver = new ResizeObserver(apply);
+      resizeObserver.observe(list);
+    }
+    // مثبّت خفيف كل 100ms لوقت قصير بدل حلقة rAF: بعض المتصفحات (WebKit)
+    // تعيد ضبط التمرير بعد إطار الرجوع، ثم يترك المستخدم أو تحميل المزيد
+    // القائمة تتحرك بحرية بعد انتهاء التثبيت.
+    const retry = () => {
+      if (notificationsScrollRestoreFinishedRef.current) return;
+      apply();
+      if (Date.now() - startedAt >= 700) {
+        notificationsScrollRestoreFinishedRef.current = true;
+        resizeObserver?.disconnect();
+        return;
+      }
+      timer = window.setTimeout(retry, 100);
+    };
+    apply();
+    timer = window.setTimeout(retry, 100);
+    return () => {
+      resizeObserver?.disconnect();
+      if (timer) window.clearTimeout(timer);
+      list?.removeEventListener('pointerdown', stopOnUser);
+      list?.removeEventListener('touchstart', stopOnUser);
+      list?.removeEventListener('wheel', stopOnUser);
+      list?.removeEventListener('keydown', stopOnUser);
+    };
+  }, [activeFilter, isOpen, items.length, restoreNotificationScroll]);
+
   // إعادة مكان التمرير نفسه بعد أن تُرسم القائمة المستعادة.
   useLayoutEffect(() => {
     if (restoreScrollTarget === null || !isOpen) return undefined;
@@ -964,12 +1251,12 @@ export default function NotificationsModal({
 
   const visibleItems = useMemo(() => {
     const aggregated = aggregateNotifications(items)
-      .filter(item => !isSuppressedLegacyNotification(item))
+      .filter(item => !isSuppressedLegacyNotification(item, includeLegacyMessageCallNotifications))
       .filter(item => item.type === ADMIN_BROADCAST_TYPE || settings[getPreferenceCategory(item)] !== false);
     return activeFilter === 'all'
       ? aggregated
       : aggregated.filter(item => getFilterForNotification(item) === activeFilter);
-  }, [activeFilter, items, settings]);
+  }, [activeFilter, includeLegacyMessageCallNotifications, items, settings]);
 
   const markNotificationRead = async (item: NotificationEntry) => {
     if (item.is_read) return;
@@ -986,12 +1273,46 @@ export default function NotificationsModal({
     }
   };
 
+  /**
+   * كتابة سياق استعادة الإشعارات في مدخل التاريخ الحالي ووسم نية الرجوع إليه:
+   * يعيد الرجوع (زر الرجوع أو سحب الحافة) فتح الإشعارات على جلستها المحفوظة
+   * بدل الهبوط على الرئيسية. يُستدعى قبل أي تنقّل خارج الشاشة.
+   */
+  const markNotificationsRestoreEntry = (targetPath: string) => {
+    const token = savedNotificationsTokenRef.current;
+    // المقارنة تُجرى على المسار وحده (بلا استعلام/هاش) لأن مسار Wouter هو pathname.
+    const targetPathname = targetPath.split(/[?#]/)[0] || targetPath;
+    pendingNotificationsRestore = true;
+    pendingNotificationsRestoreTarget = targetPathname;
+    pendingNotificationsRestoreUserId = currentUserId;
+    pendingNotificationsRestoreToken = token;
+    try {
+      window.history.replaceState(
+        {
+          ...(window.history.state || {}),
+          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token },
+        },
+        '',
+      );
+    } catch {
+      /* تجاهل فشل الوصول إلى التاريخ */
+    }
+  };
+
+  /** حفظ الجلسة الحالية ثم وسم مدخل التاريخ للرجوع إليها. */
+  const prepareNotificationsRestore = (targetPath: string) => {
+    saveNotificationsSession();
+    markNotificationsRestoreEntry(targetPath);
+  };
+
   // فتح ملف شخصي من داخل الإشعارات: حرر مدخل حرس الرجوع الخاص بالنافذة أولاً
   // (وإلا استهلكه إلغاء تسجيل النافذة عبر history.back() عند الإغلاق فأبطل التنقل
-  // وأعاد المستخدم للشاشة السابقة)، ثم ابدأ التنقل، ثم أغلق النافذة.
+  // وأعاد المستخدم للشاشة السابقة)، ثم ابدأ التنقل، ثم أغلق النافذة. تُحفظ جلسة
+  // الإشعارات قبل الإغلاق كي يعيد الرجوع القسم والقائمة والتمرير نفسها.
   const navigateToProfile = (userId: string, restoreSuggestions = false) => {
     if (!userId) return;
     pendingSuggestionRestore = restoreSuggestions;
+    if (!restoreSuggestions) prepareNotificationsRestore(`/profile/${encodeURIComponent(userId)}`);
     releaseOverlayBackForNavigation();
     setLocation(`/profile/${encodeURIComponent(userId)}`);
     onClose();
@@ -1050,6 +1371,8 @@ export default function NotificationsModal({
       return;
     }
 
+    // حفظ جلسة الإشعارات قبل إغلاق النافذة (قائمة الشاشة تُفكّ عند الإغلاق)
+    saveNotificationsSession();
     releaseOverlayBackForNavigation();
     onClose();
     if (target.kind === 'post') {
@@ -1070,28 +1393,35 @@ export default function NotificationsModal({
         } catch {
           // في حال التعذر نفتح المنشور بصيغته العادية
         }
-        if (isReel) {
-          setLocation(`/reels?openReel=${encodeURIComponent(target.postId)}`);
-        } else {
-          setLocation(`/post/${encodeURIComponent(target.postId)}`);
-        }
+        const destination = isReel
+          ? `/reels?openReel=${encodeURIComponent(target.postId)}`
+          : `/post/${encodeURIComponent(target.postId)}`;
+        markNotificationsRestoreEntry(destination);
+        setLocation(destination);
       })();
     } else if (target.kind === 'comment') {
-      onOpenComments(target.postId, target.commentId || undefined);
       const query = target.commentId
         ? `commentId=${encodeURIComponent(target.commentId)}`
         : 'showComments=1';
-      setLocation(`/post/${encodeURIComponent(target.postId)}?${query}`);
+      const destination = `/post/${encodeURIComponent(target.postId)}?${query}`;
+      markNotificationsRestoreEntry(destination);
+      onOpenComments(target.postId, target.commentId || undefined);
+      setLocation(destination);
     } else if (target.kind === 'story') {
+      markNotificationsRestoreEntry('/feed');
       onOpenStory(target.storyId, target.ownerId);
       setLocation('/feed');
     } else if (target.kind === 'call') {
-      setLocation(`/messages/${encodeURIComponent(target.callerId)}`);
+      const destination = `/messages/${encodeURIComponent(target.callerId)}`;
+      markNotificationsRestoreEntry(destination);
+      setLocation(destination);
       window.dispatchEvent(new CustomEvent(OPEN_INCOMING_CALL_EVENT, {
         detail: { callerId: target.callerId, callId: target.callId },
       }));
     } else {
-      setLocation(`/messages/${encodeURIComponent(target.userId)}`);
+      const destination = `/messages/${encodeURIComponent(target.userId)}`;
+      markNotificationsRestoreEntry(destination);
+      setLocation(destination);
     }
   };
 
@@ -1135,16 +1465,14 @@ export default function NotificationsModal({
             onClick={event => {
               event.preventDefault();
               event.stopPropagation();
-              // الصورة أيضاً تفتح الملف الشخصي بنفس تسلسل البطاقة:
-              // تحرير حرس الرجوع ← التوجيه ← إغلاق النافذة
+              // الصورة أيضاً تفتح الملف الشخصي بنفس تسلسل البطاقة الموحّد:
+              // حفظ الجلسة ← تحرير حرس الرجوع ← التوجيه ← إغلاق النافذة
               if (['follow', 'followed', 'new_follower', 'started_following'].includes(item.type)) {
                 activateNotification(item);
                 return;
               }
               void markNotificationRead(item);
-              releaseOverlayBackForNavigation();
-              setLocation(profileHref);
-              onClose();
+              navigateToProfile(item.actor_id || '');
             }}
             aria-label={`الانتقال إلى ملف ${actorName}`}
             className="shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
@@ -1245,7 +1573,11 @@ export default function NotificationsModal({
               type="button"
               role="tab"
               aria-selected={activeFilter === tab.id}
-              onClick={() => setActiveFilter(tab.id)}
+              onClick={() => {
+                setActiveFilter(tab.id);
+                // تبديل القسم تفاعل مستخدم: لا تُعاد استعادة تمرير قسم آخر فوقه.
+                setRestoreNotificationScroll(null);
+              }}
               className={`min-h-9 flex-1 basis-0 min-w-0 whitespace-nowrap rounded-full px-3.5 text-center text-[11px] font-semibold transition sm:text-xs ${activeFilter === tab.id ? 'bg-white/[0.12] text-white' : 'text-[#8e8e93] hover:bg-white/[0.05] hover:text-white'}`}
             >
               {tab.label}

@@ -16,6 +16,7 @@ import { Router as WouterRouter, Route, Switch, useLocation } from 'wouter';
 
 import NotificationsModal from '@/components/NotificationsModal';
 import Shell from '@/components/Shell';
+import type { NotificationsModalProps } from '@/components/shell/types';
 import ProfilePage from '@/pages/ProfilePage';
 import type { Profile } from '@/lib/types';
 import '@/index.css';
@@ -58,6 +59,28 @@ function ProfileRoute() {
   );
 }
 
+// وجهتا الريلز والمحادثة/المكالمة: صفحتان حقيقيتان في التطبيق، يكتفي الهارنس
+// بعلامة مسار تُثبت الوصول إليها ثم الرجوع منها إلى الإشعارات.
+function ReelsRoute() {
+  return <div data-testid="reels-route" style={{ minHeight: '1400px', padding: '24px', color: 'white' }}>الريلز</div>;
+}
+
+function MessagesRoute() {
+  const [path] = useLocation();
+  return (
+    <div data-testid="messages-route" style={{ minHeight: '1400px', padding: '24px', color: 'white' }}>
+      المحادثة
+      <span data-testid="messages-path" style={{ display: 'none' }}>{path}</span>
+    </div>
+  );
+}
+
+// هارنس الاختبار يمرّر خيار إظهار إشعارات الرسائل/المكالمات القديمة كي تُختبر
+// وجهتا المحادثة والمكالمة؛ التطبيق الحقيقي يمرّر NotificationsModal مباشرة.
+function HarnessNotificationsModal(props: NotificationsModalProps) {
+  return <NotificationsModal {...props} includeLegacyMessageCallNotifications />;
+}
+
 createRoot(document.getElementById('root')!).render(
   <WouterRouter>
     <Shell
@@ -67,10 +90,12 @@ createRoot(document.getElementById('root')!).render(
       onSignOut={() => undefined}
       onOpenComments={() => undefined}
       onOpenStory={() => undefined}
-      NotificationsModalComponent={NotificationsModal}
+      NotificationsModalComponent={HarnessNotificationsModal}
     >
       <Switch>
         <Route path="/profile/:userId"><ProfileRoute /></Route>
+        <Route path="/reels"><ReelsRoute /></Route>
+        <Route path="/messages/:userId"><MessagesRoute /></Route>
         <Route path="/feed"><FeedRoute /></Route>
         <Route path="/before"><FeedRoute /></Route>
         <Route path="/"><FeedRoute /></Route>

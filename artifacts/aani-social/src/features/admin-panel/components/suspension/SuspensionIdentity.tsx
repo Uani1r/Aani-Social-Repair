@@ -6,6 +6,8 @@
  * الأيقونة الافتراضية نفسها المستخدمة في بقية التطبيق.
  */
 
+import { useEffect, useState } from 'react';
+
 import DefaultAvatar from '@/components/DefaultAvatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import { useMediaUrl } from '@/lib/mediaAccess';
@@ -13,10 +15,14 @@ import type { Profile } from '@/lib/types';
 
 export function SuspensionAvatar({ profile }: { profile?: Profile | null }) {
   const avatarUrl = useMediaUrl(profile?.avatar_url);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [profile?.avatar_url]);
   return (
     <div className="aani-susp__avatar" aria-hidden="true">
-      {avatarUrl ? (
-        <img src={avatarUrl} alt="" />
+      {avatarUrl && !failed ? (
+        <img src={avatarUrl} alt="" onError={() => setFailed(true)} />
       ) : (
         <DefaultAvatar gender={profile?.gender} className="aani-susp__avatar-fallback" />
       )}

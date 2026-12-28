@@ -92,6 +92,7 @@ export function buildShellFixture(options: {
     notifications: [
       {
         id: 'n-follow-1',
+        user_id: CURRENT_USER_ID,
         content: 'بدأ بمتابعتك',
         type: 'follow',
         is_read: false,
@@ -225,8 +226,16 @@ export async function dropOverlayRestoreOnReplaceState(page: Page): Promise<void
 }
 
 export async function openNotificationsFromShell(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'الإشعارات' }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  const button = page.getByRole('button', { name: 'الإشعارات' });
+  const dialog = page.getByRole('dialog');
+  await expect(button).toBeVisible();
+  // نقر الجرس قد يصل قبل جهوزية المعالج في WebKit أحياناً؛ نعيد المحاولة بينما
+  // تبقى النافذة غير مفتوحة بدل إسقاط الاختبار على نقرة مفقودة.
+  await expect(async () => {
+    if (await dialog.isVisible()) return;
+    await button.click();
+    await expect(dialog).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 export function cardsOf(page: Page): Locator {

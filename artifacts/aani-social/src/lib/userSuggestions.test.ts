@@ -439,7 +439,8 @@ test('الرجوع من ملف شخصي فُتح من بطاقة اقتراح ي
   // الفتح اليدوي الجديد (أو إغلاق X) يبدأ جلسة جديدة ولا يستهلك سياقاً قديماً.
   assert.match(MODAL, /if \(restoreSuggestionsSession\) return undefined;/);
   assert.match(MODAL, /suggestionsSessionByUser\.delete\(currentUserId\);/);
-  assert.match(MODAL, /useOverlayBack\(isOpen, onClose, \{ replaceHistory: restoreSuggestionsSession === true \}\);/);
+  // إعادة الفتح من سياق محفوظ (اقتراحات أو إشعارات) تستبدل مدخل التاريخ بدل دفعه.
+  assert.match(MODAL, /replaceHistory: restoreSuggestionsSession === true \|\| restoreNotificationsSession === true,/);
   // احتياط WebView: الرجوع من مسار الملف الشخصي يعيد الفتح حتى لو فُقد
   // aaniOverlayRestore من history.state، دون أن يتغير فتح بقية التبويبات.
   assert.match(MODAL, /let pendingSuggestionRestore = false;/);
