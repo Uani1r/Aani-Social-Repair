@@ -182,6 +182,14 @@ export async function notificationsSnapshot(page: Page, tabLabel: string): Promi
   return { tab: tabLabel, texts, scrollTop, pages: await notificationPages(page) };
 }
 
+/**
+ * ينتظر استقرار القائمة بعد اختيار القسم: القائمة الأقصر من الشاشة تجعل
+ * مراقب «المزيد» يحمّل الصفحة الثانية تلقائياً، فلا تُؤخذ اللقطة قبل وصولها.
+ */
+export async function waitForNotificationsCount(page: Page, expected: number): Promise<void> {
+  await expect.poll(async () => notificationCards(page).count(), { timeout: 5_000 }).toBe(expected);
+}
+
 /** يمرّر قائمة الإشعارات إلى موضع محدّد وينتظر استقراره. */
 export async function scrollNotificationsTo(page: Page, scrollTop: number): Promise<void> {
   await listOf(page).evaluate((element, top) => {
