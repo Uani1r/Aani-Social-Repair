@@ -35,7 +35,7 @@ function ProfileRoute() {
   return (
     <div data-testid="profile-route">
       <ProfilePage
-        targetUserId={targetUserId}
+        targetUserId={targetUserId ?? CURRENT_USER_ID}
         currentUserId={CURRENT_USER_ID}
         profile={CURRENT_PROFILE}
         onProfileUpdate={() => undefined}

@@ -247,12 +247,34 @@ begin
   declare
     actor_id uuid := auth.uid();
     remaining_rows bigint := 0;
+    contradictions bigint := 0;
   begin
     if actor_id is null then
       raise exception 'Authentication is required' using errcode = '42501';
     end if;
     if p_blocked_user_id is null or p_blocked_user_id = actor_id then
       raise exception 'Invalid user to unblock' using errcode = '22023';
+    end if;
+
+    -- حارس الصفوف المتناقضة بين العمودين: لا حذف خاطئ لعلاقة مستخدم آخر.
+    select count(*) into contradictions
+    from public.user_blocks as b
+    where b.blocker_id = actor_id
+      and (
+        (
+          (to_jsonb(b) ->> 'blocked_user_id') = p_blocked_user_id::text
+          and nullif(to_jsonb(b) ->> 'blocked_id', '') is not null
+          and (to_jsonb(b) ->> 'blocked_id') <> p_blocked_user_id::text
+        )
+        or (
+          (to_jsonb(b) ->> 'blocked_id') = p_blocked_user_id::text
+          and nullif(to_jsonb(b) ->> 'blocked_user_id', '') is not null
+          and (to_jsonb(b) ->> 'blocked_user_id') <> p_blocked_user_id::text
+        )
+      );
+    if contradictions > 0 then
+      raise exception 'public.user_blocks: %% صفاً متناقضاً بين blocked_user_id وblocked_id', contradictions
+        using errcode = '23514';
     end if;
 
     -- رفع الحظر فقط: لا يُعيد المتابعة ولا طلباتها.
