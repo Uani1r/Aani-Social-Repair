@@ -412,7 +412,8 @@ function suggestionsShellNotificationsBuilder(rows: AnyRecord[]): AnyRecord {
     return builder;
   };
   builder.eq = (column: string, value: unknown) => {
-    syncFilter(filtered.filter(row => String(row?.[column]) === String(value)));
+    // صف لا يحمل العمود أصلاً (بيانات fixture قديمة) لا يُستبعد بفلتره.
+    syncFilter(filtered.filter(row => row?.[column] === undefined || String(row?.[column]) === String(value)));
     return builder;
   };
   builder.neq = (column: string, value: unknown) => {

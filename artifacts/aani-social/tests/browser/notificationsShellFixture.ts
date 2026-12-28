@@ -103,6 +103,7 @@ export function buildNotificationRows(): Array<Record<string, unknown>> {
   const baseTime = Date.UTC(2026, 11, 27, 12, 0, 0);
   return NOTIFICATION_ROW_SPECS.map((spec, index) => ({
     id: `n-${String(index).padStart(2, '0')}`,
+    user_id: CURRENT_USER_ID,
     content: NOTIFICATION_CONTENT[spec.type] ?? 'إشعار تجريبي',
     type: spec.type,
     is_read: false,

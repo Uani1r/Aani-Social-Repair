@@ -92,6 +92,7 @@ export function buildShellFixture(options: {
     notifications: [
       {
         id: 'n-follow-1',
+        user_id: CURRENT_USER_ID,
         content: 'بدأ بمتابعتك',
         type: 'follow',
         is_read: false,
