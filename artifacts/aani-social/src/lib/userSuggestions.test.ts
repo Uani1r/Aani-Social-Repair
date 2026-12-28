@@ -413,7 +413,7 @@ test('بطاقة الاقتراح: الصورة تستخدم مسار صور ا�
   assert.match(CARD, /setAvatarRetryCount\(value => value \+ 1\);/);
   assert.match(CARD, /setAvatarFailed\(true\);/);
   assert.match(CARD, /data-aani-media-state="ready"/);
-  assert.equal(CARD.includes('<UserRound size={22} strokeWidth={2.5} />'), true, 'البديل الحالي باقٍ');
+  assert.equal(CARD.includes('<DefaultAvatar'), true, 'البديل الافتراضي الموحد باقٍ');
   // لا يستخدم SignedImage ذات منطق إعادة المحاولة المزدوج ولا <img> لرابط خام
   // قبل التوقيع: src هو resolvedAvatarUrl وحده.
   assert.equal(CARD.includes('SignedImage'), false);

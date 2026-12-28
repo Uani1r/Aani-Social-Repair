@@ -4,6 +4,7 @@ import { Toaster, toast } from 'sonner';
 import { Route, Router as WouterRouter, Switch } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
+import DefaultAvatar from '@/components/DefaultAvatar';
 import AaniBrandLogo from '@/components/AaniBrandLogo';
 import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
 import type { Profile } from '@/lib/types';
@@ -150,9 +151,9 @@ function OfflinePreviewScreen({ profile, onRetry }: { profile: Profile | null; o
         >
           <div
             aria-hidden="true"
-            style={{ width: '48px', height: '48px', borderRadius: '999px', display: 'grid', placeItems: 'center', background: '#fff', color: '#000', fontWeight: 700, fontSize: '16px', flexShrink: 0 }}
+            style={{ width: '48px', height: '48px', flexShrink: 0 }}
           >
-            {(name || '؟').trim().charAt(0)}
+            <DefaultAvatar className="h-full w-full" />
           </div>
           <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: '2px' }}>
             <span data-testid="offline-preview-name" style={{ fontWeight: 700, fontSize: '15px', color: '#fafafa', overflowWrap: 'anywhere' }}>

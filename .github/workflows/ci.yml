@@ -5814,6 +5814,14 @@ jobs:
             echo "dropped packages.microsoft.com from $file"
           done
 
+      - name: Run the suggestion card and restore unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/userSuggestions.test.ts
+
+      - name: Run the default avatar unification unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/defaultAvatarUnification.test.ts ./src/lib/avatarRuntime.test.ts ./src/lib/avatarComponents.test.ts
+
       - name: Install Chromium and WebKit
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
@@ -5825,7 +5833,3 @@ jobs:
       - name: Run the suggestions restore browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/suggestions-restore.spec.ts --config=playwright.suggestions-restore.config.ts --project=chromium --project=webkit
-
-      - name: Run the suggestion card and restore unit tests
-        working-directory: artifacts/aani-social
-        run: pnpm exec tsx --test ./src/lib/userSuggestions.test.ts

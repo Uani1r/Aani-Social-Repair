@@ -1,7 +1,7 @@
 import { Plus, Star } from 'lucide-react';
 
 import Avatar from '../Avatar';
-import { SignedImage } from '../SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import { displayName } from '@/lib/types';
 import type { Profile } from '@/lib/types';
 import type { StoriesByUser, StoryRow } from './types';
@@ -79,17 +79,7 @@ export default function StoriesStrip({
             }}
           >
             <span className="unified-story-avatar flex h-full w-full items-center justify-center overflow-hidden rounded-full">
-              {currentProfile?.avatar_url ? (
-                <SignedImage
-                  src={currentProfile.avatar_url}
-                  alt=""
-                  className="h-full w-full rounded-full object-cover"
-                />
-              ) : (
-                <span className="unified-story-avatar-fallback">
-                  {displayName(currentProfile).slice(0, 1) || 'آ'}
-                </span>
-              )}
+              <ProfileAvatar src={currentProfile?.avatar_url} alt="" className="h-full w-full rounded-full object-cover" />
             </span>
             {uploading && (
               <svg

@@ -272,7 +272,11 @@ export function Notice({ children, tone = 'muted' }: { children: ReactNode; tone
 /** صورة حساب أو الأيقونة الموحدة. */
 export function ConsoleAvatar({ url, size = 44 }: { url: string | null | undefined; size?: number }) {
   const resolved = useMediaUrl(url);
-  if (resolved) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  if (resolved && !failed) {
     return (
       <img
         className="aani-console-avatar"
@@ -280,6 +284,7 @@ export function ConsoleAvatar({ url, size = 44 }: { url: string | null | undefin
         alt=""
         style={{ width: size, height: size }}
         loading="lazy"
+        onError={() => setFailed(true)}
       />
     );
   }

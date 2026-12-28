@@ -12,7 +12,7 @@ import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import PostImagePreview from '@/components/PostImagePreview';
 import PostVideoPreview from '@/components/PostVideoPreview';
-import { SignedImage } from '@/components/SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
 
 type SharedPostInfo = {
@@ -194,12 +194,10 @@ export default function SharedPostPreview({
     return (
       <article className="messages-shared-post-preview" dir="rtl">
         <header className="messages-shared-post-preview-header" data-name-row="true">
-          {info?.author?.avatar_url ? (
-            <SignedImage src={info.author.avatar_url} alt="" />
-          ) : loading ? (
+          {loading ? (
             <SkeletonCircle className="messages-shared-post-preview-avatar" />
           ) : (
-            <span className="messages-shared-post-preview-avatar">{info?.author ? displayName(info.author).replace('@', '').charAt(0) : 'آ'}</span>
+            <ProfileAvatar src={info?.author?.avatar_url} alt="" className="messages-shared-post-preview-avatar" />
           )}
           {loading ? (
             <SkeletonLine width="w-24" className="h-3.5" />
@@ -261,13 +259,7 @@ export default function SharedPostPreview({
     <div className="flex w-full items-center gap-2" dir="rtl">
       {/* صورة الناشر خارج الفقاعة يميناً، بمحاذاة وسط كرت الوسائط */}
       <span className="flex h-full shrink-0 items-center">
-        {info?.author?.avatar_url ? (
-          <SignedImage src={info.author.avatar_url} alt="" className="h-8 w-8 rounded-full object-cover" />
-        ) : (
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-violet-600 text-[10px] font-bold text-white">
-            {info?.author ? displayName(info.author).replace('@', '').charAt(0) : 'آ'}
-          </span>
-        )}
+        <ProfileAvatar src={info?.author?.avatar_url} alt="" className="h-8 w-8 rounded-full object-cover" />
       </span>
 
       {/* فقاعة الرسالة: إطار ثابت 3:4 يضم الوسائط (9:16 للريلز، ونسبة الصورة

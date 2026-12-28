@@ -228,6 +228,7 @@ export async function dropOverlayRestoreOnReplaceState(page: Page): Promise<void
 export async function openNotificationsFromShell(page: Page): Promise<void> {
   const button = page.getByRole('button', { name: 'الإشعارات' });
   const dialog = page.getByRole('dialog');
+  await expect(button).toBeVisible();
   // نقر الجرس قد يصل قبل جهوزية المعالج في WebKit أحياناً؛ نعيد المحاولة بينما
   // تبقى النافذة غير مفتوحة بدل إسقاط الاختبار على نقرة مفقودة.
   await expect(async () => {
