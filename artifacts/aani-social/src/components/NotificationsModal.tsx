@@ -1148,12 +1148,13 @@ export default function NotificationsModal({
       resizeObserver = new ResizeObserver(apply);
       resizeObserver.observe(list);
     }
-    // مثبّت خفيف كل 100ms بدل حلقة rAF: بعض المتصفحات (WebKit) تعيد ضبط
-    // التمرير بعد إطار الرجوع، فتُعاد المحاولة بلا إعادة رسم للقائمة.
+    // مثبّت خفيف كل 100ms لوقت قصير بدل حلقة rAF: بعض المتصفحات (WebKit)
+    // تعيد ضبط التمرير بعد إطار الرجوع، ثم يترك المستخدم أو تحميل المزيد
+    // القائمة تتحرك بحرية بعد انتهاء التثبيت.
     const retry = () => {
       if (notificationsScrollRestoreFinishedRef.current) return;
       apply();
-      if (Date.now() - startedAt >= 3_000) {
+      if (Date.now() - startedAt >= 700) {
         notificationsScrollRestoreFinishedRef.current = true;
         resizeObserver?.disconnect();
         return;
@@ -1284,7 +1285,6 @@ export default function NotificationsModal({
    */
   const markNotificationsRestoreEntry = (targetPath: string) => {
     const token = savedNotificationsTokenRef.current;
-    const savedScrollTop = notificationsSessionByUser.get(currentUserId)?.scrollTop ?? 0;
     // المقارنة تُجرى على المسار وحده (بلا استعلام/هاش) لأن مسار Wouter هو pathname.
     const targetPathname = targetPath.split(/[?#]/)[0] || targetPath;
     pendingNotificationsRestore = true;
@@ -1295,7 +1295,7 @@ export default function NotificationsModal({
       window.history.replaceState(
         {
           ...(window.history.state || {}),
-          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token, scrollTop: savedScrollTop },
+          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token },
         },
         '',
       );
