@@ -80,3 +80,73 @@ jobs:
             /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
           ' "$RUNNER_TEMP/bottom-nav-browser.log" | head -140
           exit $rc
+
+      - name: Run the profile cinematic entry WebKit test on the branch
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/profile-cinematic-entry.spec.ts --project=webkit --reporter=line > "$RUNNER_TEMP/profile-branch.log" 2>&1
+          rc=$?
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 180) }
+            /^    Error:/ { print substr($0, 1, 180) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 140) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
+          ' "$RUNNER_TEMP/profile-branch.log" | head -140
+          exit $rc
+
+  profile-cinematic-main:
+    name: Profile cinematic entry WebKit test on latest main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps webkit
+
+      - name: Run the profile cinematic entry WebKit test on latest main
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/profile-cinematic-entry.spec.ts --project=webkit --reporter=line > "$RUNNER_TEMP/profile-main.log" 2>&1
+          rc=$?
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 180) }
+            /^    Error:/ { print substr($0, 1, 180) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 140) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
+          ' "$RUNNER_TEMP/profile-main.log" | head -140
+          exit $rc
