@@ -930,7 +930,7 @@ export default function Shell({
   // الرجوع من ملف شخصي مزار إلى مدخل قائمة المتابعين أو قائمة الأشخاص القريبين المحفوظ
   useEffect(() => {
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ type?: string; kind?: FollowListKind; targetUserId?: string }>).detail;
+      const detail = (event as CustomEvent<{ type?: string; kind?: FollowListKind; targetUserId?: string; userId?: unknown }>).detail;
       if (detail?.type === 'follow-list' && detail.kind && detail.targetUserId) {
         setFollowListView({ kind: detail.kind, targetUserId: detail.targetUserId, restoreSession: true });
         return;
@@ -941,8 +941,10 @@ export default function Shell({
       }
       // الرجوع من وجهة داخلية فُتحت من إشعار (ملف شخصي، منشور، تعليق، ريلز،
       // قصة، محادثة...): أعِد فتح الإشعارات على جلستها المحفوظة بدل الرئيسية،
-      // بلا فتح مزدوج للنافذة.
+      // بلا فتح مزدوج للنافذة. لا تُستعاد إلا نية الحساب الحالي (معرّف المستخدم
+      // في حالة المدخل) كي لا تُفتح جلسة حساب آخر.
       if (detail?.type === 'notifications') {
+        if (typeof detail.userId !== 'string' || !detail.userId || detail.userId !== userId) return;
         setOpenFollowRequestsOnOpen(false);
         if (!showNotifsModalRef.current) {
           setRestoreNotificationsSession(true);
@@ -960,7 +962,7 @@ export default function Shell({
     };
     window.addEventListener('aani:restore-overlay', handler);
     return () => window.removeEventListener('aani:restore-overlay', handler);
-  }, []);
+  }, [userId]);
 
   // وجهة احتياطية لرجوع آمن (goBackOrPush) عندما لا يوجد سجل سابق
   useEffect(() => {

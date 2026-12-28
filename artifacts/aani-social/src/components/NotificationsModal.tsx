@@ -57,6 +57,12 @@ type NotificationsModalProps = {
   restoreNotificationsSession?: boolean;
   /** يُستدعى مرة واحدة بعد استهلاك إشارة استعادة الإشعارات. */
   onNotificationsRestoreHandled?: () => void;
+  /**
+   * خيار هارنس الاختبار وحده: يُظهر إشعارات الرسائل/المكالمات القديمة التي
+   * تُخفيها القائمة العامة عمداً، لاختبار الرجوع من وجهتي المحادثة والمكالمة.
+   * القيمة الافتراضية false فلا يتغيّر سلوك التطبيق.
+   */
+  includeLegacyMessageCallNotifications?: boolean;
 };
 
 type NotificationEntry = NotificationItem & {
@@ -143,6 +149,10 @@ type NotificationsSessionState = {
   scrollTop: number;
   offset: number;
   hasMore: boolean;
+  /** صاحب الجلسة: تمنع استعادة جلسة حساب آخر. */
+  userId: string;
+  /** رقم الجلسة: يمنع استعادة جلسة قديمة لا تطابق نية الرجوع الحالية. */
+  token: number;
 };
 
 const notificationsSessionByUser = new Map<string, NotificationsSessionState>();
@@ -150,10 +160,21 @@ const notificationsSessionByUser = new Map<string, NotificationsSessionState>();
  * هل خرج المستخدم من الإشعارات نحو وجهة داخلية، وما زال الرجوع يستحق إعادة
  * فتحها؟ احتياط لا يعتمد على بقاء history.state في WebView: الرجوع من مسار
  * الوجهة يعيد فتح الإشعارات حتى لو فُقد سياق المدخل. مسار الوجهة يُحفظ كي لا
- * تُستعاد الجلسة في رجوع/انتقال لا علاقة له بها.
+ * تُستعاد الجلسة في رجوع/انتقال لا علاقة له بها، والنية مربوطة بمعرّف المستخدم
+ * ورقم الجلسة كي لا تُستعاد جلسة حساب آخر أو جلسة قديمة.
  */
 let pendingNotificationsRestore = false;
 let pendingNotificationsRestoreTarget = '';
+let pendingNotificationsRestoreUserId = '';
+let pendingNotificationsRestoreToken = 0;
+let notificationsSessionSequence = 0;
+
+const clearPendingNotificationsRestore = () => {
+  pendingNotificationsRestore = false;
+  pendingNotificationsRestoreTarget = '';
+  pendingNotificationsRestoreUserId = '';
+  pendingNotificationsRestoreToken = 0;
+};
 
 const DEFAULT_NOTIFICATION_SETTINGS: ProfileNotificationSettings = {
   messages: true,
@@ -197,8 +218,11 @@ const isStoryNotification = (item: NotificationEntry) => {
 // النصوص هنا احتياط لسجلات قديمة لا يحمل نوعها أحد الأنواع المثبتة.
 const SUPPRESSED_NOTIFICATION_PATTERNS = ['مكالمة صوتية', 'أرسل لك رسالة'];
 
-const isSuppressedLegacyNotification = (item: NotificationEntry): boolean => {
-  if (isLegacyMessageCallNotification(item.type)) return true;
+const isSuppressedLegacyNotification = (
+  item: NotificationEntry,
+  includeLegacyMessageCall = false,
+): boolean => {
+  if (!includeLegacyMessageCall && isLegacyMessageCallNotification(item.type)) return true;
   const text = `${item.content || ''}`;
   return SUPPRESSED_NOTIFICATION_PATTERNS.some(pattern => text.includes(pattern));
 };
@@ -446,6 +470,7 @@ export default function NotificationsModal({
   restoreSuggestionsSession = false,
   restoreNotificationsSession = false,
   onNotificationsRestoreHandled,
+  includeLegacyMessageCallNotifications = false,
 }: NotificationsModalProps) {
   // التمرير الافتراضي لا يعالج null، فنُطبّع القيمة هنا قبل كل استخدام
   const settings = notificationSettings ?? DEFAULT_NOTIFICATION_SETTINGS;
@@ -496,23 +521,47 @@ export default function NotificationsModal({
   const restoreNotificationsRef = useRef(false);
   // هل استُهلكت إشارة الاستعادة في هذه الفتحة؟ (تمنع الاستهلاك المكرر والفتح مرتين)
   const notificationsRestoreConsumedRef = useRef(false);
+  // رقم آخر جلسة إشعارات حُفظت، لربط نية الرجوع بها ومنع استعادة جلسة قديمة.
+  const savedNotificationsTokenRef = useRef(0);
 
   /** حفظ جلسة الإشعارات الحالية للحساب: القسم والقائمة وآخر صفحة محمّلة والتمرير. */
   const saveNotificationsSession = useCallback(() => {
+    const token = ++notificationsSessionSequence;
+    savedNotificationsTokenRef.current = token;
     notificationsSessionByUser.set(currentUserId, {
       activeFilter,
       items,
       scrollTop: listRef.current?.scrollTop ?? 0,
       offset: notificationOffsetRef.current,
       hasMore: notificationHasMoreRef.current,
+      userId: currentUserId,
+      token,
     });
   }, [currentUserId, activeFilter, items]);
 
-  /** استعادة الجلسة المحفوظة بلا جلب صفحة أولى؛ تعيد false إن لم توجد جلسة. */
+  /** استعادة الجلسة المحفوظة بلا جلب صفحة أولى؛ تعيد false إن لم توجد جلسة صالحة. */
   const restoreNotificationsState = useCallback(() => {
+    // نية الرجوع لحساب آخر لا تستعيد جلسة هذا الحساب.
+    if (pendingNotificationsRestore
+      && pendingNotificationsRestoreUserId
+      && pendingNotificationsRestoreUserId !== currentUserId) {
+      return false;
+    }
     const saved = notificationsSessionByUser.get(currentUserId);
-
     if (!saved) return false;
+    if (saved.userId !== currentUserId) {
+      notificationsSessionByUser.delete(currentUserId);
+      return false;
+    }
+    // جلسة قديمة لا تطابق نية الرجوع الحالية: لا تُستعاد ولا تبقى للاستعمال لاحقاً.
+    if (pendingNotificationsRestore
+      && pendingNotificationsRestoreToken
+      && saved.token !== pendingNotificationsRestoreToken) {
+      notificationsSessionByUser.delete(currentUserId);
+      return false;
+    }
+    // تُستهلك الجلسة مرة واحدة فلا تُستعاد في رجوع لاحق لا علاقة له بها.
+    notificationsSessionByUser.delete(currentUserId);
 
     setActiveFilter(saved.activeFilter);
     setItems(saved.items);
@@ -984,15 +1033,21 @@ export default function NotificationsModal({
   // ضروري لأن Wouter قد يعالج popstate ويُحدّث المسار قبل مستمع الاحتياط.
   useEffect(() => {
     if (!pendingNotificationsRestore) return undefined;
+    // نية حساب آخر لا تُبقي نية هذا الحساب معلّقة.
+    if (pendingNotificationsRestoreUserId && pendingNotificationsRestoreUserId !== currentUserId) {
+      clearPendingNotificationsRestore();
+      return undefined;
+    }
     if (!pendingNotificationsRestoreTarget || path === pendingNotificationsRestoreTarget) return undefined;
     const timer = window.setTimeout(() => {
       if (!pendingNotificationsRestore) return;
       if (pendingNotificationsRestoreTarget && window.location.pathname === pendingNotificationsRestoreTarget) return;
-      pendingNotificationsRestore = false;
-      pendingNotificationsRestoreTarget = '';
+      clearPendingNotificationsRestore();
+      // تنقّل جديد لا رجوع: الجلسة المحفوظة قديمة فلا تُستعاد لاحقاً.
+      notificationsSessionByUser.delete(currentUserId);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [path]);
+  }, [currentUserId, path]);
 
   // استهلاك إشارة استعادة الإشعارات مرة واحدة: تُستعاد الجلسة المحفوظة ثم
   // تُصفَّر الإشارة في Shell كي لا تؤثر في الفتح اليدوي اللاحق.
@@ -1003,9 +1058,8 @@ export default function NotificationsModal({
     }
     if (!restoreNotificationsSession || notificationsRestoreConsumedRef.current) return;
     notificationsRestoreConsumedRef.current = true;
-    pendingNotificationsRestore = false;
-    pendingNotificationsRestoreTarget = '';
     restoreNotificationsState();
+    clearPendingNotificationsRestore();
   }, [currentUserId, isOpen, restoreNotificationsSession, restoreNotificationsState]);
 
   useEffect(() => {
@@ -1018,8 +1072,7 @@ export default function NotificationsModal({
   useEffect(() => {
     if (!isOpen) return undefined;
     if (restoreNotificationsSession || notificationsRestoreConsumedRef.current) return undefined;
-    pendingNotificationsRestore = false;
-    pendingNotificationsRestoreTarget = '';
+    clearPendingNotificationsRestore();
     notificationsSessionByUser.delete(currentUserId);
     notificationOffsetRef.current = 0;
     notificationHasMoreRef.current = true;
@@ -1029,20 +1082,27 @@ export default function NotificationsModal({
 
   // احتياط الرجوع عند فقدان aaniOverlayRestore من history.state: إن كنا قد خرجنا
   // من الإشعارات إلى وجهة داخلية ثم رجعنا إلى مسار آخر فالرجوع يعيد فتح
-  // الإشعارات من جلستها المحفوظة.
+  // الإشعارات من جلستها المحفوظة، بشرط أن تكون الجلسة والنية لهذا الحساب.
   useEffect(() => {
     const onPopstate = (event: PopStateEvent) => {
       if (!pendingNotificationsRestore) return;
+      if (pendingNotificationsRestoreUserId !== currentUserId) return;
       const stateRestore = (event.state as { aaniOverlayRestore?: unknown } | null)?.aaniOverlayRestore;
       if (stateRestore) return; // overlayBack يتولى الإطلاق من حالة المدخل.
       const targetPath = pendingNotificationsRestoreTarget;
       if (targetPath && window.location.pathname === targetPath) return;
-      pendingNotificationsRestore = false;
-      pendingNotificationsRestoreTarget = '';
       const saved = notificationsSessionByUser.get(currentUserId);
-      if (!saved) return;
+      if (!saved || saved.userId !== currentUserId) {
+        clearPendingNotificationsRestore();
+        return;
+      }
+      if (pendingNotificationsRestoreToken && saved.token !== pendingNotificationsRestoreToken) {
+        clearPendingNotificationsRestore();
+        return;
+      }
+      clearPendingNotificationsRestore();
       window.dispatchEvent(new CustomEvent('aani:restore-overlay', {
-        detail: { type: 'notifications', userId: currentUserId },
+        detail: { type: 'notifications', userId: currentUserId, token: saved.token },
       }));
     };
     window.addEventListener('popstate', onPopstate);
@@ -1178,12 +1238,12 @@ export default function NotificationsModal({
 
   const visibleItems = useMemo(() => {
     const aggregated = aggregateNotifications(items)
-      .filter(item => !isSuppressedLegacyNotification(item))
+      .filter(item => !isSuppressedLegacyNotification(item, includeLegacyMessageCallNotifications))
       .filter(item => item.type === ADMIN_BROADCAST_TYPE || settings[getPreferenceCategory(item)] !== false);
     return activeFilter === 'all'
       ? aggregated
       : aggregated.filter(item => getFilterForNotification(item) === activeFilter);
-  }, [activeFilter, items, settings]);
+  }, [activeFilter, includeLegacyMessageCallNotifications, items, settings]);
 
   const markNotificationRead = async (item: NotificationEntry) => {
     if (item.is_read) return;
@@ -1206,13 +1266,16 @@ export default function NotificationsModal({
    * بدل الهبوط على الرئيسية. يُستدعى قبل أي تنقّل خارج الشاشة.
    */
   const markNotificationsRestoreEntry = (targetPath: string) => {
+    const token = savedNotificationsTokenRef.current;
     pendingNotificationsRestore = true;
     pendingNotificationsRestoreTarget = targetPath;
+    pendingNotificationsRestoreUserId = currentUserId;
+    pendingNotificationsRestoreToken = token;
     try {
       window.history.replaceState(
         {
           ...(window.history.state || {}),
-          aaniOverlayRestore: { type: 'notifications', userId: currentUserId },
+          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token },
         },
         '',
       );
