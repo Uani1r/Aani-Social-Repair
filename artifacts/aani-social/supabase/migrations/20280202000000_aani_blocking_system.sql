@@ -798,8 +798,23 @@ begin
         or (
           story.user_id <> p_viewer_id
           and (
-            public.aani_blocks_exist(story.user_id, p_viewer_id)
-            or public.aani_blocks_exist(p_viewer_id, story.user_id)
+            exists (
+              select 1 from public.user_blocks as blocked
+              where (
+                blocked.blocker_id = story.user_id
+                and coalesce(
+                  to_jsonb(blocked) ->> 'blocked_user_id',
+                  to_jsonb(blocked) ->> 'blocked_id'
+                ) = p_viewer_id::text
+              )
+              or (
+                blocked.blocker_id = p_viewer_id
+                and coalesce(
+                  to_jsonb(blocked) ->> 'blocked_user_id',
+                  to_jsonb(blocked) ->> 'blocked_id'
+                ) = story.user_id::text
+              )
+            )
             or (owner.is_private and not exists (
               select 1
               from public.follows as accepted
