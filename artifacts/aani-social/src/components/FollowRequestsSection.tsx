@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, UserPlus, X } from 'lucide-react';
-import DefaultAvatar from '@/components/DefaultAvatar';
+import ProfileAvatar from '@/components/ProfileAvatar';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
 import { ListSkeleton } from '@/components/Skeletons';
-import { SignedImage } from '@/components/SignedMedia';
 import EmptyState from '@/components/EmptyState';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -367,9 +366,7 @@ export default function FollowRequestsSection({
             return (
               <article key={request.requester_id} className="flex min-h-[96px] flex-wrap items-center gap-3 rounded-[20px] bg-[#141414] p-4" data-name-row="true">
                 <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-full bg-[#222] text-[#555]">
-                  {request.profile?.avatar_url
-                    ? <SignedImage src={request.profile.avatar_url} alt="" className="h-full w-full object-cover" />
-                    : <DefaultAvatar className="h-14 w-14" />}
+                  <ProfileAvatar src={request.profile?.avatar_url} alt="" className="h-full w-full object-cover" />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span

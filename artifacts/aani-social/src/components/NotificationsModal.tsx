@@ -9,7 +9,6 @@ import FollowRequestsSection from '@/components/FollowRequestsSection';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
-import { SignedImage } from '@/components/SignedMedia';
 import { ListSkeleton, NotificationsSkeleton } from '@/components/Skeletons';
 import UserSuggestionCard from '@/components/UserSuggestionCard';
 import {
