@@ -263,7 +263,7 @@ test('الإشعارات: إشعار المحظور يختفي فوراً ويع
     blockStateByOther: {},
   });
 
-  const row = page.getByRole('button', { name: /Account B/ });
+  const row = page.getByRole('button', { name: 'Account B أعجب بمنشورك' });
   await expect(row).toBeVisible({ timeout: 20_000 });
 
   await page.evaluate(({ actor, target }) => {

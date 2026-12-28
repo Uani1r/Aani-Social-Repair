@@ -720,10 +720,8 @@ export default function CallManager({
       }
       if (payload.mode !== 'audio' && payload.mode !== 'video') return;
       setPickerOpen(false);
-      const [profile, relationship] = await Promise.all([
-        fetchCallPeerProfile(payload.from),
-        fetchBlockRelationship(payload.from),
-      ]);
+      const profile = await fetchCallPeerProfile(payload.from);
+      const relationship = await fetchBlockRelationship(payload.from);
       if (relationship !== 'none') return;
       const callAfterProfile = callRef.current;
       if (callAfterProfile) {

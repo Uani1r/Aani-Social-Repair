@@ -1408,7 +1408,7 @@ set search_path = ''
 as $$
   select case
     when p_topic ~ '^aani-call-user-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-      then substring(p_topic from 15)::uuid
+      then substring(p_topic from 16)::uuid
     else null
   end;
 $$;
