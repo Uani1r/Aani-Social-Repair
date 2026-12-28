@@ -1135,9 +1135,13 @@ export default function NotificationsModal({
       resizeObserver = new ResizeObserver(apply);
       resizeObserver.observe(list);
     }
+    // إطار واحد قد لا يكفي: بعض المتصفحات تعيد ضبط التمرير بعد أول إطار من
+    // الرجوع، فنثبّت الموضع لإطارات متتالية قبل إنهاء الاستعادة.
+    let stableFrames = 0;
     const attempt = () => {
       apply();
-      if (done() || Date.now() - startedAt >= 3_000) {
+      stableFrames = done() ? stableFrames + 1 : 0;
+      if (stableFrames >= 8 || Date.now() - startedAt >= 3_000) {
         resizeObserver?.disconnect();
         setRestoreNotificationScroll(null);
         return;
