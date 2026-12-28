@@ -28,6 +28,26 @@ test('DefaultAvatar: useId لمعرفات clipPath الفريدة (da-outer/head
   assert.equal(DEFAULT_AVATAR_SRC.includes('da-torso-clip'), true);
 });
 
+test('10 نسخ من DefaultAvatar: جميع مراجع url(#...) تشير إلى معرفات موجودة وفريدة', () => {
+  (globalThis as { React?: typeof React }).React = React;
+  const html = renderToStaticMarkup(
+    createElement(
+      'div',
+      null,
+      ...Array.from({ length: 10 }, () => createElement(DefaultAvatar, { className: 'h-8 w-8' })),
+    ),
+  );
+  const ids = Array.from(html.matchAll(/\sid="([^"]+)"/g), match => match[1]);
+  assert.equal(ids.length, 30);
+  assert.equal(new Set(ids).size, ids.length);
+  const refs = Array.from(html.matchAll(/url\(#([^)]+)\)/g), match => match[1]);
+  assert.ok(refs.length > 0, 'لا توجد مراجع clipPath');
+  const idSet = new Set(ids);
+  for (const ref of refs) {
+    assert.ok(idSet.has(ref), `مرجع غير موجود: ${ref}`);
+  }
+});
+
 test('10 نسخ من DefaultAvatar في صفحة واحدة: جميع معرفات clipPath فريدة', () => {
   (globalThis as { React?: typeof React }).React = React;
   const html = renderToStaticMarkup(
@@ -107,6 +127,14 @@ test('ProfileAvatar: فشل SignedImage النهائي ينتقل إلى Default
   const html = renderToStaticMarkup(createElement(ProfileAvatar, { src: null, alt: 'avatar' }));
   assert.match(html, /viewBox="0 0 100 100"/);
   assert.doesNotMatch(html, /<img/);
+});
+
+test('CallManager: CallAvatar يستخدم ProfileAvatar (بديل فعلي عند الفشل)', () => {
+  const CALL_MANAGER = read('components/CallManager.tsx');
+  assert.equal(CALL_MANAGER.includes('ProfileAvatar'), true);
+  assert.equal(CALL_MANAGER.includes('src={peer.avatarUrl ?? null}'), true);
+  assert.equal(CALL_MANAGER.includes('useMediaUrl(peer.avatarUrl'), false);
+  assert.equal(CALL_MANAGER.includes('<img src={avatarUrl}'), false);
 });
 
 test('FollowRequestsSection: صورة صاحب طلب المتابعة فاشلة — بديل SVG (عقود)', () => {
