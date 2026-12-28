@@ -187,6 +187,7 @@ test('موضع التمرير يُستعاد بدقة ولا تقاوم الاس
   const targetScroll = await scrollNotificationsTo(page, 520);
   expect(targetScroll).toBe(520);
   const snapshot = await notificationsSnapshot(page, ALL_TAB);
+  expect(snapshot.scrollTop).toBe(520);
 
   // بطاقة ظاهرة كاملة في موضع التمرير المحفوظ (لا يحتاج النقر إلى تمرير القائمة).
   await openNotificationActorProfile(page, 8);

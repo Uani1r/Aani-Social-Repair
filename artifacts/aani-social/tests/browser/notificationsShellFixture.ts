@@ -200,12 +200,14 @@ export async function settleNotificationsList(page: Page): Promise<void> {
   }
 }
 
-/** يمرّر قائمة الإشعارات إلى موضع محدّد وينتظر استقراره. */
-export async function scrollNotificationsTo(page: Page, scrollTop: number): Promise<void> {
-  await listOf(page).evaluate((element, top) => {
-    element.scrollTop = top;
-  }, scrollTop);
-  await expect.poll(() => listOf(page).evaluate(element => element.scrollTop)).toBe(scrollTop);
+/** يمرّر قائمة الإشعارات إلى موضع محدّد ويعيد الموضع الفعلي بعد التقييد. */
+export async function scrollNotificationsTo(page: Page, top: number): Promise<number> {
+  const achieved = await listOf(page).evaluate((element, value) => {
+    element.scrollTop = value;
+    return element.scrollTop;
+  }, top);
+  await expect.poll(() => listOf(page).evaluate(element => element.scrollTop)).toBe(achieved);
+  return achieved;
 }
 
 /** يمرّر القائمة إلى أسفلها حتى تُحمَّل الصفحة التالية (تحميل المزيد). */
@@ -240,14 +242,34 @@ export async function goBackAndExpectNotificationsRestored(
   await expect(page.getByRole('dialog')).toBeVisible({ timeout: 5_000 });
   await expect(page.getByTestId('profile-route')).toHaveCount(0);
   await expect(page.getByRole('tab', { name: snapshot.tab })).toHaveAttribute('aria-selected', 'true');
-  await expect(notificationCards(page)).toHaveCount(snapshot.texts.length);
-  expect(await notificationCards(page).allInnerTexts()).toEqual(snapshot.texts);
-  await expect.poll(async () => {
+  await settleNotificationsList(page);
+  const restored = {
+    texts: await notificationCards(page).allInnerTexts(),
+    pages: await notificationPages(page),
+    scrollTop: await settledScrollTop(page),
+  };
+  // القائمة بترتيبها والصفحات المحمّلة نفسها (بلا جلب صفحة أولى ولا أي صفحة).
+  expect({ texts: restored.texts, pages: restored.pages }).toEqual({
+    texts: snapshot.texts,
+    pages: snapshot.pages,
+  });
+  // وموضع التمرير نفسه بدقة بيكسل واحد.
+  expect(restored.scrollTop, 'موضع التمرير المستعاد').toBeGreaterThanOrEqual(snapshot.scrollTop - 1);
+  expect(restored.scrollTop, 'موضع التمرير المستعاد').toBeLessThanOrEqual(snapshot.scrollTop + 1);
+}
+
+/** ينتظر ثبات موضع تمرير القائمة (تكتمل الاستعادة على إطارات الرسم). */
+export async function settledScrollTop(page: Page): Promise<number> {
+  let previous = Number.NaN;
+  let stableChecks = 0;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
     const current = await listOf(page).evaluate(element => element.scrollTop);
-    return Math.abs(current - snapshot.scrollTop);
-  }).toBeLessThanOrEqual(1);
-  // لا تُطلب الصفحة الأولى ولا أي صفحة أخرى عند الاستعادة.
-  expect(await notificationPages(page)).toEqual(snapshot.pages);
+    stableChecks = current === previous ? stableChecks + 1 : 0;
+    previous = current;
+    if (stableChecks >= 4) return current;
+    await page.waitForTimeout(100);
+  }
+  return previous;
 }
 
 /** تأكيد أن الانتقال الجديد إلى الرئيسية لا يستعيد الإشعارات. */
