@@ -1,0 +1,120 @@
+name: Focused reels eligibility and home bottom nav checks
+
+on:
+  push:
+    branches: [fix/reels-eligibility-home-nav]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-app-checks:
+    name: Typecheck, build and bottom nav browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace libraries
+        run: pnpm run typecheck:libs
+
+      - name: Typecheck @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run typecheck
+
+      - name: Build @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run home and reels bottom nav browser tests
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit --reporter=line > "$RUNNER_TEMP/bottom-nav-browser.log" 2>&1
+          rc=$?
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 180) }
+            /^    Error:/ { print substr($0, 1, 180) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 140) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
+          ' "$RUNNER_TEMP/bottom-nav-browser.log" | head -160
+          exit $rc
+
+  reels-eligibility-sql:
+    name: SQL reels eligibility tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_reels_eligibility_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_reels_eligibility_test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Run reels eligibility gap integration test
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/reels_eligibility_gap.test.sql
+
+      - name: Create a fresh database for the existing rotation integration test
+        run: |
+          psql -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS aani_reels_rotation_test;'
+          psql -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE aani_reels_rotation_test;'
+
+      - name: Run existing reels rotation integration test
+        env:
+          PGDATABASE: aani_reels_rotation_test
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/reels_rotation_integration.test.sql
