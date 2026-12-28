@@ -90,10 +90,10 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
         let callerId = action["callerId"] as? String ?? ""
         lock.lock()
         pendingAction = action
-        lock.unlock()
         if !callId.isEmpty {
             NativeSupabase.queuePendingAction(action: actionName, callId: callId, callerId: callerId)
         }
+        lock.unlock()
         guard let plugin = sharedInstance else { return }
         DispatchQueue.main.async {
             // إشعار وصول فقط: React يستهلك الإجراء من المصدر الواحد (consume).

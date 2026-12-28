@@ -410,6 +410,10 @@ test('أصلية: مسار تسليم واحد للإجراء (consume يمسح 
   assert.match(iosDeliver, /NativeSupabase\.queuePendingAction\(action: actionName, callId: callId, callerId: callerId\)/);
   assert.match(iosDeliver, /plugin\.notifyListeners\("callAction", data: \["pending": true\]\)/);
   assert.doesNotMatch(iosDeliver, /pendingAction = nil/);
+  assert.ok(
+    iosDeliver.indexOf('queuePendingAction') < iosDeliver.indexOf('lock.unlock()'),
+    'حفظ الإجراء وذاكرته تحت القفل نفسه فلا يستهلك consume نسخة قديمة ثم تبقى الثانية',
+  );
 
   const callManager = readFile('src/components/CallManager.tsx');
   assert.match(callManager, /addNativeCallListener\('callAction', \(\) => \{\s*\/\/[^\n]*\n\s*consume\(\);\s*\}\)/);
