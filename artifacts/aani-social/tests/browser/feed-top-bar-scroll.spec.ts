@@ -845,6 +845,10 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       registrations.some(item => item.target === 'window' && !item.capture && item.passive),
       'مستمع window السلبي إلى جانبه',
     ).toBe(true);
+    expect(
+      registrations.some(item => item.target === 'html' && !item.capture && item.passive),
+      'مستمع مباشر على عنصر تمرير المستند الفعلي (html) كما في حاوية الريلز',
+    ).toBe(true);
 
     await installRealTouchProbe(page);
     await page.evaluate(() => {
@@ -897,6 +901,14 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       (window as unknown as { __navClassMutations?: number }).__navClassMutations ?? 0
     ));
     expect(mutationsAfterDown, 'الحدث الواحد يغيّر حالة الشريط مرة واحدة بلا اهتزاز').toBe(1);
+
+    // تمرير عنصر داخلي أثناء إخفاء الشريط لا يعيده ولا يُغيِّر حالته.
+    await page.evaluate(() => {
+      const inner = document.getElementById('unrelated-inner-scroller');
+      if (inner) inner.scrollTop = 120;
+    });
+    await page.waitForTimeout(150);
+    expect((await readBottomNav(page)).hidden, 'تمرير عنصر داخلي أثناء الإخفاء لا يُظهر الشريط').toBe(true);
 
     await clearRealTouchLog(page);
     await scrollWindowTo(page, 190);
