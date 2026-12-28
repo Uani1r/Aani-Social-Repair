@@ -1,0 +1,63 @@
+name: Notifications restore browser tests
+
+# Focused browser proof that returning from a destination opened from a
+# notification (profile, post, comment, reels, story, conversation...) reopens
+# the notifications screen itself: same tab, list, order, scroll position and
+# loaded pages. Runs only that spec so its report stays short and readable.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: notifications-restore-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  notifications-restore-browser:
+    name: Notifications restore browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit > /tmp/pw-install.log 2>&1 || (tail -30 /tmp/pw-install.log; exit 1)
+
+      - name: Run the notifications restore browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/notifications-restore.spec.ts --config=playwright.notifications-restore.config.ts --project=chromium --project=webkit

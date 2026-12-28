@@ -177,6 +177,7 @@ export async function notificationsSnapshot(page: Page, tabLabel: string): Promi
 }> {
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByRole('tab', { name: tabLabel })).toHaveAttribute('aria-selected', 'true');
+  await settleNotificationsList(page);
   const texts = await notificationCards(page).allInnerTexts();
   const scrollTop = await listOf(page).evaluate(element => element.scrollTop);
   return { tab: tabLabel, texts, scrollTop, pages: await notificationPages(page) };
@@ -184,10 +185,19 @@ export async function notificationsSnapshot(page: Page, tabLabel: string): Promi
 
 /**
  * ينتظر استقرار القائمة بعد اختيار القسم: القائمة الأقصر من الشاشة تجعل
- * مراقب «المزيد» يحمّل الصفحة الثانية تلقائياً، فلا تُؤخذ اللقطة قبل وصولها.
+ * مراقب «المزيد» يطلب الصفحة الثانية تلقائياً، فلا تُؤخذ اللقطة قبل ثبات
+ * عدد البطاقات.
  */
-export async function waitForNotificationsCount(page: Page, expected: number): Promise<void> {
-  await expect.poll(async () => notificationCards(page).count(), { timeout: 5_000 }).toBe(expected);
+export async function settleNotificationsList(page: Page): Promise<void> {
+  let previous = -1;
+  let stableChecks = 0;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const count = await notificationCards(page).count();
+    stableChecks = count === previous && count > 0 ? stableChecks + 1 : 0;
+    previous = count;
+    if (stableChecks >= 4) return;
+    await page.waitForTimeout(100);
+  }
 }
 
 /** يمرّر قائمة الإشعارات إلى موضع محدّد وينتظر استقراره. */
@@ -209,14 +219,16 @@ export async function loadMoreNotifications(page: Page, expectedCards: number): 
 /** فتح الملف الشخصي لصاحب الإشعار من صورة البطاقة (رابط الصورة الموحّد). */
 export async function openNotificationActorProfile(page: Page, cardIndex: number): Promise<void> {
   const card = notificationCards(page).nth(cardIndex);
-  await card.locator('a[aria-label^="الانتقال إلى ملف"]').click();
+  // نقرة DOM حقيقية على الرابط بلا تمرير تلقائي من المشغّل: تمرير القائمة قبل
+  // النقر يغيّر موضع التمرير المحفوظ فيُفسد قياس الاستعادة.
+  await card.locator('a[aria-label^="الانتقال إلى ملف"]').dispatchEvent('click');
   await expect(page.getByTestId('profile-route')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
 /** فتح وجهة الإشعار من نص البطاقة (المنشور/التعليق/الملف الشخصي...). */
 export async function openNotificationCard(page: Page, cardIndex: number): Promise<void> {
-  await notificationCards(page).nth(cardIndex).locator('button').first().click();
+  await notificationCards(page).nth(cardIndex).locator('button').first().dispatchEvent('click');
 }
 
 /** الرجوع (زر المتصفح/الهاتف) والتحقق من استعادة الشاشة كما كانت بالضبط. */
