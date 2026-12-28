@@ -180,27 +180,6 @@ export default function DiagnosticsSection() {
             <Notice>{FINAL_DELETE_DISABLED_REASON}</Notice>
           </div>
 
-          <div className="aani-console-card">
-            <h3 className="aani-console-card__title">الرقم التأسيسي</h3>
-            <div className="aani-console-inline" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>تفعيل منح أرقام تسلسلية للحسابات الجديدة</span>
-              <Toggle
-                checked={founderEnabled}
-                onChange={(next) => void toggleFounder(next)}
-                label="الرقم التأسيسي"
-                disabled={founderLoading || founderSaving}
-              />
-            </div>
-            {founderLoading ? <LoadingLine text="جارٍ تحميل الإعداد…" /> : null}
-            {founderError ? <Notice tone="strong">{founderError}</Notice> : null}
-            {founderMessage ? <ResultLine>{founderMessage}</ResultLine> : null}
-            <Notice>
-              الحالة: {founderEnabled ? 'مفعّل' : 'مطفأ'} — آخر رقم مخصص:{' '}
-              {new Intl.NumberFormat('ar').format(founderLastNumber)}. إيقاف الميزة لا يصفر
-              العداد ولا يغيّر الأرقام المخصصة.
-            </Notice>
-          </div>
-
           <a href="/admin/notification-diagnostics" className="aani-console-button aani-console-button--ghost aani-console-button--block">
             فتح أداة فحص الإشعارات التفصيلية
           </a>
@@ -211,6 +190,27 @@ export default function DiagnosticsSection() {
           </Notice>
         </>
       ) : null}
+
+      <div className="aani-console-card">
+        <h3 className="aani-console-card__title">الرقم التأسيسي</h3>
+        <div className="aani-console-inline" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>تفعيل منح أرقام تسلسلية للحسابات الجديدة</span>
+          <Toggle
+            checked={founderEnabled}
+            onChange={(next) => void toggleFounder(next)}
+            label="الرقم التأسيسي"
+            disabled={founderLoading || founderSaving}
+          />
+        </div>
+        {founderLoading ? <LoadingLine text="جارٍ تحميل الإعداد…" /> : null}
+        {founderError ? <Notice tone="strong">{founderError}</Notice> : null}
+        {founderMessage ? <ResultLine>{founderMessage}</ResultLine> : null}
+        <Notice>
+          الحالة: {founderEnabled ? 'مفعّل' : 'مطفأ'} — آخر رقم مخصص:{' '}
+          {new Intl.NumberFormat('ar').format(founderLastNumber)}. إيقاف الميزة لا يصفر
+          العداد ولا يغيّر الأرقام المخصصة.
+        </Notice>
+      </div>
 
       {!health && !loading && !error ? <EmptyState>لا نتائج فحص.</EmptyState> : null}
 

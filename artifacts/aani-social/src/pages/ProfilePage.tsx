@@ -1244,7 +1244,7 @@ export default function ProfilePage({
     setShowPhoneDraft(Boolean(person?.show_phone));
     setShowWebsiteDraft(person?.show_website ?? true);
     setShowFounderNumberDraft(person?.show_founder_number ?? true);
-  }, [isEditingProfile, person?.id, person?.full_name, person?.display_name, person?.username, person?.bio, person?.city, person?.location, person?.job, person?.birth_date, person?.website, person?.phone_number, person?.show_city, person?.show_job, person?.show_birth_date, person?.show_phone, person?.show_website]);
+  }, [isEditingProfile, person?.id, person?.full_name, person?.display_name, person?.username, person?.bio, person?.city, person?.location, person?.job, person?.birth_date, person?.website, person?.phone_number, person?.show_city, person?.show_job, person?.show_birth_date, person?.show_phone, person?.show_website, person?.show_founder_number]);
 
   useEffect(() => {
     if (!showSettingsOverlay) return;

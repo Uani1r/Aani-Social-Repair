@@ -158,9 +158,22 @@ end
 $$;
 
 -- ---------------------------------------------------------------------
+-- 4ب) منح صريح: UPDATE على phone_number + flags، SELECT على flags
+-- ---------------------------------------------------------------------
+grant update (phone_number, show_phone, show_website, show_founder_number)
+  on table public.profiles to authenticated;
+
+grant select (show_phone, show_website, show_founder_number)
+  on table public.profiles to authenticated;
+
+-- ---------------------------------------------------------------------
 -- 5) إعادة تعريف aani_public_profile (conditional phone/website/founder)
 -- ---------------------------------------------------------------------
-create or replace function public.aani_public_profile(p_user_id uuid)
+-- تغيير بنية الإرجاع (22 -> 27 عموداً) يتطلب حذف الدالة ثم إنشاءها:
+-- CREATE OR REPLACE لا يسمح بتغيير نوع الإرجاع. لا CASCADE.
+drop function if exists public.aani_public_profile(uuid);
+
+create function public.aani_public_profile(p_user_id uuid)
 returns table (
   id uuid,
   username text,
