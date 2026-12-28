@@ -509,14 +509,19 @@ export default function NotificationsModal({
   // استعادة سياق الاقتراحات عند الرجوع من ملف شخصي فُتح من بطاقة اقتراح.
   const restoreSuggestionsRef = useRef(false);
   const [restoreScrollTarget, setRestoreScrollTarget] = useState<number | null>(null);
+  const [blockRefreshToken, setBlockRefreshToken] = useState(0);
 
-  // الحظر يزيل صاحب الحساب من الإشعارات والاقتراحات المحمّلة فوراً.
+  // الحظر يزيل صاحب الحساب من الإشعارات والاقتراحات المحمّلة فوراً، ورفع
+  // الحظر يعيد الجلب من الخادم فتُستعاد الإشعارات والاقتراحات.
   useEffect(() => subscribeBlockChanged(detail => {
     if (detail.actorId && detail.actorId !== currentUserId) return;
-    if (!detail.blocked) return;
     suggestionsSessionByUser.delete(currentUserId);
-    setItems(current => current.filter(item => item.actor_id !== detail.targetId));
-    setSuggestions(current => current.filter(row => row.id !== detail.targetId));
+    if (detail.blocked) {
+      setItems(current => current.filter(item => item.actor_id !== detail.targetId));
+      setSuggestions(current => current.filter(row => row.id !== detail.targetId));
+    } else {
+      setBlockRefreshToken(token => token + 1);
+    }
   }), [currentUserId]);
 
   // استعادة جلسة الإشعارات عند الرجوع من وجهة داخلية فُتحت من إشعار.
@@ -819,7 +824,7 @@ export default function NotificationsModal({
       if (loadMoreRef.current === loadMore) loadMoreRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [isOpen, currentUserId]);
+  }, [isOpen, currentUserId, blockRefreshToken]);
 
   useEffect(() => {
     // تبويب الاقتراحات له تحميله المستقل؛ مراقب الإشعارات لا يعمل فيه.
@@ -1000,7 +1005,7 @@ export default function NotificationsModal({
     setSuggestionsHasMore(true);
     setDismissedSuggestionIds(new Set());
     return undefined;
-  }, [isOpen, currentUserId, restoreSuggestionsSession]);
+  }, [isOpen, currentUserId, restoreSuggestionsSession, blockRefreshToken]);
 
   // احتياط الرجوع من ملف شخصي فُتح من بطاقة اقتراح: إن فُقد aaniOverlayRestore
   // من history.state (WebView/استعادة جلسة) نُطلق حدث الاستعادة بأنفسنا عند

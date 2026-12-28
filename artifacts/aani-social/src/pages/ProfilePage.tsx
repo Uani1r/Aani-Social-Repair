@@ -1415,6 +1415,7 @@ export default function ProfilePage({
     } else {
       setBlockRelationship('none');
       setProfileUnavailable(false);
+      void profileLoaderRef.current?.();
     }
   }), [activeUserId, currentUserId]);
 

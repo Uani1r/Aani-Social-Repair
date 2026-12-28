@@ -163,6 +163,69 @@ create table if not exists public.messages (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.message_reactions (
+  message_id uuid not null references public.messages (id) on delete cascade,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  emoji text not null,
+  created_at timestamptz not null default now(),
+  primary key (message_id, user_id)
+);
+
+create table if not exists public.message_conversation_requests (
+  participant_one_id uuid not null references public.profiles (id) on delete cascade,
+  participant_two_id uuid not null references public.profiles (id) on delete cascade,
+  requester_id uuid not null references public.profiles (id) on delete cascade,
+  recipient_id uuid not null references public.profiles (id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'declined')),
+  decided_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (participant_one_id, participant_two_id),
+  constraint message_conversation_requests_order_check check (participant_one_id < participant_two_id),
+  constraint message_conversation_requests_participants_check check (
+    requester_id <> recipient_id
+    and requester_id in (participant_one_id, participant_two_id)
+    and recipient_id in (participant_one_id, participant_two_id)
+  )
+);
+
+create table if not exists public.aani_message_conversation_members (
+  user_a uuid not null references public.profiles (id) on delete cascade,
+  user_b uuid not null references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_a, user_b),
+  constraint aani_message_conversation_members_order check (user_a < user_b)
+);
+
+-- بديل مبسّط لجدول Realtime وسياساته في Supabase: عمود extension وrealtime.topic().
+create schema if not exists realtime;
+create table if not exists realtime.messages (
+  id bigserial primary key,
+  topic text not null,
+  extension text not null default 'broadcast',
+  payload jsonb,
+  event text,
+  private boolean not null default true,
+  inserted_at timestamptz not null default now()
+);
+create or replace function realtime.topic()
+returns text
+language sql
+stable
+as $$
+  select nullif(current_setting('realtime.topic', true), '');
+$$;
+grant usage on schema realtime to authenticated;
+grant select, insert on realtime.messages to authenticated;
+grant usage, select on sequence realtime.messages_id_seq to authenticated;
+grant execute on function realtime.topic() to authenticated;
+alter table realtime.messages enable row level security;
+-- صلاحية أساسية مفتوحة (كما في القنوات العامة) كي يظهر أثر الحراس restrictive.
+create policy realtime_messages_read_all on realtime.messages
+  for select to authenticated using (true);
+create policy realtime_messages_insert_all on realtime.messages
+  for insert to authenticated with check (true);
+
 create table if not exists public.notifications (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles (id) on delete cascade,
@@ -266,7 +329,8 @@ grant select on public.profiles, public.posts, public.comments, public.likes,
   public.stories, public.story_likes, public.story_views, public.story_mentions,
   public.profile_highlights, public.profile_highlight_likes, public.reposts,
   public.post_shares, public.post_feedback, public.user_blocks,
-  public.notification_outbox
+  public.notification_outbox, public.message_reactions,
+  public.message_conversation_requests, public.aani_message_conversation_members
   to authenticated;
 grant insert, delete on public.follows, public.follow_requests, public.close_friends,
   public.messages, public.comments, public.likes, public.comment_likes,
@@ -276,6 +340,8 @@ grant insert, delete on public.follows, public.follow_requests, public.close_fri
   public.user_blocks, public.posts
   to authenticated;
 grant update on public.notifications, public.messages, public.posts to authenticated;
+-- كما في الإنتاج: التفاعلات أربع صلاحيات، والطلبات والعضوية قراءة فقط عبر REST.
+grant select, insert, update, delete on public.message_reactions to authenticated;
 
 alter table public.profiles enable row level security;
 alter table public.user_blocks enable row level security;
@@ -291,6 +357,9 @@ alter table public.reposts enable row level security;
 alter table public.post_shares enable row level security;
 alter table public.post_feedback enable row level security;
 alter table public.messages enable row level security;
+alter table public.message_reactions enable row level security;
+alter table public.message_conversation_requests enable row level security;
+alter table public.aani_message_conversation_members enable row level security;
 alter table public.notifications enable row level security;
 alter table public.stories enable row level security;
 alter table public.story_likes enable row level security;
@@ -343,6 +412,52 @@ create policy profile_highlights_insert_own on public.profile_highlights for ins
 create policy profile_highlights_delete_own on public.profile_highlights for delete to authenticated using (user_id = auth.uid());create policy profile_highlight_likes_read on public.profile_highlight_likes for select to authenticated using (true);
 create policy profile_highlight_likes_insert_own on public.profile_highlight_likes for insert to authenticated with check (user_id = auth.uid());
 create policy profile_highlight_likes_delete_own on public.profile_highlight_likes for delete to authenticated using (user_id = auth.uid());
+
+-- سياسات الإنتاج الأساسية لتفاعلات الرسائل: المشارك يقرأ، وصاحب التفاعل يكتب/يحذف.
+create policy message_reactions_select_participant on public.message_reactions
+  for select to authenticated using (
+    exists (
+      select 1 from public.messages as message
+      where message.id = message_reactions.message_id
+        and (message.sender_id = auth.uid() or message.recipient_id = auth.uid())
+    )
+  );
+create policy message_reactions_insert_own on public.message_reactions
+  for insert to authenticated with check (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages as message
+      where message.id = message_reactions.message_id
+        and (message.sender_id = auth.uid() or message.recipient_id = auth.uid())
+    )
+  );
+create policy message_reactions_update_own on public.message_reactions
+  for update to authenticated using (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages as message
+      where message.id = message_reactions.message_id
+        and (message.sender_id = auth.uid() or message.recipient_id = auth.uid())
+    )
+  ) with check (user_id = auth.uid());
+create policy message_reactions_delete_own on public.message_reactions
+  for delete to authenticated using (
+    user_id = auth.uid()
+    and exists (
+      select 1 from public.messages as message
+      where message.id = message_reactions.message_id
+        and (message.sender_id = auth.uid() or message.recipient_id = auth.uid())
+    )
+  );
+
+create policy message_requests_select_participant on public.message_conversation_requests
+  for select to authenticated using (
+    participant_one_id = auth.uid() or participant_two_id = auth.uid()
+  );
+create policy message_conversation_members_select_own on public.aani_message_conversation_members
+  for select to authenticated using (
+    user_a = auth.uid() or user_b = auth.uid()
+  );
 
 -- إشعارات الإشعارات القديمة: لا مشغّل حذف طلبات في هذا الهارنس إلا ما يُنشئه الترحيل.
 notify pgrst, 'reload schema';

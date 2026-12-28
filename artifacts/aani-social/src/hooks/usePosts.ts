@@ -1386,18 +1386,21 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
       const detail = (event as CustomEvent<BlockChangedDetail>).detail;
       if (!detail || typeof detail.targetId !== 'string' || !detail.targetId) return;
       const targetId = detail.targetId;
-      // إزالة فورية من الذاكرة والحالة قبل أي جلب، فلا تبقى منشورات المحظور.
-      postsCache.forEach((cached, key) => {
-        if (!key.endsWith(`:${currentUserId}`)) return;
-        const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
-        if (next.length !== cached.length) postsCache.set(key, next);
-      });
-      setPostState(current => {
-        if (current.key !== cacheKey) return current;
-        const next = current.posts.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
-        return next.length === current.posts.length ? current : { key: current.key, posts: next };
-      });
-      if (detail.blocked) void refresh(true, 'background');
+      if (detail.blocked) {
+        // إزالة فورية من الذاكرة والحالة قبل أي جلب، فلا تبقى منشورات المحظور.
+        postsCache.forEach((cached, key) => {
+          if (!key.endsWith(`:${currentUserId}`)) return;
+          const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+          if (next.length !== cached.length) postsCache.set(key, next);
+        });
+        setPostState(current => {
+          if (current.key !== cacheKey) return current;
+          const next = current.posts.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+          return next.length === current.posts.length ? current : { key: current.key, posts: next };
+        });
+      }
+      // على الحظر والرفع معاً: جلب جديد من الخادم (المصدر الموثوق) لتصحيح القائمة.
+      void refresh(true, 'background');
     };
     window.addEventListener(BLOCK_CHANGED_EVENT, onBlockChanged);
     return () => {

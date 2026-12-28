@@ -180,3 +180,107 @@ test('قائمة الحسابات المحظورة تعرض الحساب وتس�
   await page.getByRole('button', { name: 'إلغاء الحظر' }).click();
   await expect(page.getByText('Account B')).toHaveCount(0);
 });
+
+test('البحث يتحدث فوراً عند الحظر ورفع الحظر دون إعادة تحميل', async ({ page }) => {
+  await openBlockHarness(page, {
+    account: 'account-a',
+    path: '/search',
+    profiles: [PROFILE_A, PROFILE_B, PROFILE_C],
+    blockedIds: [],
+    blockStateByOther: {},
+  });
+
+  const input = page.locator('.search-input');
+  await input.fill('account_');
+  const linkB = page.locator(`.new-view a[href="/profile/${ID_B}?from=search"]`);
+  const linkC = page.locator(`.new-view a[href="/profile/${PROFILE_C.id}?from=search"]`);
+  await expect(linkB).toBeVisible();
+  await expect(linkC).toBeVisible();
+
+  await page.evaluate(({ actor, target }) => {
+    const fixture = (window as unknown as { __aaniBlockFixture: { blockedIds?: string[] } }).__aaniBlockFixture;
+    fixture.blockedIds = [target];
+    window.dispatchEvent(new CustomEvent('aani:block-changed', {
+      detail: { actorId: actor, targetId: target, blocked: true },
+    }));
+  }, { actor: ID_A, target: ID_B });
+  await expect(linkB).toHaveCount(0);
+  await expect(linkC).toBeVisible();
+
+  await page.evaluate(({ actor, target }) => {
+    const fixture = (window as unknown as { __aaniBlockFixture: { blockedIds?: string[] } }).__aaniBlockFixture;
+    fixture.blockedIds = [];
+    window.dispatchEvent(new CustomEvent('aani:block-changed', {
+      detail: { actorId: actor, targetId: target, blocked: false },
+    }));
+  }, { actor: ID_A, target: ID_B });
+  await expect(linkB).toBeVisible();
+});
+
+test('المحادثة: الحظر من خيارات المحادثة يبدّل المحرر بزر إلغاء الحظر ثم يرفع الحظر', async ({ page }) => {
+  page.on('dialog', dialog => { void dialog.accept(); });
+  await openBlockHarness(page, {
+    account: 'account-a',
+    path: `/messages/${ID_B}`,
+    profiles: [PROFILE_A, PROFILE_B],
+    messages: [OLD_MESSAGE],
+    inboxSummaries: [],
+    blockedIds: [],
+    blockStateByOther: {},
+  });
+
+  await expect(page.locator('form.messages-composer textarea')).toBeVisible();
+
+  await page.getByRole('button', { name: 'خيارات المحادثة' }).click();
+  await page.getByRole('menuitem', { name: 'الحظر' }).click();
+
+  const unblockButton = page.getByTestId('messages-unblock-button');
+  await expect(unblockButton).toBeVisible();
+  await expect(page.locator('form.messages-composer')).toHaveCount(0);
+  await expect(page.getByText('رسالة قديمة قبل الحظر')).toBeVisible();
+
+  await unblockButton.click();
+  await expect(page.locator('form.messages-composer textarea')).toBeVisible();
+  await expect(page.getByTestId('messages-unblock-button')).toHaveCount(0);
+});
+
+test('الإشعارات: إشعار المحظور يختفي فوراً ويعود عند رفع الحظر', async ({ page }) => {
+  const notification = {
+    id: '70000000-0000-4000-8000-00000000000b',
+    user_id: ID_A,
+    actor_id: ID_B,
+    type: 'like',
+    content: 'أعجب بمنشورك',
+    is_read: false,
+    created_at: '2026-12-01T10:00:00.000Z',
+  };
+  await openBlockHarness(page, {
+    account: 'account-a',
+    path: '/notifications',
+    profiles: [PROFILE_A, PROFILE_B, PROFILE_C],
+    notifications: [notification],
+    blockedIds: [],
+    blockStateByOther: {},
+  });
+
+  const row = page.getByRole('button', { name: /Account B/ });
+  await expect(row).toBeVisible({ timeout: 20_000 });
+
+  await page.evaluate(({ actor, target }) => {
+    const fixture = (window as unknown as { __aaniBlockFixture: { blockedIds?: string[] } }).__aaniBlockFixture;
+    fixture.blockedIds = [target];
+    window.dispatchEvent(new CustomEvent('aani:block-changed', {
+      detail: { actorId: actor, targetId: target, blocked: true },
+    }));
+  }, { actor: ID_A, target: ID_B });
+  await expect(row).toHaveCount(0);
+
+  await page.evaluate(({ actor, target }) => {
+    const fixture = (window as unknown as { __aaniBlockFixture: { blockedIds?: string[] } }).__aaniBlockFixture;
+    fixture.blockedIds = [];
+    window.dispatchEvent(new CustomEvent('aani:block-changed', {
+      detail: { actorId: actor, targetId: target, blocked: false },
+    }));
+  }, { actor: ID_A, target: ID_B });
+  await expect(row).toBeVisible({ timeout: 20_000 });
+});

@@ -54,6 +54,26 @@ insert into public.likes (post_id, user_id) values
 insert into public.messages (id, sender_id, recipient_id, content) values
   ('30000000-0000-4000-8000-00000000000a', current_setting('test.a')::uuid, current_setting('test.b')::uuid, 'old message A to B');
 
+-- سجل قديم قبل الحظر: تفاعلات الرسالة، طلب المحادثة، وعضوية القناة.
+insert into public.message_reactions (message_id, user_id, emoji) values
+  ('30000000-0000-4000-8000-00000000000a', current_setting('test.a')::uuid, '❤️'),
+  ('30000000-0000-4000-8000-00000000000a', current_setting('test.b')::uuid, '😂');
+
+insert into public.message_conversation_requests (
+  participant_one_id, participant_two_id, requester_id, recipient_id, status
+) values (
+  least(current_setting('test.a')::uuid, current_setting('test.b')::uuid),
+  greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid),
+  current_setting('test.a')::uuid,
+  current_setting('test.b')::uuid,
+  'pending'
+);
+
+insert into public.aani_message_conversation_members (user_a, user_b) values (
+  least(current_setting('test.a')::uuid, current_setting('test.b')::uuid),
+  greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+);
+
 insert into public.notifications (id, user_id, actor_id, type, content) values
   ('40000000-0000-4000-8000-00000000000a', current_setting('test.b')::uuid, current_setting('test.a')::uuid, 'like', 'A liked your post'),
   ('40000000-0000-4000-8000-00000000000c', current_setting('test.b')::uuid, current_setting('test.c')::uuid, 'like', 'C liked your post');
@@ -270,9 +290,321 @@ end
 $$;
 
 -- =====================================================================
+-- 2b) تفاعلات الرسائل وطلبات المحادثة وعضوية القناة بين المحظورين
+-- =====================================================================
+-- الحاظر A: لا يرى تفاعل B القديم، ويرى تفاعله هو.
+select set_config('request.jwt.claim.sub', current_setting('test.a'), true);
+do $$
+declare
+  v_count bigint;
+  v_code text;
+begin
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid;
+  if v_count <> 1 then
+    raise exception 'ASSERT: blocker A must see only own old message reaction (rows=%)', v_count;
+  end if;
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid
+    and user_id = current_setting('test.b')::uuid;
+  if v_count <> 0 then
+    raise exception 'ASSERT: blocker A must not see blocked B old reaction (rows=%)', v_count;
+  end if;
+
+  -- لا تفاعل جديد من A على الرسالة القديمة أثناء الحظر.
+  begin
+    insert into public.message_reactions (message_id, user_id, emoji)
+    values ('30000000-0000-4000-8000-00000000000a'::uuid, current_setting('test.a')::uuid, '👍');
+    raise exception 'ASSERT: blocked reaction by blocker A must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: reaction insert expected 42501, got %', v_code;
+    end if;
+  end;
+
+  -- الطلبات القديمة مخفية عن الحاظر.
+  select count(*) into v_count from public.message_conversation_requests
+  where participant_one_id = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and participant_two_id = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+  if v_count <> 0 then
+    raise exception 'ASSERT: blocker A must not see old message request while blocked';
+  end if;
+
+  -- العضوية القديمة تبقى مقروءة لطرفيها (سجل المحادثة محفوظ).
+  select count(*) into v_count from public.aani_message_conversation_members
+  where user_a = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and user_b = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+  if v_count <> 1 then
+    raise exception 'ASSERT: old conversation membership must remain readable for A';
+  end if;
+end
+$$;
+
+-- المحظور B: يرى تفاعله هو، ولا يرى تفاعل A؛ الحذف المشروع يعمل، والتعديل/الإضافة ممنوعان.
+select set_config('request.jwt.claim.sub', current_setting('test.b'), true);
+do $$
+declare
+  v_count bigint;
+  v_rows bigint;
+  v_code text;
+begin
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid;
+  if v_count <> 1 then
+    raise exception 'ASSERT: blocked B must see only own message reaction (rows=%)', v_count;
+  end if;
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid
+    and user_id = current_setting('test.a')::uuid;
+  if v_count <> 0 then
+    raise exception 'ASSERT: blocked B must not see A old reaction (rows=%)', v_count;
+  end if;
+
+  update public.message_reactions
+     set emoji = '😮'
+   where message_id = '30000000-0000-4000-8000-00000000000a'::uuid
+     and user_id = current_setting('test.b')::uuid;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 0 then
+    raise exception 'ASSERT: blocked update of own reaction must change 0 rows (rows=%)', v_rows;
+  end if;
+
+  delete from public.message_reactions
+   where message_id = '30000000-0000-4000-8000-00000000000a'::uuid
+     and user_id = current_setting('test.b')::uuid;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then
+    raise exception 'ASSERT: legitimate delete of own reaction must remove 1 row (rows=%)', v_rows;
+  end if;
+
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid;
+  if v_count <> 0 then
+    raise exception 'ASSERT: blocked B must still not see A reaction after own delete';
+  end if;
+
+  begin
+    insert into public.message_reactions (message_id, user_id, emoji)
+    values ('30000000-0000-4000-8000-00000000000a'::uuid, current_setting('test.b')::uuid, '😂');
+    raise exception 'ASSERT: blocked reaction by blocked B must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: blocked reaction insert expected 42501, got %', v_code;
+    end if;
+  end;
+
+  select count(*) into v_count from public.message_conversation_requests
+  where participant_one_id = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and participant_two_id = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+  if v_count <> 0 then
+    raise exception 'ASSERT: blocked B must not see old message request while blocked';
+  end if;
+
+  select count(*) into v_count from public.aani_message_conversation_members
+  where user_a = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and user_b = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+  if v_count <> 1 then
+    raise exception 'ASSERT: old conversation membership must remain readable for B';
+  end if;
+end
+$$;
+
+-- الكتابات المباشرة عبر REST/المالك: الطلبات والعضوية تُرفض بين المحظورين
+-- (المشغّل يعمل لكل الكاتبين وليس للمستخدم وحده).
+reset role;
+do $$
+declare
+  v_code text;
+  v_count bigint;
+begin
+  -- تفاعل A القديم ما زال محفوظاً (لم يمسّه حذف B).
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid
+    and user_id = current_setting('test.a')::uuid;
+  if v_count <> 1 then
+    raise exception 'ASSERT: A old reaction must be preserved';
+  end if;
+
+  -- إنشاء طلب محادثة بين محظورين مرفوض.
+  begin
+    insert into public.message_conversation_requests (
+      participant_one_id, participant_two_id, requester_id, recipient_id, status
+    ) values (
+      least(current_setting('test.a')::uuid, current_setting('test.b')::uuid),
+      greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid),
+      current_setting('test.a')::uuid, current_setting('test.b')::uuid, 'pending'
+    ) on conflict do nothing;
+    raise exception 'ASSERT: blocked message request insert must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: request insert expected 42501, got %', v_code;
+    end if;
+  end;
+
+  -- قبول/تعديل الطلب القديم بين محظورين مرفوض.
+  begin
+    update public.message_conversation_requests
+       set status = 'accepted', updated_at = now()
+     where participant_one_id = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+       and participant_two_id = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+    raise exception 'ASSERT: blocked message request update must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: request update expected 42501, got %', v_code;
+    end if;
+  end;
+
+  select count(*) into v_count from public.message_conversation_requests
+  where participant_one_id = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and participant_two_id = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and status = 'pending';
+  if v_count <> 1 then
+    raise exception 'ASSERT: old pending message request must remain unchanged';
+  end if;
+
+  -- عضوية جديدة بين محظورين مرفوضة، وتحديث العضوية القديمة مرفوض.
+  begin
+    insert into public.aani_message_conversation_members (user_a, user_b) values (
+      least(current_setting('test.a')::uuid, current_setting('test.b')::uuid),
+      greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    ) on conflict do nothing;
+    raise exception 'ASSERT: blocked conversation membership insert must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: membership insert expected 42501, got %', v_code;
+    end if;
+  end;
+
+  begin
+    update public.aani_message_conversation_members
+       set created_at = now()
+     where user_a = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+       and user_b = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+    raise exception 'ASSERT: blocked conversation membership update must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: membership update expected 42501, got %', v_code;
+    end if;
+  end;
+
+  -- عضوية بين غير محظورين (A وC) مسموحة.
+  insert into public.aani_message_conversation_members (user_a, user_b) values (
+    least(current_setting('test.a')::uuid, current_setting('test.c')::uuid),
+    greatest(current_setting('test.a')::uuid, current_setting('test.c')::uuid)
+  );
+  select count(*) into v_count from public.aani_message_conversation_members
+  where user_a = least(current_setting('test.a')::uuid, current_setting('test.c')::uuid)
+    and user_b = greatest(current_setting('test.a')::uuid, current_setting('test.c')::uuid);
+  if v_count <> 1 then
+    raise exception 'ASSERT: unblocked conversation membership must insert';
+  end if;
+  delete from public.aani_message_conversation_members
+  where user_a = least(current_setting('test.a')::uuid, current_setting('test.c')::uuid)
+    and user_b = greatest(current_setting('test.a')::uuid, current_setting('test.c')::uuid);
+end
+$$;
+
+-- قنوات المكالمات (aani-call-user-<id>): لا إنشاء ولا قراءة بين محظورين.
+do $$
+declare
+  v_topic text := 'aani-call-user-' || current_setting('test.b');
+begin
+  insert into realtime.messages (topic, extension) values (v_topic, 'broadcast');
+  perform set_config('realtime.topic', v_topic, true);
+end
+$$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', current_setting('test.b'), true);
+do $$
+declare
+  v_count bigint;
+begin
+  select count(*) into v_count from realtime.messages
+  where topic = 'aani-call-user-' || current_setting('test.b')::text;
+  if v_count <> 1 then
+    raise exception 'ASSERT: owner must read own call inbox topic (rows=%)', v_count;
+  end if;
+end
+$$;
+
+select set_config('request.jwt.claim.sub', current_setting('test.a'), true);
+do $$
+declare
+  v_count bigint;
+  v_code text;
+  v_conversation_topic text := 'aani-conversation:'
+    || least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)::text
+    || ':' || greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid)::text;
+begin
+  -- القناة الخاصة للمحادثة: لا نشر من A أثناء الحظر.
+  perform set_config('realtime.topic', v_conversation_topic, true);
+  begin
+    insert into realtime.messages (topic, extension)
+    values (v_conversation_topic, 'broadcast');
+    raise exception 'ASSERT: blocked conversation broadcast publish must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: conversation broadcast expected 42501, got % (%)', v_code, sqlerrm;
+    end if;
+  end;
+
+  -- قناة مكالمات B: A المحظور لا يقرأ ولا ينشر فيها.
+  perform set_config('realtime.topic', 'aani-call-user-' || current_setting('test.b')::text, true);
+  select count(*) into v_count from realtime.messages
+  where topic = 'aani-call-user-' || current_setting('test.b')::text;
+  if v_count <> 0 then
+    raise exception 'ASSERT: blocked A must not read B call inbox topic (rows=%)', v_count;
+  end if;
+  begin
+    insert into realtime.messages (topic, extension)
+    values ('aani-call-user-' || current_setting('test.b')::text, 'broadcast');
+    raise exception 'ASSERT: blocked A call signal publish must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then
+      raise exception 'ASSERT: call topic insert expected 42501, got %', v_code;
+    end if;
+  end;
+end
+$$;
+
+select set_config('request.jwt.claim.sub', current_setting('test.c'), true);
+select set_config('realtime.topic', 'aani-call-user-' || current_setting('test.a'), true);
+do $$
+declare
+  v_count bigint;
+begin
+  insert into realtime.messages (topic, extension)
+  values ('aani-call-user-' || current_setting('test.a')::text, 'broadcast');
+  select count(*) into v_count from realtime.messages
+  where topic = 'aani-call-user-' || current_setting('test.a')::text;
+  if v_count <> 1 then
+    raise exception 'ASSERT: unblocked C must publish to A call inbox (rows=%)', v_count;
+  end if;
+end
+$$;
+
+select set_config('request.jwt.claim.sub', current_setting('test.a'), true);
+
+-- =====================================================================
 -- 3) استثناء الملف الشخصي: A (الحاظر) يقرأ B ويعرض قائمة إلغاء الحظر
 -- =====================================================================
-select set_config('request.jwt.claim.sub', current_setting('test.a'), true);
 do $$
 declare
   v_count bigint;
@@ -391,6 +723,34 @@ begin
   if v_count <> 1 then raise exception 'ASSERT: B must read A stories after unblock'; end if;
   if not public.aani_can_view_story('50000000-0000-4000-8000-00000000000a'::uuid, current_setting('test.b')::uuid) then
     raise exception 'ASSERT: direct story link must work after unblock';
+  end if;
+
+  -- تفاعل A القديم يعود مرئياً، والتفاعل الجديد مسموح، والطلب والعضوية القديمان يظهران.
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid
+    and user_id = current_setting('test.a')::uuid;
+  if v_count <> 1 then
+    raise exception 'ASSERT: old reaction must be visible after unblock (rows=%)', v_count;
+  end if;
+  insert into public.message_reactions (message_id, user_id, emoji)
+  values ('30000000-0000-4000-8000-00000000000a'::uuid, current_setting('test.b')::uuid, '😂');
+  select count(*) into v_count from public.message_reactions
+  where message_id = '30000000-0000-4000-8000-00000000000a'::uuid
+    and user_id = current_setting('test.b')::uuid;
+  if v_count <> 1 then
+    raise exception 'ASSERT: new reaction must insert after unblock';
+  end if;
+  select count(*) into v_count from public.message_conversation_requests
+  where participant_one_id = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and participant_two_id = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+  if v_count <> 1 then
+    raise exception 'ASSERT: old message request must be visible after unblock';
+  end if;
+  select count(*) into v_count from public.aani_message_conversation_members
+  where user_a = least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)
+    and user_b = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
+  if v_count <> 1 then
+    raise exception 'ASSERT: old conversation membership must remain after unblock';
   end if;
 end
 $$;

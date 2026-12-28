@@ -5601,6 +5601,7 @@ export default function MessagesPage({
                 <ConversationComposerGate
                   key={`${selectedConversation.profile.id}:${composerGateKey}`}
                   partnerId={selectedConversation.profile.id}
+                  viewerId={currentUserId}
                   onBlockStateChange={setPartnerBlockState}
                   onUnblocked={() => {
                     notifyBlockChanged({ actorId: currentUserId, targetId: selectedConversation.profile.id, blocked: false });

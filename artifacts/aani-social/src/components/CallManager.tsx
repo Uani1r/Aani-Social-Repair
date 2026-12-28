@@ -5,6 +5,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 
 import { supabase } from '@/lib/supabase';
+import { fetchBlockRelationship } from '@/lib/blockState';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -409,28 +410,61 @@ export default function CallManager({
     const cached = outboundChannelsRef.current.get(recipientId);
     if (cached) return cached;
 
-    const channel = supabase.channel(`aani-call-user-${recipientId}`, { config: { broadcast: { self: false } } });
+    const topic = `aani-call-user-${recipientId}`;
     const pending = new Promise<RealtimeChannel>((resolve, reject) => {
       let settled = false;
-      const timeoutId = window.setTimeout(() => {
+      let current: RealtimeChannel | null = null;
+      const fail = (message: string) => {
         if (settled) return;
         settled = true;
-        reject(new Error('انتهت مهلة الاتصال بخدمة المكالمات.'));
-      }, 8000);
-      channel.subscribe(status => {
-        if (status === 'SUBSCRIBED' && !settled) {
-          settled = true;
-          window.clearTimeout(timeoutId);
-          resolve(channel);
-        } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') && !settled) {
-          settled = true;
-          window.clearTimeout(timeoutId);
-          reject(new Error('تعذر الاتصال بقناة المكالمة.'));
-        }
-      });
+        if (current) void supabase.removeChannel(current);
+        reject(new Error(message));
+      };
+      // القناة الخاصة أولاً (تمر بسياسات الحظر في realtime.messages)؛ إن لم
+      // تكن مهيّأة على الخادم نهائياً نرجع للقناة العامة، إلا إذا كان الطرف
+      // محظوراً بحسب الخادم فلا تُفتح القناة أصلاً.
+      const connect = (isPrivate: boolean, allowFallback: boolean) => {
+        const channel = supabase.channel(topic, {
+          config: { private: isPrivate, broadcast: { self: false } },
+        });
+        current = channel;
+        const timeoutId = window.setTimeout(() => {
+          if (settled) return;
+          if (allowFallback) {
+            void supabase.removeChannel(channel);
+            connect(false, false);
+          } else {
+            fail('انتهت مهلة الاتصال بخدمة المكالمات.');
+          }
+        }, 8000);
+        channel.subscribe(status => {
+          if (settled) return;
+          if (status === 'SUBSCRIBED') {
+            settled = true;
+            window.clearTimeout(timeoutId);
+            resolve(channel);
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            window.clearTimeout(timeoutId);
+            if (allowFallback) {
+              void supabase.removeChannel(channel);
+              void fetchBlockRelationship(recipientId)
+                .then(relationship => {
+                  if (settled) return;
+                  if (relationship !== 'none') fail('لا يمكن إجراء مكالمة مع هذا الحساب.');
+                  else connect(false, false);
+                })
+                .catch(() => {
+                  if (!settled) connect(false, false);
+                });
+            } else {
+              fail('تعذر الاتصال بقناة المكالمة.');
+            }
+          }
+        });
+      };
+      connect(true, true);
     }).catch(error => {
       outboundChannelsRef.current.delete(recipientId);
-      void supabase.removeChannel(channel);
       throw error;
     });
     outboundChannelsRef.current.set(recipientId, pending);
@@ -686,7 +720,11 @@ export default function CallManager({
       }
       if (payload.mode !== 'audio' && payload.mode !== 'video') return;
       setPickerOpen(false);
-      const profile = await fetchCallPeerProfile(payload.from);
+      const [profile, relationship] = await Promise.all([
+        fetchCallPeerProfile(payload.from),
+        fetchBlockRelationship(payload.from),
+      ]);
+      if (relationship !== 'none') return;
       const callAfterProfile = callRef.current;
       if (callAfterProfile) {
         if (callAfterProfile.callId !== payload.callId) {
@@ -804,18 +842,36 @@ export default function CallManager({
 
   useEffect(() => {
     inboxReadyRef.current = false;
-    const channel = supabase
-      .channel(`aani-call-user-${currentUserId}`, { config: { broadcast: { self: false } } })
-      .on('broadcast', { event: 'signal' }, ({ payload }) => receiveSignalRef.current(payload))
-      .subscribe(status => {
-        if (status === 'SUBSCRIBED') inboxReadyRef.current = true;
-        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') inboxReadyRef.current = false;
-      });
-    inboxChannelRef.current = channel;
+    let cancelled = false;
+    let activeChannel: RealtimeChannel | null = null;
+    const connect = (isPrivate: boolean, allowFallback: boolean) => {
+      if (cancelled) return;
+      const channel = supabase
+        .channel(`aani-call-user-${currentUserId}`, {
+          config: { private: isPrivate, broadcast: { self: false } },
+        })
+        .on('broadcast', { event: 'signal' }, ({ payload }) => receiveSignalRef.current(payload))
+        .subscribe(status => {
+          if (cancelled) return;
+          if (status === 'SUBSCRIBED') {
+            inboxReadyRef.current = true;
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            inboxReadyRef.current = false;
+            if (allowFallback) {
+              void supabase.removeChannel(channel);
+              connect(false, false);
+            }
+          }
+        });
+      activeChannel = channel;
+      inboxChannelRef.current = channel;
+    };
+    connect(true, true);
     return () => {
+      cancelled = true;
       inboxReadyRef.current = false;
-      if (inboxChannelRef.current === channel) inboxChannelRef.current = null;
-      void supabase.removeChannel(channel);
+      if (activeChannel && inboxChannelRef.current === activeChannel) inboxChannelRef.current = null;
+      if (activeChannel) void supabase.removeChannel(activeChannel);
     };
   }, [currentUserId]);
 
@@ -850,6 +906,12 @@ export default function CallManager({
     }
 
     const peer = makeCallPeerFromProfile(profile);
+    // حقيقة الحظر من الخادم وليس من الأزرار وحدها: لا مكالمة صادرة بين محظورين.
+    const relationship = await fetchBlockRelationship(peer.id);
+    if (relationship !== 'none') {
+      toast.info('لا يمكن إجراء مكالمة مع هذا الحساب.');
+      return;
+    }
     const callId = createCallId();
     setPickerOpen(false);
     setMinimizedPosition(null);

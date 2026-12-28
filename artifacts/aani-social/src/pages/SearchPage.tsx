@@ -155,6 +155,9 @@ export default function SearchPage({ userId }: { userId: string }) {
   const [searchHistory, setSearchHistory] = useState<Profile[]>([]);
   const searchRequestRef = useRef(0);
   const searchTimeoutRef = useRef<number | null>(null);
+  const termRef = useRef(term);
+  termRef.current = term;
+  const handleSearchRef = useRef<(value: string) => Promise<void>>(async () => undefined);
 
   const historyKey = `aani_search_history_${userId}`;
 
@@ -179,7 +182,13 @@ export default function SearchPage({ userId }: { userId: string }) {
       void loadBlockedUserIds(userId, { force: true }).then(ids => {
         if (!active) return;
         setBlockedIds(ids);
-        setProfiles(current => current.filter(profile => !ids.has(profile.id)));
+        if (detail.blocked) {
+          setProfiles(current => current.filter(profile => !ids.has(profile.id)));
+        } else {
+          // رفع الحظر: أعد البحث من الخادم كي تعود النتائج المخفية.
+          const currentTerm = termRef.current;
+          if (normalizeSearchQuery(currentTerm)) void handleSearchRef.current(currentTerm);
+        }
       });
     });
     return () => {
@@ -322,6 +331,8 @@ export default function SearchPage({ userId }: { userId: string }) {
       if (requestId === searchRequestRef.current) setLoading(false);
     }
   };
+
+  handleSearchRef.current = handleSearch;
 
   const handleSearchInput = (nextTerm: string) => {
     setTerm(nextTerm);

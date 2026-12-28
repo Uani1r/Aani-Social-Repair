@@ -9,6 +9,7 @@ import { Router as WouterRouter, Route, Switch, useLocation } from 'wouter';
 import ProfilePage from '@/pages/ProfilePage';
 import SearchPage from '@/pages/SearchPage';
 import MessagesPage from '@/pages/MessagesPage';
+import NotificationsModal from '@/components/NotificationsModal';
 import type { Profile } from '@/lib/types';
 import '@/index.css';
 
@@ -69,6 +70,18 @@ function HomeRoute() {
   return <div data-testid="home-route" style={{ minHeight: '400px', color: 'white' }}>الرئيسية</div>;
 }
 
+function NotificationsRoute() {
+  return (
+    <NotificationsModal
+      isOpen
+      onClose={() => undefined}
+      currentUserId={CURRENT_USER_ID}
+      onOpenComments={() => undefined}
+      onOpenStory={() => undefined}
+    />
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <WouterRouter>
     <Switch>
@@ -77,6 +90,7 @@ createRoot(document.getElementById('root')!).render(
       <Route path="/messages/:userId"><MessagesRoute /></Route>
       <Route path="/messages"><MessagesRoute /></Route>
       <Route path="/search"><SearchRoute /></Route>
+      <Route path="/notifications"><NotificationsRoute /></Route>
       <Route path="/"><HomeRoute /></Route>
     </Switch>
   </WouterRouter>,

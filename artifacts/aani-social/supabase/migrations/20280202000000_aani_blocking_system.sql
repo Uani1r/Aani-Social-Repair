@@ -987,7 +987,100 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- 8) المتابعة وطلباتها والمقربون: حراس الإدراج
+-- 7b) تفاعلات الرسائل وطلبات المحادثة وعضويتها
+--     منع الكتابة/التعديل الجديد بين المحظورين، وإخفاء القديم مع
+--     الحفاظ على سجل المحادثة القديم وإمكانية الحذف المشروع.
+-- ---------------------------------------------------------------------
+
+-- هل التفاعل (message_id, user_id) بين طرفين بينهما حظر؟
+-- لا تكشف علاقة مستخدمين آخرين: إن لم يكن المستدعي أحد طرفي الرسالة ترجع false.
+create or replace function public.aani_message_reaction_blocked(p_message_id uuid, p_user_id uuid)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor uuid := (select auth.uid());
+  v_other uuid;
+begin
+  if v_actor is null or p_message_id is null or p_user_id is null then
+    return false;
+  end if;
+  select case when message.sender_id = p_user_id then message.recipient_id else message.sender_id end
+    into v_other
+  from public.messages as message
+  where message.id = p_message_id;
+  if v_other is null or v_actor not in (p_user_id, v_other) then
+    return false;
+  end if;
+  return public.aani_blocks_exist(p_user_id, v_other)
+    or public.aani_blocks_exist(v_other, p_user_id);
+end;
+$$;
+revoke all on function public.aani_message_reaction_blocked(uuid, uuid) from public, anon;
+grant execute on function public.aani_message_reaction_blocked(uuid, uuid) to authenticated;
+
+do $$
+begin
+  if to_regclass('public.message_reactions') is not null then
+    execute $p$alter table public.message_reactions enable row level security$p$;
+
+    -- إخفاء تفاعلات الطرف الآخر القديمة؛ تبقى تفاعلات المستخدم نفسه
+    -- مرئية كي يظل حذفها المشروع ممكناً.
+    execute $p$drop policy if exists aani_message_reactions_block_select on public.message_reactions$p$;
+    execute $p$create policy aani_message_reactions_block_select on public.message_reactions
+      as restrictive for select to authenticated
+      using (
+        user_id = (select auth.uid())
+        or not public.aani_message_reaction_blocked(message_id, user_id)
+      )$p$;
+
+    execute $p$drop policy if exists aani_message_reactions_block_insert on public.message_reactions$p$;
+    execute $p$create policy aani_message_reactions_block_insert on public.message_reactions
+      as restrictive for insert to authenticated
+      with check (not public.aani_message_reaction_blocked(message_id, user_id))$p$;
+
+    execute $p$drop policy if exists aani_message_reactions_block_update on public.message_reactions$p$;
+    execute $p$create policy aani_message_reactions_block_update on public.message_reactions
+      as restrictive for update to authenticated
+      using (not public.aani_message_reaction_blocked(message_id, user_id))
+      with check (not public.aani_message_reaction_blocked(message_id, user_id))$p$;
+  end if;
+end $$;
+
+do $$
+begin
+  if to_regclass('public.message_conversation_requests') is not null then
+    execute $p$alter table public.message_conversation_requests enable row level security$p$;
+    -- إخفاء الطلبات القديمة بين الطرفين المحظورين عن كليهما.
+    execute $p$drop policy if exists aani_message_requests_block_select on public.message_conversation_requests$p$;
+    execute $p$create policy aani_message_requests_block_select on public.message_conversation_requests
+      as restrictive for select to authenticated
+      using (not public.aani_is_user_blocked(participant_one_id, participant_two_id))$p$;
+  end if;
+end $$;
+
+do $$
+begin
+  if to_regclass('public.aani_message_conversation_members') is not null then
+    execute $p$alter table public.aani_message_conversation_members enable row level security$p$;
+    -- لا عضوية جديدة ولا تحديث لمحادثة مباشرة بين محظورين؛ السجل القديم يبقى.
+    execute $p$drop policy if exists aani_message_conversation_members_block_insert on public.aani_message_conversation_members$p$;
+    execute $p$create policy aani_message_conversation_members_block_insert on public.aani_message_conversation_members
+      as restrictive for insert to authenticated
+      with check (not public.aani_is_user_blocked(user_a, user_b))$p$;
+    execute $p$drop policy if exists aani_message_conversation_members_block_update on public.aani_message_conversation_members$p$;
+    execute $p$create policy aani_message_conversation_members_block_update on public.aani_message_conversation_members
+      as restrictive for update to authenticated
+      using (not public.aani_is_user_blocked(user_a, user_b))
+      with check (not public.aani_is_user_blocked(user_a, user_b))$p$;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 8) المتابعة وطلباتها والمقربون: حراس الإدراج والتحديث والقراءة
 -- ---------------------------------------------------------------------
 do $$
 begin
@@ -996,17 +1089,44 @@ begin
     execute $p$create policy aani_follows_block_guard on public.follows
       as restrictive for insert to authenticated
       with check (not public.aani_is_user_blocked(follower_id, following_id))$p$;
+    execute $p$drop policy if exists aani_follows_block_select_guard on public.follows$p$;
+    execute $p$create policy aani_follows_block_select_guard on public.follows
+      as restrictive for select to authenticated
+      using (not public.aani_is_user_blocked(follower_id, following_id))$p$;
+    execute $p$drop policy if exists aani_follows_block_update_guard on public.follows$p$;
+    execute $p$create policy aani_follows_block_update_guard on public.follows
+      as restrictive for update to authenticated
+      using (not public.aani_is_user_blocked(follower_id, following_id))
+      with check (not public.aani_is_user_blocked(follower_id, following_id))$p$;
   end if;
   if to_regclass('public.follow_requests') is not null then
     execute $p$drop policy if exists aani_follow_requests_block_guard on public.follow_requests$p$;
     execute $p$create policy aani_follow_requests_block_guard on public.follow_requests
       as restrictive for insert to authenticated
       with check (not public.aani_is_user_blocked(requester_id, recipient_id))$p$;
+    execute $p$drop policy if exists aani_follow_requests_block_select_guard on public.follow_requests$p$;
+    execute $p$create policy aani_follow_requests_block_select_guard on public.follow_requests
+      as restrictive for select to authenticated
+      using (not public.aani_is_user_blocked(requester_id, recipient_id))$p$;
+    execute $p$drop policy if exists aani_follow_requests_block_update_guard on public.follow_requests$p$;
+    execute $p$create policy aani_follow_requests_block_update_guard on public.follow_requests
+      as restrictive for update to authenticated
+      using (not public.aani_is_user_blocked(requester_id, recipient_id))
+      with check (not public.aani_is_user_blocked(requester_id, recipient_id))$p$;
   end if;
   if to_regclass('public.close_friends') is not null then
     execute $p$drop policy if exists aani_close_friends_block_guard on public.close_friends$p$;
     execute $p$create policy aani_close_friends_block_guard on public.close_friends
       as restrictive for insert to authenticated
+      with check (not public.aani_is_user_blocked(user_id, friend_id))$p$;
+    execute $p$drop policy if exists aani_close_friends_block_select_guard on public.close_friends$p$;
+    execute $p$create policy aani_close_friends_block_select_guard on public.close_friends
+      as restrictive for select to authenticated
+      using (not public.aani_is_user_blocked(user_id, friend_id))$p$;
+    execute $p$drop policy if exists aani_close_friends_block_update_guard on public.close_friends$p$;
+    execute $p$create policy aani_close_friends_block_update_guard on public.close_friends
+      as restrictive for update to authenticated
+      using (not public.aani_is_user_blocked(user_id, friend_id))
       with check (not public.aani_is_user_blocked(user_id, friend_id))$p$;
   end if;
 end $$;
@@ -1091,6 +1211,7 @@ declare
   actor_id uuid;
   target_id uuid;
   parent_author_id uuid;
+  force_check boolean := false;
 begin
   -- تحديثات الإشعارات (مثل تعليمها مقروءة عند حذف طلب المتابعة أثناء الحظر)
   -- ليست تفاعلاً جديداً ولا يجوز أن تُفشل عملية الحظر نفسها.
@@ -1102,6 +1223,21 @@ begin
     when 'messages' then
       actor_id := new.sender_id;
       target_id := new.recipient_id;
+    when 'message_reactions' then
+      actor_id := new.user_id;
+      force_check := true;
+      select case when message.sender_id = new.user_id then message.recipient_id else message.sender_id end
+        into target_id
+      from public.messages as message
+      where message.id = new.message_id;
+    when 'message_conversation_requests' then
+      actor_id := new.requester_id;
+      target_id := new.recipient_id;
+      force_check := true;
+    when 'aani_message_conversation_members' then
+      actor_id := new.user_a;
+      target_id := new.user_b;
+      force_check := true;
     when 'follows' then
       actor_id := new.follower_id;
       target_id := new.following_id;
@@ -1156,10 +1292,26 @@ begin
   end case;
 
   if actor_id is not null
-     and actor_id = auth.uid()
      and (
-       public.aani_is_user_blocked(actor_id, target_id)
-       or public.aani_is_user_blocked(actor_id, parent_author_id)
+       force_check
+       or actor_id = auth.uid()
+       or auth.uid() is null
+     )
+     and (
+       (
+         target_id is not null
+         and (
+           public.aani_blocks_exist(actor_id, target_id)
+           or public.aani_blocks_exist(target_id, actor_id)
+         )
+       )
+       or (
+         parent_author_id is not null
+         and (
+           public.aani_blocks_exist(actor_id, parent_author_id)
+           or public.aani_blocks_exist(parent_author_id, actor_id)
+         )
+       )
      ) then
     raise exception 'Interaction is not allowed between blocked accounts' using errcode = '42501';
   end if;
@@ -1177,7 +1329,9 @@ begin
     'messages', 'follows', 'follow_requests', 'close_friends',
     'story_mentions', 'notifications', 'likes', 'comments',
     'comment_likes', 'comment_dislikes', 'story_likes', 'post_feedback',
-    'post_shares', 'reposts', 'profile_highlight_likes'
+    'post_shares', 'reposts', 'profile_highlight_likes',
+    'message_reactions', 'message_conversation_requests',
+    'aani_message_conversation_members'
   ]
   loop
     if to_regclass('public.' || trigger_table) is null then
@@ -1243,6 +1397,107 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+-- 10b) حماية Realtime: قناة المحادثة الخاصة ومكالمات inbox
+--      (تعمل مع القنوات الخاصة private التي تمر بسياسات realtime.messages)
+-- ---------------------------------------------------------------------
+create or replace function public.aani_call_topic_target(p_topic text)
+returns uuid
+language sql
+immutable
+set search_path = ''
+as $$
+  select case
+    when p_topic ~ '^aani-call-user-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      then substring(p_topic from 15)::uuid
+    else null
+  end;
+$$;
+revoke all on function public.aani_call_topic_target(text) from public, anon;
+grant execute on function public.aani_call_topic_target(text) to authenticated;
+
+-- هل يحق للمستدعي فتح/الكتابة في قناة مكالمات target؟ (target = صاحب القناة)
+create or replace function public.aani_call_topic_allowed(p_target uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select (select auth.uid()) is not null
+    and p_target is not null
+    and (
+      p_target = (select auth.uid())
+      or (
+        not public.aani_blocks_exist((select auth.uid()), p_target)
+        and not public.aani_blocks_exist(p_target, (select auth.uid()))
+      )
+    );
+$$;
+revoke all on function public.aani_call_topic_allowed(uuid) from public, anon;
+grant execute on function public.aani_call_topic_allowed(uuid) to authenticated;
+
+do $$
+begin
+  if to_regclass('realtime.messages') is null then
+    return;
+  end if;
+  if to_regprocedure('realtime.topic()') is null then
+    return;
+  end if;
+
+  -- قناة المحادثة: العضوية القديمة تبقى للقراءة، لكن لا نشر بين طرفين محظورين.
+  if to_regclass('public.aani_message_conversation_members') is not null then
+    execute $p$drop policy if exists aani_conversation_broadcast_block_write on realtime.messages$p$;
+    execute $p$create policy aani_conversation_broadcast_block_write on realtime.messages
+      as restrictive for insert to authenticated
+      with check (
+        extension <> 'broadcast'
+        or coalesce(realtime.topic(), '') not like 'aani-conversation:%'
+        or not exists (
+          select 1 from public.aani_message_conversation_members as member
+          where (member.user_a = (select auth.uid()) or member.user_b = (select auth.uid()))
+            and 'aani-conversation:' || member.user_a || ':' || member.user_b = realtime.topic()
+            and public.aani_is_user_blocked(member.user_a, member.user_b)
+        )
+      )$p$;
+  end if;
+
+  -- قنوات المكالمات: aani-call-user-<recipient>
+  execute $p$drop policy if exists aani_call_inbox_broadcast_block_write on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_broadcast_block_write on realtime.messages
+    as restrictive for insert to authenticated
+    with check (
+      extension <> 'broadcast'
+      or coalesce(realtime.topic(), '') not like 'aani-call-user-%'
+      or public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
+    )$p$;
+  execute $p$drop policy if exists aani_call_inbox_broadcast_block_read on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_broadcast_block_read on realtime.messages
+    as restrictive for select to authenticated
+    using (
+      extension <> 'broadcast'
+      or coalesce(realtime.topic(), '') not like 'aani-call-user-%'
+      or public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
+    )$p$;
+  execute $p$drop policy if exists aani_call_inbox_broadcast_read on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_broadcast_read on realtime.messages
+    for select to authenticated
+    using (
+      extension = 'broadcast'
+      and coalesce(realtime.topic(), '') like 'aani-call-user-%'
+      and public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
+    )$p$;
+  execute $p$drop policy if exists aani_call_inbox_broadcast_write on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_broadcast_write on realtime.messages
+    for insert to authenticated
+    with check (
+      extension = 'broadcast'
+      and coalesce(realtime.topic(), '') like 'aani-call-user-%'
+      and public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
+    )$p$;
+end $$;
+
+-- ---------------------------------------------------------------------
 -- 11) تحقق سريع بعد التطبيق
 -- ---------------------------------------------------------------------
 do $$
@@ -1265,6 +1520,53 @@ begin
     where n.nspname = 'public' and p.proname = 'aani_block_user' and p.prosecdef
   ) then
     raise exception 'ASSERT: aani_block_user must be security definer';
+  end if;
+  if to_regclass('public.follows') is not null and not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'follows'
+      and policyname = 'aani_follows_block_select_guard' and permissive = 'RESTRICTIVE'
+  ) then
+    raise exception 'ASSERT: follows select block guard missing';
+  end if;
+  if to_regclass('public.message_reactions') is not null and not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'message_reactions'
+      and policyname = 'aani_message_reactions_block_select' and permissive = 'RESTRICTIVE'
+  ) then
+    raise exception 'ASSERT: message_reactions block guard missing';
+  end if;
+  if to_regclass('public.message_conversation_requests') is not null and not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'message_conversation_requests'
+      and policyname = 'aani_message_requests_block_select' and permissive = 'RESTRICTIVE'
+  ) then
+    raise exception 'ASSERT: message request block guard missing';
+  end if;
+  if to_regclass('public.aani_message_conversation_members') is not null then
+    if not exists (
+      select 1 from pg_trigger
+      where tgrelid = 'public.aani_message_conversation_members'::regclass
+        and tgname = 'aani_blocked_aani_message_conversation_members_trg'
+        and not tgisinternal
+    ) then
+      raise exception 'ASSERT: conversation members block trigger missing';
+    end if;
+  end if;
+  if to_regclass('public.message_reactions') is not null and not exists (
+    select 1 from pg_trigger
+    where tgrelid = 'public.message_reactions'::regclass
+      and tgname = 'aani_blocked_message_reactions_trg'
+      and not tgisinternal
+  ) then
+    raise exception 'ASSERT: message reactions block trigger missing';
+  end if;
+  if to_regclass('public.message_conversation_requests') is not null and not exists (
+    select 1 from pg_trigger
+    where tgrelid = 'public.message_conversation_requests'::regclass
+      and tgname = 'aani_blocked_message_conversation_requests_trg'
+      and not tgisinternal
+  ) then
+    raise exception 'ASSERT: message requests block trigger missing';
   end if;
 end $$;
 

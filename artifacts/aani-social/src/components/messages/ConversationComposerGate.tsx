@@ -21,9 +21,11 @@ import {
   type PartnerSuspensionState,
 } from '@/lib/messagesPartnerSuspension';
 import type { BlockRelationship } from '@/lib/blockState';
+import { subscribeBlockChanged } from '@/lib/blockState';
 
 type Props = {
   partnerId: string | null;
+  viewerId?: string | null;
   onUnblocked?: () => void;
   onBlockStateChange?: (state: BlockRelationship) => void;
   children: ReactNode;
@@ -31,6 +33,7 @@ type Props = {
 
 export default function ConversationComposerGate({
   partnerId,
+  viewerId,
   onUnblocked,
   onBlockStateChange,
   children,
@@ -68,6 +71,16 @@ export default function ConversationComposerGate({
       cancelled = true;
     };
   }, [partnerId, onBlockStateChange]);
+
+  // الحظر/رفع الحظر من أي شاشة أخرى يحدّث حالة المحرر فوراً بلا إعادة تركيب.
+  useEffect(() => subscribeBlockChanged(detail => {
+    if (!partnerId) return;
+    if (detail.actorId && viewerId && detail.actorId !== viewerId) return;
+    if (detail.targetId !== partnerId) return;
+    const next: BlockRelationship = detail.blocked ? 'blocked' : 'none';
+    setBlockState(current => (current === next ? current : next));
+    onBlockStateChange?.(next);
+  }), [partnerId, viewerId, onBlockStateChange]);
 
   const unblock = async () => {
     if (!partnerId || unblocking) return;
