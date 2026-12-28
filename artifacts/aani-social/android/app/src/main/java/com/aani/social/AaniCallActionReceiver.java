@@ -7,8 +7,11 @@ import android.content.Intent;
 /**
  * أزرار واجهة النظام لإشعار المكالمة:
  *   * قبول: يفتح التطبيق على call_id الصحيح ويطلب قبول المكالمة (الضغط على
- *     الإشعار نفسه فتحٌ فقط وليس قبولاً).
- *   * رفض: يرفض الجلسة على الخادم بجلسة المستخدم المحفوظة ويغلق الإشعار.
+ *     الإشعار نفسه فتحٌ فقط وليس قبولاً). لا اتصال شبكي هنا: MainActivity
+ *     يحفظ الإجراء ثم ينفّذه React.
+ *   * رفض/إنهاء: ينفّذ RPC على خيط خلفي مع BroadcastReceiver.goAsync()، وينهي
+ *     الحالة دائماً في finally. إن نجح RPC فحسب فلا يُعاد الإجراء إلى React؛
+ *     وعند غياب الجلسة/401/فشل الشبكة يُحفظ الإجراء لاستكماله بعد استعادة الجلسة.
  */
 public class AaniCallActionReceiver extends BroadcastReceiver {
     @Override
@@ -21,8 +24,6 @@ public class AaniCallActionReceiver extends BroadcastReceiver {
         context.stopService(new Intent(context, AaniCallService.class));
         AaniCallNotifications.cancelCall(context);
         if (AaniCallNotifications.ACTION_CALL_ACCEPT.equals(action)) {
-            AaniCallState.setPendingAction("accept", callId, callerId, null);
-            AaniSupabase.queuePendingAction(context, "accept", callId, callerId);
             Intent launch = new Intent(context, MainActivity.class);
             launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             launch.putExtra(AaniCallNotifications.EXTRA_CALL_ACTION, "accept");
@@ -31,12 +32,24 @@ public class AaniCallActionReceiver extends BroadcastReceiver {
             context.startActivity(launch);
             return;
         }
-        if (AaniCallNotifications.ACTION_CALL_DECLINE.equals(action)) {
-            AaniSupabase.declineCall(context, callId, callerId);
+        if (!AaniCallNotifications.ACTION_CALL_DECLINE.equals(action)
+            && !AaniCallNotifications.ACTION_CALL_END.equals(action)) {
             return;
         }
-        if (AaniCallNotifications.ACTION_CALL_END.equals(action)) {
-            AaniSupabase.endCall(context, callId, callerId, "ended");
-        }
+        final PendingResult pending = goAsync();
+        final Context app = context.getApplicationContext();
+        final String resolvedAction = action;
+        AaniCallState.runBackground(() -> {
+            try {
+                if (AaniCallNotifications.ACTION_CALL_DECLINE.equals(resolvedAction)) {
+                    AaniSupabase.declineCall(app, callId, callerId);
+                } else {
+                    AaniSupabase.endCall(app, callId, callerId, "ended");
+                }
+            } finally {
+                // لا يبقى BroadcastReceiver معلّقاً أبداً، نجح الطلب أم فشل.
+                pending.finish();
+            }
+        });
     }
 }

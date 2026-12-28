@@ -95,13 +95,21 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
         let mode = stringValue(data["mode"]) == "video" ? "video" : "audio"
 
         DispatchQueue.main.async {
+            var completionCalled = false
+            let completeOnce = {
+                DispatchQueue.main.async {
+                    guard !completionCalled else { return }
+                    completionCalled = true
+                    completion()
+                }
+            }
             // PushKit يفرض الإبلاغ عن كل Push؛ المكالمة نفسها تُحدَّث بلا تكرار UI.
             if let existing = self.callsByCallId[callId] {
                 self.provider.reportCall(
                     with: existing.uuid,
                     updated: self.callUpdate(callId: callId, callerId: callerId, callerName: callerName, mode: mode)
                 )
-                completion()
+                completeOnce()
                 return
             }
             let uuid = UUID()
@@ -109,14 +117,25 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
             self.callsByCallId[callId] = call
             self.callsByUuid[uuid] = call
             let update = self.callUpdate(callId: callId, callerId: callerId, callerName: callerName, mode: mode)
-            self.provider.reportNewIncomingCall(with: uuid, update: update) { error in
-                if error != nil {
-                    self.cleanup(uuid: uuid)
+            self.provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+                DispatchQueue.main.async {
+                    guard let self = self else {
+                        completeOnce()
+                        return
+                    }
+                    if error != nil {
+                        // فشل CallKit: تُنظَّف الحالة ولا يُرسل incomingCallPresented،
+                        // فتعرض واجهة React المكالمة الواردة كبديل بدل إخفائها بلا واجهة نظام.
+                        self.cleanup(uuid: uuid)
+                        completeOnce()
+                        return
+                    }
+                    // لا تُرسل الواجهة الأصلية إلا بعد نجاح reportNewIncomingCall.
+                    NativeCallPlugin.deliverIncomingPresented(callId: callId)
+                    self.scheduleExpiry(uuid: uuid)
+                    completeOnce()
                 }
-                completion()
             }
-            NativeCallPlugin.deliverIncomingPresented(callId: callId)
-            self.scheduleExpiry(uuid: uuid)
         }
     }
 
@@ -137,7 +156,6 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
             guard let self = self, let call = self.callsByUuid[uuid], !self.answered.contains(uuid) else { return }
             self.provider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
             NativeSupabase.endCall(callId: call.callId, reason: "no-answer", callerId: call.callerId)
-            NativeCallPlugin.deliverAction(["action": "end", "callId": call.callId, "callerId": call.callerId])
             self.cleanup(uuid: uuid)
         }
         expiryTimers[uuid] = timer
@@ -193,11 +211,6 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
         let timeout = DispatchWorkItem { [weak self] in
             guard let self = self, self.pendingAnswerActions[call.callId] != nil else { return }
             self.rejectAnswer(callId: call.callId, endReason: .failed)
-            NativeCallPlugin.deliverAction([
-                "action": "end",
-                "callId": call.callId,
-                "callerId": call.callerId,
-            ])
         }
         pendingAnswerTimers[call.callId] = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: timeout)
@@ -253,18 +266,8 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
             }
             if answered.contains(action.callUUID) {
                 NativeSupabase.endCall(callId: call.callId, reason: "ended", callerId: call.callerId)
-                NativeCallPlugin.deliverAction([
-                    "action": "end",
-                    "callId": call.callId,
-                    "callerId": call.callerId,
-                ])
             } else {
                 NativeSupabase.declineCall(callId: call.callId, callerId: call.callerId)
-                NativeCallPlugin.deliverAction([
-                    "action": "decline",
-                    "callId": call.callId,
-                    "callerId": call.callerId,
-                ])
             }
             cleanup(uuid: action.callUUID)
         }

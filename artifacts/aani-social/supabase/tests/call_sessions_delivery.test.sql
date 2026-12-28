@@ -403,4 +403,139 @@ end
 $$;
 reset role;
 
+-- 4) Call push outbox: creating a call session writes exactly one call event in
+--    the same transaction; duplicate create does not duplicate; block in either
+--    direction and disabled message notifications suppress it; no fake message
+--    or public notification row; payload carries the native fields.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-00000000000a', true);
+do $$
+declare
+  v_row public.call_sessions;
+begin
+  v_row := public.aani_create_call_session(
+    'call-sql-outbox-1',
+    'b0000000-0000-0000-0000-00000000000b',
+    'audio',
+    '{"type":"offer","sdp":"v=0 outbox"}'::jsonb,
+    'سارة',
+    'sara',
+    null
+  );
+  if v_row.call_id <> 'call-sql-outbox-1' then raise exception 'outbox call must be created'; end if;
+  perform public.aani_create_call_session(
+    'call-sql-outbox-1',
+    'b0000000-0000-0000-0000-00000000000b',
+    'audio',
+    '{"type":"offer","sdp":"v=0 again"}'::jsonb,
+    'سارة',
+    'sara',
+    null
+  );
+end
+$$;
+reset role;
+
+-- Block direction A -> B suppresses the call event.
+insert into public.user_blocks (blocker_id, blocked_id)
+values ('a0000000-0000-0000-0000-00000000000a', 'b0000000-0000-0000-0000-00000000000b');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-00000000000a', true);
+select public.aani_create_call_session(
+  'call-sql-block-ab',
+  'b0000000-0000-0000-0000-00000000000b',
+  'audio',
+  '{"type":"offer","sdp":"v=0 block-ab"}'::jsonb
+);
+reset role;
+delete from public.user_blocks
+where blocker_id = 'a0000000-0000-0000-0000-00000000000a'
+  and blocked_id = 'b0000000-0000-0000-0000-00000000000b';
+
+-- Block direction B -> A suppresses the call event.
+insert into public.user_blocks (blocker_id, blocked_id)
+values ('b0000000-0000-0000-0000-00000000000b', 'a0000000-0000-0000-0000-00000000000a');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-00000000000a', true);
+select public.aani_create_call_session(
+  'call-sql-block-ba',
+  'b0000000-0000-0000-0000-00000000000b',
+  'audio',
+  '{"type":"offer","sdp":"v=0 block-ba"}'::jsonb
+);
+reset role;
+delete from public.user_blocks
+where blocker_id = 'b0000000-0000-0000-0000-00000000000b'
+  and blocked_id = 'a0000000-0000-0000-0000-00000000000a';
+
+-- Disabled message notifications for the recipient suppress the call event.
+update public.profiles
+set notification_settings = '{"messages":"false"}'::jsonb
+where id = 'b0000000-0000-0000-0000-00000000000b';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-00000000000a', true);
+select public.aani_create_call_session(
+  'call-sql-muted',
+  'b0000000-0000-0000-0000-00000000000b',
+  'video',
+  '{"type":"offer","sdp":"v=0 muted"}'::jsonb
+);
+reset role;
+update public.profiles
+set notification_settings = '{}'::jsonb
+where id = 'b0000000-0000-0000-0000-00000000000b';
+
+do $$
+declare
+  v_count integer;
+  v_row public.notification_outbox;
+  v_messages integer;
+  v_notifications integer;
+begin
+  select count(*) into v_count
+  from public.notification_outbox
+  where dedupe_key = 'call:call-sql-outbox-1';
+  if v_count <> 1 then
+    raise exception 'creating a call session must enqueue exactly one call outbox event, got %', v_count;
+  end if;
+
+  select * into v_row
+  from public.notification_outbox
+  where dedupe_key = 'call:call-sql-outbox-1';
+  if v_row.event_type <> 'call' then
+    raise exception 'call outbox event_type must be call, got %', v_row.event_type;
+  end if;
+  if v_row.recipient_user_id <> 'b0000000-0000-0000-0000-00000000000b' then
+    raise exception 'call outbox must target the recipient';
+  end if;
+  if v_row.aggregate_type <> 'call' then
+    raise exception 'call outbox aggregate_type must be call, got %', v_row.aggregate_type;
+  end if;
+  if v_row.payload ->> 'call_id' <> 'call-sql-outbox-1'
+    or v_row.payload ->> 'mode' <> 'audio'
+    or v_row.payload ->> 'sender_id' <> 'a0000000-0000-0000-0000-00000000000a'
+    or v_row.payload ->> 'recipient_id' <> 'b0000000-0000-0000-0000-00000000000b'
+    or v_row.payload ->> 'actor_name' <> 'سارة' then
+    raise exception 'call outbox payload is incomplete: %', v_row.payload;
+  end if;
+
+  if exists (
+    select 1 from public.notification_outbox
+    where dedupe_key in ('call:call-sql-block-ab', 'call:call-sql-block-ba', 'call:call-sql-muted')
+  ) then
+    raise exception 'blocked or muted call must not enqueue an outbox event';
+  end if;
+
+  -- No public notification row and no fake message row was written.
+  select count(*) into v_notifications from public.notifications;
+  if v_notifications <> 0 then
+    raise exception 'calls must not write public notifications rows, got %', v_notifications;
+  end if;
+  select count(*) into v_messages from public.messages;
+  if v_messages <> 2 then
+    raise exception 'calls must not write fake messages rows, got %', v_messages;
+  end if;
+end
+$$;
+
 rollback;

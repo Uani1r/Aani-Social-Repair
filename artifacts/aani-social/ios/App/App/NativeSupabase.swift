@@ -113,15 +113,15 @@ enum NativeSupabase {
     }
 
     private static func finishOrQueue(action: String, callId: String, callerId: String, path: String, body: [String: Any]) {
+        let payload: [String: Any] = ["action": action, "callId": callId, "callerId": callerId]
         guard let bearer = accessToken else {
-            queuePendingAction(action: action, callId: callId, callerId: callerId)
-            NativeCallPlugin.deliverAction(["action": action, "callId": callId, "callerId": callerId])
+            NativeCallPlugin.deliverAction(payload)
             return
         }
         postRpc(path: path, body: body, bearer: bearer) { ok in
             guard !ok else { return }
-            queuePendingAction(action: action, callId: callId, callerId: callerId)
-            NativeCallPlugin.deliverAction(["action": action, "callId": callId, "callerId": callerId])
+            // فشل المصادقة/الشبكة: React يعيد المحاولة بعد استعادة الجلسة (مرة واحدة).
+            NativeCallPlugin.deliverAction(payload)
         }
     }
 

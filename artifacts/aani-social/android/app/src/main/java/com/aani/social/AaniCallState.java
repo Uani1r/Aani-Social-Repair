@@ -11,7 +11,7 @@ import java.util.concurrent.Executors;
  * التطبيق في المقدمة الآن. لا تُستخدم لعرض واجهة React نفسها.
  */
 final class AaniCallState {
-    private static final Object LOCK = new Object();
+    static final Object LOCK = new Object();
     private static String pendingAction;
     private static String pendingCallId;
     private static String pendingCallerId;

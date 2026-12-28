@@ -93,6 +93,14 @@ jobs:
           npx cap sync android
           test -f android/app/src/main/assets/public/index.html
 
+      # اختبارات JVM المحلية: تحقق JWT الصارم وsubject المطابق لجلسة Android الأصلية.
+      - name: Android JVM unit tests (strict JWT session validation)
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
       # التجميع نفسه: يترجم ملفات Java ويُدمج البيان في ناتج debug بلا توقيع.
       - name: Assemble the Android debug build
         working-directory: artifacts/aani-social/android

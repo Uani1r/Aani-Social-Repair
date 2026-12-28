@@ -349,3 +349,105 @@ test('Android: null في accessToken يسلك مسار تسجيل الخروج �
     assert.match(clearPending, new RegExp(`${field} = null`));
   }
 });
+
+test('Android: تحقق JWT صارم وsubject مطابق قبل إعادة accessToken', () => {
+  const androidSupabase = readFile('android/app/src/main/java/com/aani/social/AaniSupabase.java');
+  const subject = methodBody(androidSupabase, 'static String tokenSubject(');
+  assert.match(subject, /split\("\\\\\.", -1\)/);
+  assert.match(subject, /parts\.length != 3/);
+  assert.match(subject, /parts\[0\]\.isEmpty\(\) \|\| parts\[1\]\.isEmpty\(\) \|\| parts\[2\]\.isEmpty\(\)/);
+  assert.match(subject, /decodeJwtSegment\(parts\[0\]\) == null/);
+  assert.match(subject, /decodeJwtSegment\(parts\[1\]\)/);
+  assert.match(subject, /sub instanceof String/);
+  const valid = methodBody(androidSupabase, 'static String tokenForSubject(');
+  assert.match(valid, /expected\.isEmpty\(\) \|\| !subject\.equals\(expected\)/);
+  const access = methodBody(androidSupabase, 'private static String accessToken(');
+  assert.match(access, /tokenForSubject\(token, expected\)/);
+  assert.match(access, /remove\(KEY_TOKEN_SUB\)/);
+  const setAuth = methodBody(androidSupabase, 'static void setAuthSession(');
+  assert.match(setAuth, /if \(subject\.isEmpty\(\)\) \{[\s\S]*?editor\.remove\(KEY_TOKEN_SUB\)/);
+  assert.match(androidSupabase, /AES\/GCM\/NoPadding/);
+  const tokenTest = readFile('android/app/src/test/java/com/aani/social/AaniSupabaseTokenTest.java');
+  assert.match(tokenTest, /rejectsTwoPartJwtEvenWithValidSub/);
+  assert.match(tokenTest, /rejectsFourPartJwt/);
+  assert.match(tokenTest, /rejectsEmptySegments/);
+  assert.match(tokenTest, /rejectsInvalidHeader/);
+  assert.match(tokenTest, /rejectsInvalidPayload/);
+  assert.match(tokenTest, /accountSwitchDoesNotReturnPreviousAccountToken/);
+});
+
+test('Android: BroadcastReceiver ينفّذ الشبكة على خيط خلفي وينهي goAsync في finally', () => {
+  const receiver = readFile('android/app/src/main/java/com/aani/social/AaniCallActionReceiver.java');
+  const receive = methodBody(receiver, 'public void onReceive(');
+  assert.match(receive, /final PendingResult pending = goAsync\(\)/);
+  assert.match(receive, /AaniCallState\.runBackground\(/);
+  assert.match(receive, /try \{[\s\S]*?finally \{[\s\S]*?pending\.finish\(\)/);
+  assert.match(receive, /AaniSupabase\.declineCall\(app, callId, callerId\)/);
+  assert.match(receive, /AaniSupabase\.endCall\(app, callId, callerId, "ended"\)/);
+  // القبول يفتح التطبيق بلا طلب شبكي على الخيط الرئيسي ولا يكرر الحفظ.
+  const acceptStart = receive.indexOf('ACTION_CALL_ACCEPT.equals(action)');
+  const acceptEnd = receive.indexOf('if (!AaniCallNotifications.ACTION_CALL_DECLINE', acceptStart);
+  const acceptBranch = receive.slice(acceptStart, acceptEnd);
+  assert.match(acceptBranch, /context\.startActivity\(launch\)/);
+  assert.doesNotMatch(acceptBranch, /AaniSupabase\.(declineCall|endCall)|queuePendingAction|setPendingAction/);
+});
+
+test('أصلية: مسار تسليم واحد للإجراء (consume يمسح الذاكرة والملفات معاً)', () => {
+  const androidPlugin = readFile('android/app/src/main/java/com/aani/social/NativeCallPlugin.java');
+  const androidConsume = methodBody(androidPlugin, 'public void consumePendingAction(');
+  assert.match(androidConsume, /synchronized \(AaniCallState\.LOCK\)/);
+  assert.match(androidConsume, /AaniCallState\.consumePendingAction\(\)/);
+  assert.match(androidConsume, /AaniSupabase\.consumePersistedAction\(getContext\(\)\)/);
+  const androidDispatch = methodBody(androidPlugin, 'static void dispatchPendingAction(');
+  assert.doesNotMatch(androidDispatch, /consumePendingAction\(\)/);
+  assert.match(androidDispatch, /plugin\.notifyListeners\("callAction", object\)/);
+
+  const iosPlugin = readFile('ios/App/App/NativeCallPlugin.swift');
+  const iosConsumeBody = methodBody(iosPlugin, '@objc func consumePendingAction(');
+  assert.match(iosConsumeBody, /NativeCallPlugin\.pendingAction = nil/);
+  assert.match(iosConsumeBody, /NativeSupabase\.consumePersistedAction\(\)/);
+  const iosDeliver = methodBody(iosPlugin, 'static func deliverAction(');
+  assert.match(iosDeliver, /NativeSupabase\.queuePendingAction\(action: actionName, callId: callId, callerId: callerId\)/);
+  assert.match(iosDeliver, /plugin\.notifyListeners\("callAction", data: \["pending": true\]\)/);
+  assert.doesNotMatch(iosDeliver, /pendingAction = nil/);
+
+  const callManager = readFile('src/components/CallManager.tsx');
+  assert.match(callManager, /addNativeCallListener\('callAction', \(\) => \{\s*\/\/[^\n]*\n\s*consume\(\);\s*\}\)/);
+  assert.match(callManager, /handledNativeActionsRef/);
+  // لا إدراج إشعار مكالمة عاماً من العميل بعد trigger الخادم.
+  assert.doesNotMatch(callManager, /\.from\('notifications'\)\.insert\(notificationPayload\)/);
+  assert.doesNotMatch(callManager, /type: 'call',\s*content: mode === 'video'/);
+});
+
+test('iOS: CallKit لا يُخفي واجهة React إلا بعد نجاح reportNewIncomingCall', () => {
+  const manager = readFile('ios/App/App/NativeCallManager.swift');
+  const receive = methodBody(manager, 'didReceiveIncomingPushWith payload:');
+  const reportIndex = receive.indexOf('reportNewIncomingCall');
+  const presentedIndex = receive.indexOf('NativeCallPlugin.deliverIncomingPresented');
+  assert.ok(reportIndex >= 0 && presentedIndex > reportIndex, 'incomingCallPresented بعد reportNewIncomingCall');
+  const callbackStart = receive.indexOf('reportNewIncomingCall');
+  const callback = receive.slice(callbackStart);
+  const failureIndex = callback.indexOf('cleanup(uuid: uuid)');
+  const successPresented = callback.indexOf('NativeCallPlugin.deliverIncomingPresented');
+  assert.ok(failureIndex >= 0 && successPresented > failureIndex, 'الفشل ينظف الحالة قبل مسار النجاح');
+  assert.match(callback, /if error != nil \{[\s\S]*?self\.cleanup\(uuid: uuid\)[\s\S]*?return[\s\S]*?\}[\s\S]*?deliverIncomingPresented/);
+  assert.match(receive, /completeOnce/);
+  assert.match(receive, /guard !completionCalled else \{ return \}/);
+  // الرفض/الإنهاء من CallKit لا يعيد إرسال الإجراء عند نجاح RPC الأصلي.
+  const endAction = methodBody(manager, 'perform action: CXEndCallAction');
+  assert.doesNotMatch(endAction, /NativeCallPlugin\.deliverAction/);
+  const expiry = methodBody(manager, 'private func scheduleExpiry(');
+  assert.doesNotMatch(expiry, /NativeCallPlugin\.deliverAction/);
+});
+
+test('iOS: entitlements منفصلة لـDebug (development) وRelease (production)', () => {
+  const debugEntitlements = readFile('ios/App/App/App.entitlements');
+  assert.match(debugEntitlements, /<key>aps-environment<\/key>\s*<string>development<\/string>/);
+  const releaseEntitlements = readFile('ios/App/App/App.Release.entitlements');
+  assert.match(releaseEntitlements, /<key>aps-environment<\/key>\s*<string>production<\/string>/);
+  const project = readFile('ios/App/App.xcodeproj/project.pbxproj');
+  const debugConfig = methodBody(project, '504EC3171FED79650016851F /* Debug */ =');
+  assert.match(debugConfig, /CODE_SIGN_ENTITLEMENTS = App\/App\.entitlements;/);
+  const releaseConfig = methodBody(project, '504EC3181FED79650016851F /* Release */ =');
+  assert.match(releaseConfig, /CODE_SIGN_ENTITLEMENTS = App\/App\.Release\.entitlements;/);
+});

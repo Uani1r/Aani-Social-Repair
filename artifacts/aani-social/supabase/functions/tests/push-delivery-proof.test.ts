@@ -621,3 +621,45 @@ Deno.test("Android أصلي: رسالة data-only عالية الأولوية ب
   assertEqual(data.delivery_token, "k".repeat(64), "الرمز يصل إلى الخدمة الأصلية");
   assertEqual(data.message_id, "m-native", "message_id يصل");
 });
+
+// حدث مكالمة من outbox: كل الحقول التي تحتاجها الخدمة الأصلية وPushKit موجودة،
+// وتُستعمل actor_name من حمولة الخادم حتى لو تعذّر تحميل ملف صاحب المكالمة.
+Deno.test("حدث مكالمة: call_id وsender_id وmode وactor_name تصل إلى الجهاز", () => {
+  const task: OutboxTask = {
+    id: "t-call",
+    recipient_user_id: RECIPIENT,
+    event_type: "call",
+    payload: {
+      call_id: "call-12345678",
+      sender_id: SENDER,
+      mode: "video",
+      actor_name: "سارة",
+    },
+  };
+  const androidNative = buildFcmMessage(
+    task,
+    { id: "d-android", token: "tok-android", platform: "android", provider: "fcm", metadata: { surface: "native" } },
+    null,
+  );
+  assert(androidNative.notification === undefined, "مكالمة Android أصلية بلا notification علوية");
+  assertEqual((androidNative.android as Record<string, string>).priority, "high", "أولوية عالية للمكالمة");
+  const data = (androidNative.data || {}) as Record<string, string>;
+  assertEqual(data.type, "call", "نوع الحدث call");
+  assertEqual(data.call_id, "call-12345678", "call_id يصل");
+  assertEqual(data.sender_id, SENDER, "sender_id يصل من الحمولة");
+  assertEqual(data.mode, "video", "mode يصل");
+  assertEqual(data.actor_name, "سارة", "actor_name يصل من حمولة الخادم");
+  assertEqual(data.title, "سارة", "العنوان هو اسم المتصل");
+  assertEqual(data.url, `/messages/${SENDER}?openCall=1&callerId=${SENDER}&callId=call-12345678`, "وجهة فتح المكالمة");
+
+  const pushkit = buildFcmMessage(
+    task,
+    { id: "d-voip", token: "voip-token", platform: "ios", provider: "pushkit", metadata: { surface: "native" } },
+    null,
+  );
+  const voipData = (pushkit.data || {}) as Record<string, string>;
+  assertEqual(voipData.call_id, "call-12345678", "PushKit يستقبل call_id");
+  assertEqual(voipData.sender_id, SENDER, "PushKit يستقبل sender_id");
+  assertEqual(voipData.mode, "video", "PushKit يستقبل mode");
+  assertEqual(voipData.actor_name, "سارة", "PushKit يستقبل actor_name");
+});

@@ -80,6 +80,17 @@ Deno.test("PushKit VoIP: موضوع <bundle>.voip ونوع voip وحمولة ب�
   assertEqual(payload.call_id, "call-123", "call_id في الحمولة");
   assertEqual(payload.sender_id, "a0000000-0000-0000-0000-00000000000a", "sender_id في الحمولة");
   assertEqual(payload.mode, "video", "mode في الحمولة");
+  assertEqual(payload.actor_name, "سارة", "actor_name في الحمولة");
+});
+
+Deno.test("عامل push-outbox يوجّه apns/pushkit إلى APNs وfcm إلى FCM", async () => {
+  const source = await Deno.readTextFile(
+    new URL("../push-outbox/index.ts", import.meta.url),
+  );
+  assert(source.includes("sendToDevice"), "دالة التوجيه حسب الجهاز موجودة");
+  assert(source.includes("provider === 'apns' || provider === 'pushkit'"), "apns/pushkit يذهبان إلى APNs");
+  assert(source.includes("sendApnsPush(resolution.config, device, apnsPayloadFromFcmMessage(message, device))"), "إرسال APNs مع حمولة الجهاز");
+  assert(source.includes("return await sendFcmMessage(projectId, account, message)"), "fcm يذهب إلى FCM");
 });
 
 Deno.test("apnsPayloadFromFcmMessage يحوّل نفس رسالة FCM بلا فقدان الحقول", () => {

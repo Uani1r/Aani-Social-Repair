@@ -101,18 +101,73 @@ final class AaniSupabase {
         }
     }
 
-    /** subject (sub) من JWT لربط الإجراءات المعلقة بالمستخدم الحالي. */
-    private static String tokenSubject(String token) {
-        try {
-            String[] parts = token.split("\\.");
-            if (parts.length < 2) return "";
-            byte[] decoded = Base64.decode(parts[1], Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-            JSONObject payload = new JSONObject(new String(decoded, StandardCharsets.UTF_8));
-            String sub = payload.optString("sub", "");
-            return sub == null ? "" : sub.trim();
-        } catch (Exception error) {
-            return "";
+    /** فك Base64URL صارم (بلا حشو وبأبجدية Base64URL وحدها) إلى بايتات. */
+    private static byte[] decodeBase64Url(String segment) {
+        if (segment == null || segment.isEmpty()) return null;
+        if ((segment.length() & 3) == 1) return null;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        int buffer = 0;
+        int bits = 0;
+        for (int index = 0; index < segment.length(); index++) {
+            char value = segment.charAt(index);
+            int code;
+            if (value >= 'A' && value <= 'Z') code = value - 'A';
+            else if (value >= 'a' && value <= 'z') code = value - 'a' + 26;
+            else if (value >= '0' && value <= '9') code = value - '0' + 52;
+            else if (value == '-') code = 62;
+            else if (value == '_') code = 63;
+            else return null;
+            buffer = (buffer << 6) | code;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                out.write((buffer >> bits) & 0xFF);
+            }
         }
+        return out.toByteArray();
+    }
+
+    /** فك جزء JWT والتحقق من أنه كائن JSON صالح (Header وPayload). */
+    private static JSONObject decodeJwtSegment(String segment) {
+        if (segment == null || segment.isEmpty()) return null;
+        byte[] decoded = decodeBase64Url(segment);
+        if (decoded == null || decoded.length == 0) return null;
+        try {
+            String text = new String(decoded, StandardCharsets.UTF_8).trim();
+            if (!text.startsWith("{")) return null;
+            return new JSONObject(text);
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    /**
+     * subject (sub) من JWT لربط الإجراءات المعلقة بالمستخدم الحالي.
+     * يُقبل فقط JWT بثلاثة أجزاء بالضبط (Header.Payload.Signature) وبلا جزء
+     * فارغ، مع Header وPayload صالحين Base64URL/JSON، وsub نصي غير فارغ.
+     */
+    static String tokenSubject(String token) {
+        if (token == null) return "";
+        String[] parts = token.split("\\.", -1);
+        if (parts.length != 3) return "";
+        if (parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) return "";
+        if (decodeJwtSegment(parts[0]) == null) return "";
+        JSONObject payload = decodeJwtSegment(parts[1]);
+        if (payload == null) return "";
+        Object sub = payload.opt("sub");
+        if (!(sub instanceof String)) return "";
+        return ((String) sub).trim();
+    }
+
+    /** يعيد الرمز فقط إذا كان JWT صالحاً وsubject المطابق مخزوناً وغير فارغ. */
+    static String tokenForSubject(String token, String expectedSubject) {
+        if (token == null) return "";
+        String trimmed = token.trim();
+        if (trimmed.isEmpty()) return "";
+        String subject = tokenSubject(trimmed);
+        String expected = expectedSubject == null ? "" : expectedSubject.trim();
+        if (subject.isEmpty() || expected.isEmpty() || !subject.equals(expected)) return "";
+        return trimmed;
     }
 
     static void setAuthSession(Context context, String accessToken, String supabaseUrl, String supabaseKey) {
@@ -138,16 +193,26 @@ final class AaniSupabase {
                 editor.remove(KEY_QUEUE);
                 AaniCallState.clearPendingAction();
             }
-            String encrypted = encryptToken(trimmed);
-            if (!encrypted.isEmpty()) {
-                editor.putString(KEY_TOKEN_CIPHER, encrypted);
-                editor.remove(KEY_TOKEN_LEGACY);
-            } else {
-                // فشل Keystore نادر: لا نخزن الرمز كنص عادي؛ نمسح القديم.
+            if (subject.isEmpty()) {
+                // رمز غير صالح: امسح subject القديم والرمز معه فلا تبقى هوية سابقة.
                 editor.remove(KEY_TOKEN_CIPHER);
                 editor.remove(KEY_TOKEN_LEGACY);
+                editor.remove(KEY_TOKEN_SUB);
+                editor.remove(KEY_PENDING_ACTION);
+                editor.remove(KEY_QUEUE);
+                AaniCallState.clearPendingAction();
+            } else {
+                String encrypted = encryptToken(trimmed);
+                if (!encrypted.isEmpty()) {
+                    editor.putString(KEY_TOKEN_CIPHER, encrypted);
+                    editor.remove(KEY_TOKEN_LEGACY);
+                } else {
+                    // فشل Keystore نادر: لا نخزن الرمز كنص عادي؛ نمسح القديم.
+                    editor.remove(KEY_TOKEN_CIPHER);
+                    editor.remove(KEY_TOKEN_LEGACY);
+                }
+                editor.putString(KEY_TOKEN_SUB, subject);
             }
-            if (!subject.isEmpty()) editor.putString(KEY_TOKEN_SUB, subject);
         }
         if (supabaseUrl != null && supabaseUrl.startsWith("https://")) editor.putString(KEY_URL, supabaseUrl.trim());
         if (supabaseKey != null && !supabaseKey.trim().isEmpty()) editor.putString(KEY_PUBLIC, supabaseKey.trim());
@@ -164,20 +229,38 @@ final class AaniSupabase {
 
     private static String accessToken(Context context) {
         SharedPreferences store = prefs(context);
+        String token = "";
         String encrypted = store.getString(KEY_TOKEN_CIPHER, null);
-        if (encrypted != null) return decryptToken(encrypted);
-        // ترقية من نسخة قديمة مخزنة كنص عادي: تشفيرها فوراً ثم حذف النص.
-        String legacy = store.getString(KEY_TOKEN_LEGACY, "");
-        if (legacy != null && !legacy.isEmpty()) {
-            String encryptedLegacy = encryptToken(legacy);
-            SharedPreferences.Editor editor = store.edit();
-            editor.remove(KEY_TOKEN_LEGACY);
-            if (!encryptedLegacy.isEmpty()) {
-                editor.putString(KEY_TOKEN_CIPHER, encryptedLegacy);
-                editor.putString(KEY_TOKEN_SUB, tokenSubject(legacy));
+        if (encrypted != null) {
+            token = decryptToken(encrypted);
+        } else {
+            // ترقية من نسخة قديمة مخزنة كنص عادي: تشفيرها فوراً ثم حذف النص.
+            String legacy = store.getString(KEY_TOKEN_LEGACY, "");
+            if (legacy != null && !legacy.isEmpty()) {
+                String encryptedLegacy = encryptToken(legacy);
+                SharedPreferences.Editor editor = store.edit();
+                editor.remove(KEY_TOKEN_LEGACY);
+                if (!encryptedLegacy.isEmpty()) {
+                    editor.putString(KEY_TOKEN_CIPHER, encryptedLegacy);
+                    editor.putString(KEY_TOKEN_SUB, tokenSubject(legacy));
+                }
+                editor.apply();
+                token = encryptedLegacy.isEmpty() ? "" : legacy;
             }
-            editor.apply();
-            return encryptedLegacy.isEmpty() ? "" : legacy;
+        }
+        String expected = store.getString(KEY_TOKEN_SUB, "");
+        String valid = tokenForSubject(token, expected);
+        if (!valid.isEmpty()) return valid;
+        // رمز تالف أو subject مختلف عن المخزون: لا تُعِد رمز حساب سابق أبداً.
+        if (!token.isEmpty()
+            || store.contains(KEY_TOKEN_CIPHER)
+            || store.contains(KEY_TOKEN_LEGACY)
+            || (expected != null && !expected.isEmpty())) {
+            store.edit()
+                .remove(KEY_TOKEN_CIPHER)
+                .remove(KEY_TOKEN_LEGACY)
+                .remove(KEY_TOKEN_SUB)
+                .apply();
         }
         return "";
     }
@@ -313,8 +396,10 @@ final class AaniSupabase {
     }
 
     private static void queueFromNative(Context context, String action, String callId, String callerId) {
-        queuePendingAction(context, action, callId, callerId);
-        AaniCallState.setPendingAction(action, callId, callerId, null);
+        synchronized (AaniCallState.LOCK) {
+            queuePendingAction(context, action, callId, callerId);
+            AaniCallState.setPendingAction(action, callId, callerId, null);
+        }
         NativeCallPlugin.dispatchPendingAction();
     }
 

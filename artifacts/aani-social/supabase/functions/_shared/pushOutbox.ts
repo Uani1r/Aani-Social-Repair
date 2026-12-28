@@ -401,7 +401,8 @@ export function buildFcmMessage(
   const eventType = safeText(task.event_type);
   const payloadType = safeText(payload.type);
   const actorId = safeText(actor?.id) || actorIdForTask(task);
-  const actorName = actorDisplayName(actor);
+  const payloadActorName = safeText(payload.actor_name);
+  const actorName = actorDisplayName(actor) || payloadActorName;
   const actorAvatar = trustedAvatarUrl(actor?.avatarUrl || '', options.avatarHosts);
   const data: Record<string, string> = {
     event_type: eventType,

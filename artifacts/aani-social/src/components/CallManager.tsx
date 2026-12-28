@@ -347,8 +347,9 @@ export default function CallManager({
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const videoSenderRef = useRef<{ connection: RTCPeerConnection; sender: RTCRtpSender } | null>(null);
   const cameraToggleRef = useRef(false);
-  const earlyCandidatesRef = useRef(new Map<string, RTCIceCandidateInit[]>());
+  const earlyCandidatesRef = useRef(new Map<string, Array<{ candidate: RTCIceCandidateInit; renegotiate: boolean }>>());
   const appliedCandidatesRef = useRef(new Map<string, Set<string>>());
+  const handledNativeActionsRef = useRef(new Set<string>());
   const sessionReadyCallIdRef = useRef<string | null>(null);
   const iceStoreRef = useRef<ReturnType<typeof createIceCandidateStore> | null>(null);
   if (!iceStoreRef.current) {
@@ -704,11 +705,11 @@ export default function CallManager({
     const candidates = earlyCandidatesRef.current.get(callId) || [];
     earlyCandidatesRef.current.delete(callId);
     const applied = appliedCandidatesRef.current.get(callId) || new Set<string>();
-    for (const candidate of candidates) {
-      const key = iceCandidateKey(candidate);
+    for (const item of candidates) {
+      const key = iceCandidateKey(item.candidate, item.renegotiate);
       if (!key || applied.has(key)) continue;
       try {
-        await connection.addIceCandidate(candidate);
+        await connection.addIceCandidate(item.candidate);
         applied.add(key);
       } catch (error) {
         console.warn('[calls] تعذر إضافة مرشح اتصال مبكر:', error);
@@ -734,7 +735,7 @@ export default function CallManager({
     if (!active || active.callId !== callId || active.peer.id !== remoteUserId || active.terminalStatus) return;
     const connection = connectionOverride ?? peerConnectionRef.current;
     if (!connection || (connectionOverride && peerConnectionRef.current && peerConnectionRef.current !== connection)) return;
-    const key = iceCandidateKey(candidate);
+    const key = iceCandidateKey(candidate, renegotiate);
     if (!key) return;
     const applied = appliedCandidatesRef.current.get(callId) || new Set<string>();
     if (applied.has(key)) return;
@@ -754,8 +755,8 @@ export default function CallManager({
       return;
     }
     const pending = earlyCandidatesRef.current.get(callId) || [];
-    if (pending.length < 128 && !pending.some(item => iceCandidateKey(item) === key)) {
-      earlyCandidatesRef.current.set(callId, [...pending, candidate]);
+    if (pending.length < 128 && !pending.some(item => iceCandidateKey(item.candidate, item.renegotiate) === key)) {
+      earlyCandidatesRef.current.set(callId, [...pending, { candidate, renegotiate }]);
     }
   }, []);
 
@@ -1416,14 +1417,9 @@ export default function CallManager({
       const activeCall = callRef.current;
       if (activeCall?.callId === callId) setActiveCall({ ...activeCall, localStream: acquiredStream, offer: localDescription.toJSON() });
       // حفظ الجلسة على الخادم مع نص العرض (offer) وانتظار تأكيد الصف: لا إشارة
-      // عرض ولا إشعار مكالمة قبل وجود جلسة خادمية يمكن استعادتها برقم call_id.
-      const notificationPayload = {
-        user_id: peer.id,
-        actor_id: currentUserId,
-        type: 'call',
-        content: mode === 'video' ? 'مكالمة فيديو واردة' : 'مكالمة صوتية واردة',
-        reference_id: callId,
-      };
+      // عرض ولا حدث Push قبل وجود جلسة خادمية يمكن استعادتها برقم call_id.
+      // حدث المكالمة يسجّله trigger الخادم في notification_outbox مع المعاملة نفسها،
+      // فلا نُدرج سجلاً عاماً في notifications ولا رسالة وهمية في messages.
       const committed = await commitOutgoingCall({
         createSession: async () => {
           const created = await createCallSessionOnServer(callId, peer.id, mode, localDescription.toJSON());
@@ -1449,14 +1445,6 @@ export default function CallManager({
             username: callerProfile?.username || '',
             avatarUrl: callerProfile?.avatar_url || null,
           });
-        },
-        sendNotification: async () => {
-          try {
-            const { error } = await supabase.from('notifications').insert(notificationPayload);
-            if (error) console.warn('[calls] تعذر إنشاء إشعار المكالمة:', error);
-          } catch (error) {
-            console.warn('[calls] تعذر إنشاء إشعار المكالمة:', error);
-          }
         },
         onSessionFailed: () => {
           toast.error('تعذر حفظ جلسة المكالمة على الخادم. تحقق من الاتصال ثم حاول مرة أخرى.');
@@ -1971,6 +1959,15 @@ export default function CallManager({
 
     const applyNativeAction = (action: NativeCallAction | null) => {
       if (!action || disposed) return;
+      const dedupeKey = [action.action || '', action.callId || '', action.callerId || '', action.url || ''].join('|');
+      if (dedupeKey !== '|||') {
+        if (handledNativeActionsRef.current.has(dedupeKey)) return;
+        handledNativeActionsRef.current.add(dedupeKey);
+        if (handledNativeActionsRef.current.size > 200) {
+          const oldest = handledNativeActionsRef.current.values().next().value;
+          if (oldest) handledNativeActionsRef.current.delete(oldest);
+        }
+      }
       if (action.url) {
         window.dispatchEvent(new CustomEvent('aani:native-notification-click', { detail: { url: action.url } }));
       }
@@ -2043,13 +2040,14 @@ export default function CallManager({
         if (token) void registerVoip(token);
       }).then(handle => { if (handle && !disposed) handles.push(handle); });
     }
-    void addNativeCallListener('callAction', value => {
-      applyNativeAction({
-        callId: typeof value.callId === 'string' ? value.callId : undefined,
-        callerId: typeof value.callerId === 'string' ? value.callerId : undefined,
-        action: typeof value.action === 'string' ? value.action as NativeCallAction['action'] : undefined,
-        url: typeof value.url === 'string' ? value.url : undefined,
+    const consume = () => {
+      void consumeNativeCallAction().then(action => {
+        if (action && !disposed) applyNativeAction(action);
       });
+    };
+    void addNativeCallListener('callAction', () => {
+      // الحدث إشعار وصول فقط؛ التسليم الفعلي عبر consume وحده فلا يتكرر.
+      consume();
     }).then(handle => { if (handle && !disposed) handles.push(handle); });
     void addNativeCallListener('incomingCallPresented', value => {
       const callId = typeof value.callId === 'string' ? value.callId : '';
@@ -2061,11 +2059,6 @@ export default function CallManager({
       }
     }).then(handle => { if (handle && !disposed) handles.push(handle); });
 
-    const consume = () => {
-      void consumeNativeCallAction().then(action => {
-        if (action && !disposed) applyNativeAction(action);
-      });
-    };
     consume();
     const handleVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') consume();

@@ -48,7 +48,8 @@ export type CommitOutgoingCallDeps = {
   createSession: () => Promise<CallSessionRow | null>;
   isActive: () => boolean;
   sendOffer: () => Promise<void>;
-  sendNotification: () => Promise<void>;
+  /** اختياري: أحداث المكالمة تُسجَّل في notification_outbox من الخادم. */
+  sendNotification?: () => Promise<void>;
   onSessionFailed: () => void;
   onCancelled: () => void;
 };
@@ -69,7 +70,7 @@ export async function commitOutgoingCall(deps: CommitOutgoingCallDeps): Promise<
   }
   await deps.sendOffer();
   if (!deps.isActive()) return false;
-  await deps.sendNotification();
+  if (deps.sendNotification) await deps.sendNotification();
   return true;
 }
 

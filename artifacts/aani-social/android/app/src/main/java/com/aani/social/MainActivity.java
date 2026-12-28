@@ -62,14 +62,16 @@ public class MainActivity extends BridgeActivity {
         boolean hasUrl = url != null && !url.isEmpty();
         boolean hasCall = callId != null && !callId.isEmpty();
         if (!hasCallAction && !hasUrl && !hasCall) return;
-        AaniCallState.setPendingAction(
-            hasCallAction ? callAction : "open",
-            hasCall ? callId : null,
-            callerId,
-            hasUrl ? url : null
-        );
-        if (hasCallAction || hasCall) {
-            AaniSupabase.queuePendingAction(this, hasCallAction ? callAction : "open", hasCall ? callId : null, callerId);
+        synchronized (AaniCallState.LOCK) {
+            AaniCallState.setPendingAction(
+                hasCallAction ? callAction : "open",
+                hasCall ? callId : null,
+                callerId,
+                hasUrl ? url : null
+            );
+            if (hasCallAction || hasCall) {
+                AaniSupabase.queuePendingAction(this, hasCallAction ? callAction : "open", hasCall ? callId : null, callerId);
+            }
         }
         // تنظيف الإضافات كي لا يُعاد تطبيق الإجراء نفسه في onNewIntent لاحق.
         intent.removeExtra(AaniCallNotifications.EXTRA_CALL_ACTION);

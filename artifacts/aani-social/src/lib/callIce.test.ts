@@ -20,6 +20,8 @@ test('مفتاح المرشح ثابت عبر الإرسال والبث، وال
   const again = { ...candidate, candidate: ` ${candidate.candidate} ` };
   assert.ok(iceCandidateKey(candidate));
   assert.equal(iceCandidateKey(candidate), iceCandidateKey(again));
+  assert.equal(iceCandidateKey(candidate), iceCandidateKey(candidate, false));
+  assert.notEqual(iceCandidateKey(candidate, false), iceCandidateKey(candidate, true));
   assert.notEqual(
     iceCandidateKey(candidate),
     iceCandidateKey({ ...candidate, sdpMid: '1' }),
@@ -146,4 +148,46 @@ test('طابور ICE مفصول لكل مكالمة ولا يدخل مرشح م�
   assert.equal(await done.persist('call-x', oldCandidate, false, false), 'queued');
   assert.equal(await done.flush('call-x'), true);
   assert.equal(done.pendingCount('call-x'), 0);
+});
+
+test('المرشح نفسه في جولة renegotiation يُقرأ من الخادم ولا يُسقط، والمكرر داخل الجولة يُدمج', () => {
+  const rows = [
+    { call_id: CALL, sender_id: PEER, seq: 1, renegotiate: false, candidate: { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 } },
+    { call_id: CALL, sender_id: PEER, seq: 2, renegotiate: false, candidate: { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 } },
+    { call_id: CALL, sender_id: PEER, seq: 3, renegotiate: true, candidate: { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 } },
+    { call_id: CALL, sender_id: PEER, seq: 4, renegotiate: true, candidate: { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 } },
+  ];
+  const parsed = parseStoredIceCandidates(rows, { callId: CALL, remoteUserId: PEER });
+  assert.deepEqual(parsed.map(item => [item.seq, item.renegotiate, item.candidate.candidate]), [
+    [1, false, 'candidate:1'],
+    [3, true, 'candidate:1'],
+  ]);
+  // مرشح مكالمة أخرى لا يختلط بجولة هذه المكالمة.
+  const withOtherCall = parseStoredIceCandidates([
+    ...rows,
+    { call_id: 'call-other', sender_id: PEER, seq: 0, renegotiate: true, candidate: { candidate: 'candidate:other' } },
+  ], { callId: CALL, remoteUserId: PEER });
+  assert.deepEqual(withOtherCall.map(item => item.candidate.candidate), ['candidate:1', 'candidate:1']);
+});
+
+test('مخزن ICE يمنع تكرار المرشح داخل الجولة ويسمح به في جولة إعادة تفاوض جديدة', async () => {
+  const calls: Array<{ text: string; renegotiate: boolean }> = [];
+  const store = createIceCandidateStore(async (_callId, candidate, renegotiate) => {
+    calls.push({ text: candidate.candidate!, renegotiate });
+    return 'inserted';
+  });
+  const candidate = { candidate: 'candidate:same', sdpMid: '0', sdpMLineIndex: 0 };
+  assert.equal(await store.persist(CALL, candidate, false, false), 'queued');
+  assert.equal(await store.persist(CALL, candidate, false, false), 'queued');
+  assert.equal(store.pendingCount(CALL), 1);
+  assert.equal(await store.persist(CALL, candidate, true, false), 'queued');
+  assert.equal(store.pendingCount(CALL), 2);
+  assert.equal(await store.flush(CALL), true);
+  assert.deepEqual(calls, [
+    { text: 'candidate:same', renegotiate: false },
+    { text: 'candidate:same', renegotiate: true },
+  ]);
+  // في الجولة نفسها بعد الحفظ المباشر: المرشح المكرر نفسه يمثل نفس الجولة.
+  assert.equal(await store.persist(CALL, candidate, false, true), 'inserted');
+  assert.equal(await store.persist(CALL, candidate, true, true), 'inserted');
 });

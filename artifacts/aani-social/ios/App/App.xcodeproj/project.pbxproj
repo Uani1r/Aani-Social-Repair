@@ -44,6 +44,7 @@
 		A1CA00012FF0000D00A1CA0D /* NativeAuthSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAuthSession.swift; sourceTree = "<group>"; };
 		A1CA00012FF0000A00A1CA0A /* NativeCallManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCallManager.swift; sourceTree = "<group>"; };
 		A1CA00012FF0000B00A1CA0B /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		A1CA00012FF0000E00A1CA0E /* App.Release.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "App.Release.entitlements"; sourceTree = "<group>"; };
 		1A2B00012FF0000200A1CB02 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		1A2B00012FF0000500A1CB05 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		1A2B00012FF0000400A1CB04 /* AaniNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AaniNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -94,6 +95,7 @@
 				A1CA00012FF0000D00A1CA0D /* NativeAuthSession.swift */,
 				A1CA00012FF0000A00A1CA0A /* NativeCallManager.swift */,
 				A1CA00012FF0000B00A1CA0B /* App.entitlements */,
+				A1CA00012FF0000E00A1CA0E /* App.Release.entitlements */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -444,7 +446,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
+				CODE_SIGN_ENTITLEMENTS = App/App.Release.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;

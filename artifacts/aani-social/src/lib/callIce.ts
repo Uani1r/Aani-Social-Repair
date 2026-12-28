@@ -23,13 +23,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** مفتاح ثابت للمرشح: يمنع تكرار إضافته من Broadcast ومن قراءة الخادم. */
-export function iceCandidateKey(candidate: RTCIceCandidateInit | null | undefined): string {
+/** مفتاح ثابت للمرشح مع تمييز جولة إعادة التفاوض: يمنع تكرار الإضافة داخل الجولة نفسها ويسمح بالمرشح نفسه في جولة جديدة. */
+export function iceCandidateKey(
+  candidate: RTCIceCandidateInit | null | undefined,
+  renegotiate = false,
+): string {
   if (!candidate || typeof candidate.candidate !== 'string' || !candidate.candidate) return '';
   const sdpMid = typeof candidate.sdpMid === 'string' ? candidate.sdpMid : '';
   const sdpMLineIndex = typeof candidate.sdpMLineIndex === 'number' ? candidate.sdpMLineIndex : '';
   const usernameFragment = typeof candidate.usernameFragment === 'string' ? candidate.usernameFragment : '';
-  return `${sdpMid}|${sdpMLineIndex}|${usernameFragment}|${candidate.candidate.trim()}`;
+  return `${renegotiate ? '1' : '0'}|${sdpMid}|${sdpMLineIndex}|${usernameFragment}|${candidate.candidate.trim()}`;
 }
 
 /** هل المرشح صالح للتطبيق؟ (نص غير فارغ بطول معقول). */
@@ -63,7 +66,8 @@ export function parseStoredIceCandidates(
     const senderId = typeof row.sender_id === 'string' ? row.sender_id.trim() : '';
     if (rowCallId !== callId || senderId !== remoteUserId) continue;
     if (!isValidIceCandidate(row.candidate)) continue;
-    const key = iceCandidateKey(row.candidate);
+    const renegotiate = row.renegotiate === true;
+    const key = iceCandidateKey(row.candidate, renegotiate);
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const seq = Number(row.seq);
@@ -76,7 +80,7 @@ export function parseStoredIceCandidates(
         ...(typeof row.candidate.sdpMLineIndex === 'number' ? { sdpMLineIndex: row.candidate.sdpMLineIndex } : {}),
         ...(typeof row.candidate.usernameFragment === 'string' ? { usernameFragment: row.candidate.usernameFragment } : {}),
       },
-      renegotiate: row.renegotiate === true,
+      renegotiate,
       seq: Number.isFinite(seq) ? seq : Number.MAX_SAFE_INTEGER,
     });
   }
@@ -138,9 +142,10 @@ export function createIceCandidateStore(
 
   function enqueue(callId: string, item: IceQueueItem): void {
     const queued = pending.get(callId) || [];
-    const key = iceCandidateKey(item.candidate);
+    const key = iceCandidateKey(item.candidate, item.renegotiate);
     if (!key) return;
-    if (queued.length >= maxPerCall || queued.some(existing => iceCandidateKey(existing.candidate) === key)) return;
+    if (queued.length >= maxPerCall
+      || queued.some(existing => iceCandidateKey(existing.candidate, existing.renegotiate) === key)) return;
     pending.set(callId, [...queued, item]);
   }
 
@@ -172,7 +177,8 @@ export function createIceCandidateStore(
       const item = { candidate, renegotiate };
       if (!sessionReady) {
         enqueue(callId, item);
-        if (!pending.get(callId)?.some(existing => iceCandidateKey(existing.candidate) === iceCandidateKey(candidate))) {
+        if (!pending.get(callId)?.some(existing =>
+          iceCandidateKey(existing.candidate, existing.renegotiate) === iceCandidateKey(candidate, renegotiate))) {
           return 'error';
         }
         return 'queued';
@@ -197,8 +203,9 @@ export function createIceCandidateStore(
             break;
           }
           const latest = pending.get(callId) || [];
-          const key = iceCandidateKey(item.candidate);
-          const remaining = latest.filter(existing => iceCandidateKey(existing.candidate) !== key);
+          const key = iceCandidateKey(item.candidate, item.renegotiate);
+          const remaining = latest.filter(existing =>
+            iceCandidateKey(existing.candidate, existing.renegotiate) !== key);
           if (remaining.length === 0) pending.delete(callId);
           else pending.set(callId, remaining);
         }

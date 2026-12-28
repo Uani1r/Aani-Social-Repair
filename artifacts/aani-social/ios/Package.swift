@@ -22,6 +22,7 @@ let package = Package(
                 "NativeSupabase.swift",
                 "SceneDelegate.swift",
                 "App.entitlements",
+                "App.Release.entitlements",
                 "Info.plist",
                 "Assets.xcassets",
                 "Base.lproj",

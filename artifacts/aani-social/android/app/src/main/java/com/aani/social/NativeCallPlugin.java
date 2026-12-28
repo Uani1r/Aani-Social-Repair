@@ -30,15 +30,18 @@ public class NativeCallPlugin extends Plugin {
 
     @PluginMethod
     public void consumePendingAction(PluginCall call) {
-        AaniCallState.PendingAction pending = AaniCallState.consumePendingAction();
-        org.json.JSONObject persisted = pending == null ? AaniSupabase.consumePersistedAction(getContext()) : null;
-        if (persisted != null) {
-            pending = new AaniCallState.PendingAction(
-                persisted.optString("action", null),
-                persisted.optString("callId", null),
-                persisted.optString("callerId", null),
-                null
-            );
+        AaniCallState.PendingAction pending;
+        synchronized (AaniCallState.LOCK) {
+            pending = AaniCallState.consumePendingAction();
+            org.json.JSONObject persisted = AaniSupabase.consumePersistedAction(getContext());
+            if (pending == null && persisted != null) {
+                pending = new AaniCallState.PendingAction(
+                    persisted.optString("action", null),
+                    persisted.optString("callId", null),
+                    persisted.optString("callerId", null),
+                    persisted.optString("url", null)
+                );
+            }
         }
         JSObject result = new JSObject();
         result.put("action", pending == null ? JSONObject.NULL : toJson(pending));
@@ -87,18 +90,17 @@ public class NativeCallPlugin extends Plugin {
         return object;
     }
 
-    /** تسليم الإجراء المعلّق إلى مستمع React إن كانت الإضافة محمّلة (التطبيق يعمل). */
+    /** تنبيه React بوجود إجراء معلّق؛ التسليم الفعلي عبر consumePendingAction وحده. */
     static void dispatchPendingAction() {
         NativeCallPlugin plugin = instance.get();
         if (plugin == null) return;
-        AaniCallState.PendingAction pending = AaniCallState.consumePendingAction();
-        if (pending == null) return;
-        JSObject object = toJson(pending);
         new Handler(Looper.getMainLooper()).post(() -> {
             try {
+                JSObject object = new JSObject();
+                object.put("pending", true);
                 plugin.notifyListeners("callAction", object);
             } catch (Exception ignored) {
-                // لا مستمع بعد: الحالة المعلّقة استُهلكت؛ JS يقرأ الجلسة من الخادم.
+                // لا مستمع بعد: الإجراء يبقى محفوظاً حتى يستهلكه React.
             }
         });
     }

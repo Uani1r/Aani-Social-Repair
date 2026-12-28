@@ -31,7 +31,36 @@ grant usage on schema auth to anon, authenticated, service_role;
 grant execute on function auth.uid() to anon, authenticated, service_role;
 
 create table if not exists public.profiles (
-  id uuid primary key
+  id uuid primary key,
+  notification_settings jsonb not null default '{}'::jsonb
+);
+
+create table if not exists public.user_blocks (
+  blocker_id uuid not null references public.profiles (id) on delete cascade,
+  blocked_id uuid not null references public.profiles (id) on delete cascade,
+  primary key (blocker_id, blocked_id)
+);
+
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid,
+  actor_id uuid,
+  type text,
+  content text,
+  reference_id uuid
+);
+
+create table if not exists public.notification_outbox (
+  id uuid primary key default gen_random_uuid(),
+  recipient_user_id uuid not null references public.profiles (id) on delete cascade,
+  event_type text not null check (event_type in ('message', 'call', 'notification')),
+  payload jsonb not null default '{}'::jsonb,
+  aggregate_type text,
+  aggregate_id uuid,
+  reference_id uuid,
+  dedupe_key text not null unique,
+  status text not null default 'pending',
+  created_at timestamptz not null default now()
 );
 
 create table if not exists public.device_tokens (

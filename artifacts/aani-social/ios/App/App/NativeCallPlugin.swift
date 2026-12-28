@@ -32,14 +32,12 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func consumePendingAction(_ call: CAPPluginCall) {
         NativeCallPlugin.lock.lock()
-        var pending = NativeCallPlugin.pendingAction
+        let inMemory = NativeCallPlugin.pendingAction
         NativeCallPlugin.pendingAction = nil
+        let persisted = NativeSupabase.consumePersistedAction()
         NativeCallPlugin.lock.unlock()
-        if pending == nil {
-            pending = NativeSupabase.consumePersistedAction()
-        }
-        if let pending = pending {
-            call.resolve(["action": pending])
+        if let action = inMemory ?? persisted {
+            call.resolve(["action": action])
         } else {
             call.resolve(["action": NSNull()])
         }
@@ -85,23 +83,21 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve()
     }
 
-    /** إجراء من CallKit يُحفظ ويُرسل لمستمع React إن كان محمّلاً. */
+    /** إجراء من CallKit يُحفظ مرة واحدة ويُنبه React؛ التسليم الفعلي عبر consumePendingAction. */
     static func deliverAction(_ action: [String: Any]) {
+        let actionName = action["action"] as? String ?? ""
+        let callId = action["callId"] as? String ?? ""
+        let callerId = action["callerId"] as? String ?? ""
         lock.lock()
         pendingAction = action
         lock.unlock()
-        guard let plugin = sharedInstance else {
-            // لا React بعد (بدء بارد): احفظ الإجراء مع call_id ليُقرأ لاحقاً.
-            let actionName = action["action"] as? String ?? ""
-            let callId = action["callId"] as? String ?? ""
-            let callerId = action["callerId"] as? String ?? ""
-            if !callId.isEmpty {
-                NativeSupabase.queuePendingAction(action: actionName, callId: callId, callerId: callerId)
-            }
-            return
+        if !callId.isEmpty {
+            NativeSupabase.queuePendingAction(action: actionName, callId: callId, callerId: callerId)
         }
+        guard let plugin = sharedInstance else { return }
         DispatchQueue.main.async {
-            plugin.notifyListeners("callAction", data: action)
+            // إشعار وصول فقط: React يستهلك الإجراء من المصدر الواحد (consume).
+            plugin.notifyListeners("callAction", data: ["pending": true])
         }
     }
 

@@ -29,6 +29,12 @@
 --    * ringing_ack_at دليل وصول الرنين فقط ولا يعني القبول أبداً.
 --    * call_ice_candidates تحفظ مرشحات ICE على الخادم لكل مكالمة ومرسل بترتيبها
 --      فلا تضيع مرشحات أُرسلت أثناء إغلاق تطبيق المستلم.
+--    * إنشاء جلسة المكالمة (INSERT في call_sessions) يسجّل حدث Push واحداً
+--      event_type='call' في notification_outbox داخل المعاملة نفسها (trigger)،
+--      بمعرّف call_id الفريد (dedupe_key='call:<call_id>')، ويحترم الحظر في
+--      الاتجاهين وتعطيل إشعارات الرسائل للمستلم، بلا سجل رسالة وهمي ولا إشعار
+--      عام في public.notifications. عامل push-outbox يرسله إلى Android عبر FCM
+--      وإلى iOS عبر APNs/PushKit (موضوع <bundle>.voip).
 --
 -- لم يُطبَّق هذا الترحيل على أي مشروع Supabase؛ يُطبَّق يدوياً بعد المراجعة.
 -- لا يعدّل أي جدول قائم ولا يحذف أي بيانات.
@@ -748,6 +754,153 @@ $$;
 
 revoke all on function public.aani_get_active_call_session() from public, anon;
 grant execute on function public.aani_get_active_call_session() to authenticated, service_role;
+
+-- ============================================================================
+-- 3) أحداث Push للمكالمات الواردة (notification_outbox)
+-- ============================================================================
+
+-- إدراج حدث outbox واحد لكل جلسة مكالمة جديدة داخل معاملة الإنشاء نفسها.
+-- لا يُنشئ صفاً في messages ولا في notifications؛ الحمولة تحمل الحقول التي
+-- تحتاجها الخدمة الأصلية (Android) وPushKit/CallKit (iOS).
+-- يُحترم الحظر في الاتجاهين، وإعداد إشعارات الرسائل للمستلم (لا مفتاح calls
+-- مستقل في التطبيق)، وdedupe_key يمنع التكرار لنفس call_id.
+create or replace function public.aani_enqueue_call_session_push()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor_name text;
+  v_disabled boolean := false;
+begin
+  if new.caller_id is null or new.recipient_id is null or new.caller_id = new.recipient_id then
+    return new;
+  end if;
+
+  -- الحظر في أي اتجاه يمنع الحدث (يدعم blocked_id وblocked_user_id).
+  if exists (
+    select 1
+    from public.user_blocks as blocked
+    where (
+      blocked.blocker_id = new.recipient_id
+      and coalesce(
+        to_jsonb(blocked) ->> 'blocked_user_id',
+        to_jsonb(blocked) ->> 'blocked_id'
+      ) = new.caller_id::text
+    )
+    or (
+      blocked.blocker_id = new.caller_id
+      and coalesce(
+        to_jsonb(blocked) ->> 'blocked_user_id',
+        to_jsonb(blocked) ->> 'blocked_id'
+      ) = new.recipient_id::text
+    )
+  ) then
+    return new;
+  end if;
+
+  select coalesce(profile.notification_settings -> 'messages' = 'false'::jsonb, false)
+    into v_disabled
+  from public.profiles as profile
+  where profile.id = new.recipient_id;
+
+  if coalesce(v_disabled, false) then
+    return new;
+  end if;
+
+  select coalesce(
+    nullif(btrim(coalesce(new.caller_name, '')), ''),
+    nullif(btrim(coalesce(to_jsonb(profile) ->> 'display_name', '')), ''),
+    nullif(btrim(coalesce(to_jsonb(profile) ->> 'full_name', '')), ''),
+    nullif(btrim(coalesce(to_jsonb(profile) ->> 'username', '')), ''),
+    ''
+  )
+    into v_actor_name
+  from public.profiles as profile
+  where profile.id = new.caller_id;
+
+  v_actor_name := coalesce(
+    nullif(btrim(coalesce(v_actor_name, '')), ''),
+    nullif(btrim(coalesce(new.caller_name, '')), ''),
+    ''
+  );
+
+  insert into public.notification_outbox (
+    recipient_user_id, event_type, aggregate_type, aggregate_id, reference_id, dedupe_key, payload
+  ) values (
+    new.recipient_id,
+    'call',
+    'call',
+    null,
+    null,
+    'call:' || new.call_id,
+    jsonb_build_object(
+      'call_id', new.call_id,
+      'mode', new.mode,
+      'sender_id', new.caller_id,
+      'actor_name', v_actor_name,
+      'recipient_id', new.recipient_id,
+      'caller_name', coalesce(new.caller_name, '')
+    )
+  )
+  on conflict (dedupe_key) do nothing;
+
+  return new;
+end
+$$;
+
+revoke all on function public.aani_enqueue_call_session_push() from public, anon, authenticated;
+
+drop trigger if exists aani_enqueue_call_session_push on public.call_sessions;
+create trigger aani_enqueue_call_session_push
+after insert on public.call_sessions
+for each row execute function public.aani_enqueue_call_session_push();
+
+-- عامل الإرسال يسلّم أيضاً إلى أجهزة iOS الأصلية (APNs/PushKit) لا FCM وحده:
+-- توسيع الصفوف النشطة من provider='fcm' وحدها إلى كل المزوّدين المدعومين.
+create or replace function public.aani_ensure_notification_deliveries(
+  p_outbox_id uuid
+) returns setof public.notification_outbox_deliveries
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_recipient uuid;
+begin
+  if p_outbox_id is null then
+    raise exception 'aani_ensure_notification_deliveries: outbox id required' using errcode = '22023';
+  end if;
+
+  select task.recipient_user_id into v_recipient
+  from public.notification_outbox as task
+  where task.id = p_outbox_id;
+
+  if v_recipient is null then
+    return;
+  end if;
+
+  insert into public.notification_outbox_deliveries (
+    outbox_id, device_token_id, recipient_user_id
+  )
+  select p_outbox_id, device.id, v_recipient
+  from public.device_tokens as device
+  where device.user_id = v_recipient
+    and device.provider in ('fcm', 'apns', 'pushkit')
+    and device.revoked_at is null
+  on conflict on constraint notification_outbox_deliveries_pair_key do nothing;
+
+  return query
+  select delivery.*
+  from public.notification_outbox_deliveries as delivery
+  where delivery.outbox_id = p_outbox_id
+  order by delivery.created_at asc, delivery.id asc;
+end
+$$;
+
+revoke all on function public.aani_ensure_notification_deliveries(uuid) from public, anon, authenticated;
+grant execute on function public.aani_ensure_notification_deliveries(uuid) to service_role;
 
 -- بثّ تغييرات السجل للعملاء (إشارة إضافية فوق Broadcast، لا بديل عنه).
 do $$
