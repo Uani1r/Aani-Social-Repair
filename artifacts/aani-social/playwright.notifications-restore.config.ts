@@ -9,6 +9,10 @@ export default defineConfig({
   testDir: './tests/browser',
   testMatch: /notifications-restore\.spec\.ts/,
   timeout: 60_000,
+  expect: { timeout: 15_000 },
+  // المشروعان يتشاركان مشغّل GitHub ذا النواتين؛ تشغيلهما بالتتابع يمنع
+  // تنافس المتصفحين على الموارد ويبقي قياس التمرير والاستعادة ثابتاً.
+  workers: 1,
   fullyParallel: false,
   reporter: [['list']],
   use: {

@@ -1120,6 +1120,10 @@ export default function NotificationsModal({
       const element = listRef.current;
       if (element) element.scrollTop = target;
     };
+    const done = () => {
+      const element = listRef.current;
+      return Boolean(element) && Math.abs(element!.scrollTop - target) <= 1;
+    };
     // أي تفاعل من المستخدم مع القائمة يوقف الاستعادة فوراً حتى لا تقاوم حركته.
     const stopOnUser = () => setRestoreNotificationScroll(null);
     list?.addEventListener('pointerdown', stopOnUser, { once: true });
@@ -1131,11 +1135,13 @@ export default function NotificationsModal({
       resizeObserver = new ResizeObserver(apply);
       resizeObserver.observe(list);
     }
-    // نُبقي الموضع مثبتاً حتى انتهاء المهلة: بعض المتصفحات تعيد ضبط التمرير
-    // بعد أول إطار من الرجوع، وأي تفاعل من المستخدم يوقف التثبيت فوراً.
+    // إطار واحد قد لا يكفي: بعض المتصفحات تعيد ضبط التمرير بعد أول إطار من
+    // الرجوع، فنثبّت الموضع لإطارات متتالية قبل إنهاء الاستعادة.
+    let stableFrames = 0;
     const attempt = () => {
       apply();
-      if (Date.now() - startedAt >= 3_000) {
+      stableFrames = done() ? stableFrames + 1 : 0;
+      if (stableFrames >= 8 || Date.now() - startedAt >= 3_000) {
         resizeObserver?.disconnect();
         setRestoreNotificationScroll(null);
         return;
