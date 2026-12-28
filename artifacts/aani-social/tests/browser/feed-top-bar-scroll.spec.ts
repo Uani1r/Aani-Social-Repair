@@ -714,6 +714,12 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
             .filter(([key]) => key.startsWith('scroll:'))
             .reduce((sum, [, value]) => sum + value, 0);
         };
+      (window as unknown as {
+        __scrollListenerKeyCount?: (target: EventTarget, type: string, capture: boolean) => number;
+      }).__scrollListenerKeyCount = (target: EventTarget, type: string, capture: boolean) => {
+        const map = counts.get(target);
+        return map ? map[`${type}:${capture}`] || 0 : 0;
+      };
     });
 
     const errors: string[] = [];
@@ -723,11 +729,17 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     const readCounts = () => page.evaluate(() => {
       const get = (window as unknown as { __scrollListenerCount?: (target: EventTarget) => number })
         .__scrollListenerCount;
+      const getKey = (window as unknown as {
+        __scrollListenerKeyCount?: (target: EventTarget, type: string, capture: boolean) => number;
+      }).__scrollListenerKeyCount;
       const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
       const oldContainer = (window as unknown as { __trackedReelsContainer?: Element | null })
         .__trackedReelsContainer ?? null;
       return {
         window: get ? get(window) : -1,
+        document: get ? get(document) : -1,
+        documentCapture: getKey ? getKey(document, 'scroll', true) : -1,
+        windowBubble: getKey ? getKey(window, 'scroll', false) : -1,
         container: container && get ? get(container) : null,
         oldContainer: oldContainer && get ? get(oldContainer) : null,
       };
@@ -735,6 +747,8 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
 
     const baseline = await readCounts();
     expect(baseline.window).toBeGreaterThan(0);
+    expect(baseline.documentCapture, 'مستمع document في مرحلة capture موجود').toBeGreaterThanOrEqual(1);
+    expect(baseline.windowBubble, 'مستمع window السلبي موجود إلى جانبه').toBeGreaterThanOrEqual(1);
 
     for (let round = 0; round < 3; round += 1) {
       await navigateHarness(page, '/reels');
@@ -750,6 +764,8 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
       await page.waitForTimeout(120);
       const backOnFeed = await readCounts();
       expect(backOnFeed.window, `الدورة ${round + 1}: لا تراكم على window`).toBe(baseline.window);
+      expect(backOnFeed.document, `الدورة ${round + 1}: لا تراكم على document`).toBe(baseline.document);
+      expect(backOnFeed.documentCapture, `الدورة ${round + 1}: مستمع document capture واحد`).toBe(baseline.documentCapture);
       expect(backOnFeed.oldContainer, `الدورة ${round + 1}: أُزيل مستمع حاوية الريلز السابقة`).toBe(0);
     }
     expect(errors).toEqual([]);
@@ -781,6 +797,115 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
     await scrollDocumentTo(170);
     await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: التقاط scroll المستند عبر document في WebKit وتجاهل العناصر الداخلية بلا اهتزاز', async ({ page, browserName }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await page.addInitScript(() => {
+      const originalAdd = EventTarget.prototype.addEventListener;
+      const registrations: Array<{ target: string; capture: boolean; passive: boolean }> = [];
+      const targetName = (target: EventTarget) => {
+        if (target === window) return 'window';
+        if (target === document) return 'document';
+        if (target instanceof Element) return target.tagName.toLowerCase();
+        return 'other';
+      };
+      EventTarget.prototype.addEventListener = function (
+        this: EventTarget,
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (type === 'scroll') {
+          registrations.push({
+            target: targetName(this),
+            capture: typeof options === 'boolean' ? options : Boolean(options && options.capture),
+            passive: typeof options === 'object' && options !== null ? Boolean(options.passive) : false,
+          });
+        }
+        return originalAdd.call(this, type, listener, options);
+      };
+      (window as unknown as {
+        __shellScrollRegistrations?: Array<{ target: string; capture: boolean; passive: boolean }>;
+      }).__shellScrollRegistrations = registrations;
+    });
+    await openHarness(page);
+    const registrations = await page.evaluate(() => (
+      (window as unknown as {
+        __shellScrollRegistrations?: Array<{ target: string; capture: boolean; passive: boolean }>;
+      }).__shellScrollRegistrations ?? []
+    ));
+    expect(
+      registrations.some(item => item.target === 'document' && item.capture && item.passive),
+      'مستمع document في مرحلة capture سلبي',
+    ).toBe(true);
+    expect(
+      registrations.some(item => item.target === 'window' && !item.capture && item.passive),
+      'مستمع window السلبي إلى جانبه',
+    ).toBe(true);
+
+    await installRealTouchProbe(page);
+    await page.evaluate(() => {
+      const inner = document.createElement('div');
+      inner.id = 'unrelated-inner-scroller';
+      Object.assign(inner.style, {
+        position: 'fixed',
+        left: '0',
+        top: '0',
+        width: '80px',
+        height: '80px',
+        overflow: 'auto',
+        zIndex: '9999',
+        background: '#333',
+      });
+      for (let index = 0; index < 20; index += 1) {
+        const row = document.createElement('div');
+        row.style.height = '40px';
+        row.textContent = `صف ${index + 1}`;
+        inner.appendChild(row);
+      }
+      document.body.appendChild(inner);
+      inner.scrollTop = 300;
+    });
+    await page.waitForTimeout(150);
+    expect((await readBottomNav(page)).hidden, 'تمرير عنصر داخلي غير مرتبط لا يخفي الشريط').toBe(false);
+
+    await page.evaluate(() => {
+      (window as unknown as { __navClassMutations?: number }).__navClassMutations = 0;
+      const nav = document.querySelector('nav.mobile-nav');
+      if (!nav) throw new Error('bottom nav is not mounted');
+      new MutationObserver(() => {
+        const host = window as unknown as { __navClassMutations?: number };
+        host.__navClassMutations = (host.__navClassMutations ?? 0) + 1;
+      }).observe(nav, { attributes: true, attributeFilter: ['class'] });
+    });
+
+    await clearRealTouchLog(page);
+    await scrollWindowTo(page, 220);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+    await page.waitForTimeout(200);
+    const downLog = (await readRealTouchLog(page)).filter(entry => entry.kind === 'scroll');
+    expect(downLog.length).toBeGreaterThan(0);
+    expect(downLog.every(entry => entry.trusted), 'أحداث التمرير حقيقية وموثوقة').toBe(true);
+    expect(
+      downLog.every(entry => /^(document|window|html|body)(\.|$)/.test(entry.target ?? '')),
+      `مصدر التمرير صفحة المستند لا عنصراً داخلياً (${browserName})`,
+    ).toBe(true);
+    const mutationsAfterDown = await page.evaluate(() => (
+      (window as unknown as { __navClassMutations?: number }).__navClassMutations ?? 0
+    ));
+    expect(mutationsAfterDown, 'الحدث الواحد يغيّر حالة الشريط مرة واحدة بلا اهتزاز').toBe(1);
+
+    await clearRealTouchLog(page);
+    await scrollWindowTo(page, 190);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+    await page.waitForTimeout(200);
+    const mutationsAfterUp = await page.evaluate(() => (
+      (window as unknown as { __navClassMutations?: number }).__navClassMutations ?? 0
+    ));
+    expect(mutationsAfterUp, 'الرجوع لأعلى يعيد الشريط بلا تكرار أو تذبذب').toBe(2);
     expect(errors).toEqual([]);
   });
 

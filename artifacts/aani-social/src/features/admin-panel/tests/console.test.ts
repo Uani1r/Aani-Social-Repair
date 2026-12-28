@@ -883,22 +883,42 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   assert.match(source, /isMessageThread \|\| isAdminConsole \? 0/);
   // منطق الإخفاء/الإظهار حسب التمرير: عتبة 8px، ومنطقة أعلى 40px. المصدر
   // يتبع المسار: المستند في الرئيسية عبر قراءة موثوقة تشمل scrollingElement،
-  // وحاوية صفحة /reels المحددة بعلامتها وحدها. مستمع سلبي واحد يُزال قبل
-  // الربط بمصدر جديد أو عند إزالة المكوّن، وآخر موضع يُهيَّأ من المصدر الجديد.
+  // وحاوية صفحة /reels المحددة بعلامتها وحدها. مستمع document في مرحلة
+  // capture إلى جانب مستمع window للمستند (خصوصاً WebKit)، مع قراءة موضع
+  // المصدر الذي أطلق الحدث وتجاهل العناصر الداخلية ومنع معالجة الحدث مرتين.
+  // تُزال جميع المستمعات قبل الربط بمصدر جديد أو عند إزالة المكوّن، ويُعاد
+  // ضبط الشريط ظاهراً عند بدء المسار.
   assert.match(source, /const \[bottomNavHidden, setBottomNavHidden\] = useState\(false\)/);
   assert.match(source, /const SCROLL_THRESHOLD = 8;/);
   assert.match(source, /const TOP_OFFSET = 40;/);
   assert.match(source, /const REELS_PAGE_SCROLLER_SELECTOR = '\.reels-container\[data-reels-page-scroller="true"\]';/);
-  assert.match(source, /let scrollSource: HTMLElement \| Window \| null = path === '\/reels'/);
-  assert.match(source, /let lastScrollTop = readScrollTop\(\);/);
-  assert.match(source, /const currentScrollTop = readScrollTop\(\);/);
-  assert.match(source, /const scrollTarget: EventTarget = source;/);
-  assert.match(source, /scrollTarget\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/);
-  assert.match(source, /removeListener = \(\) => scrollTarget\.removeEventListener\('scroll', onScroll\);/);
-  assert.match(source, /observer = new MutationObserver/);
-  assert.match(source, /\}, \[path\]\);/);
+  assert.match(source, /setBottomNavHidden\(false\);\n    let removeListeners/);
+  assert.match(source, /const lastScrollTop = \{ value: readElementScrollTop\(source\) \};/);
+  assert.match(source, /const lastScrollTop = \{ value: readPageScrollTop\(\) \};/);
+  assert.match(source, /const handledEvents = new WeakSet<Event>\(\);/);
+  assert.match(source, /target === document\.scrollingElement/);
+  assert.match(source, /target === mainRef\.current/);
   assert.match(source, /readElementScrollTop\(source\)/);
   assert.match(source, /readPageScrollTop\(\)/);
+  assert.match(source, /readElementScrollTop\(target\)/);
+  assert.match(
+    source,
+    /document\.addEventListener\('scroll', onScroll, \{ capture: true, passive: true \}\);/,
+    'مستمع document في مرحلة capture لتمرير المستند',
+  );
+  assert.match(
+    source,
+    /window\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/,
+    'مستمع window السلبي كما هو',
+  );
+  assert.match(
+    source,
+    /document\.removeEventListener\('scroll', onScroll, \{ capture: true \}\);/,
+    'إزالة مستمع document عند تغيّر المسار',
+  );
+  assert.match(source, /window\.removeEventListener\('scroll', onScroll\);/);
+  assert.match(source, /observer = new MutationObserver/);
+  assert.match(source, /\}, \[path\]\);/);
   const reelsSource = readFileSync(
     new URL('../../../pages/ReelsPage.tsx', import.meta.url),
     'utf8',

@@ -602,65 +602,98 @@ export default function Shell({
     // عارض ريلز الرئيسية ولا مشغّل داخل حوار أو ملف شخصي). عند تغيّر المسار
     // يُزال مستمع المصدر السابق ويُربَط المصدر الجديد وتُهيَّأ آخر قيمة منه.
     const REELS_PAGE_SCROLLER_SELECTOR = '.reels-container[data-reels-page-scroller="true"]';
-    let scrollSource: HTMLElement | Window | null = path === '/reels'
-      ? document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR)
-      : window;
-    let removeListener: (() => void) | null = null;
+    setBottomNavHidden(false);
+    let removeListeners: (() => void) | null = null;
     let observer: MutationObserver | null = null;
     let cancelled = false;
 
-    const bind = () => {
-      if (cancelled || !scrollSource) return;
-      const source = scrollSource;
-      const readScrollTop = () => (
-        source instanceof HTMLElement
-          ? readElementScrollTop(source)
-          : readPageScrollTop()
-      );
-      let lastScrollTop = readScrollTop();
-
-      const onScroll = () => {
-        const currentScrollTop = readScrollTop();
-        const delta = currentScrollTop - lastScrollTop;
-        if (currentScrollTop < TOP_OFFSET) {
-          setBottomNavHidden(false);
-          lastScrollTop = currentScrollTop;
-          return;
-        }
-        if (Math.abs(delta) < SCROLL_THRESHOLD) return;
-        if (delta > 0) {
-          setBottomNavHidden(true);
-        } else {
-          setBottomNavHidden(false);
-        }
-        lastScrollTop = currentScrollTop;
-      };
-
-      const scrollTarget: EventTarget = source;
-      scrollTarget.addEventListener('scroll', onScroll, { passive: true });
-      removeListener = () => scrollTarget.removeEventListener('scroll', onScroll);
+    const applyScrollPosition = (
+      currentScrollTop: number,
+      lastScrollTop: { value: number },
+    ) => {
+      const delta = currentScrollTop - lastScrollTop.value;
+      if (currentScrollTop < TOP_OFFSET) {
+        setBottomNavHidden(false);
+        lastScrollTop.value = currentScrollTop;
+        return;
+      }
+      if (Math.abs(delta) < SCROLL_THRESHOLD) return;
+      if (delta > 0) {
+        setBottomNavHidden(true);
+      } else {
+        setBottomNavHidden(false);
+      }
+      lastScrollTop.value = currentScrollTop;
     };
 
-    if (scrollSource) {
-      bind();
+    const bindReelsScroller = (source: HTMLElement) => {
+      if (cancelled) return;
+      const lastScrollTop = { value: readElementScrollTop(source) };
+      const onScroll = () => {
+        applyScrollPosition(readElementScrollTop(source), lastScrollTop);
+      };
+      source.addEventListener('scroll', onScroll, { passive: true });
+      removeListeners = () => source.removeEventListener('scroll', onScroll);
+    };
+
+    const bindPageScroller = () => {
+      if (cancelled) return;
+      const lastScrollTop = { value: readPageScrollTop() };
+      const handledEvents = new WeakSet<Event>();
+      const isPageScrollTarget = (target: EventTarget | null) => (
+        target === window
+        || target === document
+        || target === document.scrollingElement
+        || target === document.documentElement
+        || target === document.body
+        || target === mainRef.current
+      );
+      const readEventScrollTop = (target: EventTarget | null) => (
+        target instanceof HTMLElement
+        && target !== document.documentElement
+        && target !== document.body
+          ? readElementScrollTop(target)
+          : readPageScrollTop()
+      );
+      const onScroll = (event: Event) => {
+        if (handledEvents.has(event) || !isPageScrollTarget(event.target)) return;
+        handledEvents.add(event);
+        applyScrollPosition(readEventScrollTop(event.target), lastScrollTop);
+      };
+      // WebKit قد يُطلق تمرير المستند على document نفسه (حدث لا يتصاعد إلى
+      // window)، فنلتقطه في مرحلة capture على document إلى جانب window.
+      document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+      window.addEventListener('scroll', onScroll, { passive: true });
+      removeListeners = () => {
+        document.removeEventListener('scroll', onScroll, { capture: true });
+        window.removeEventListener('scroll', onScroll);
+      };
+    };
+
+    if (path === '/reels') {
+      const source = document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR);
+      if (source) {
+        bindReelsScroller(source);
+      } else {
+        // حاوية صفحة /reels قد تُركَّب بعد أثر المسار (مثل بوابة التحميل في اختبار
+        // الصفحة): نربط بها فور ظهورها بدل ترك الشريط بلا مصدر تمرير.
+        observer = new MutationObserver(() => {
+          const container = document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR);
+          if (!container) return;
+          observer?.disconnect();
+          observer = null;
+          bindReelsScroller(container);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      }
     } else {
-      // حاوية صفحة /reels قد تُركَّب بعد أثر المسار (مثل بوابة التحميل في اختبار
-      // الصفحة): نربط بها فور ظهورها بدل ترك الشريط بلا مصدر تمرير.
-      observer = new MutationObserver(() => {
-        const container = document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR);
-        if (!container) return;
-        observer?.disconnect();
-        observer = null;
-        scrollSource = container;
-        bind();
-      });
-      observer.observe(document.body, { childList: true, subtree: true });
+      bindPageScroller();
     }
 
     return () => {
       cancelled = true;
       observer?.disconnect();
-      removeListener?.();
+      removeListeners?.();
     };
   }, [path]);
 
