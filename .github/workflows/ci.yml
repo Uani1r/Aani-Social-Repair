@@ -3899,6 +3899,12 @@ jobs:
       - name: Apply the effective suspension state fix
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
 
+      - name: Apply the suspension helper (stage 1 dependency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271219000000_aani_suspended_messaging_guard.sql
+
+      - name: Apply the suspended profile visibility migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271224000000_aani_suspended_profile_visibility.sql
+
       - name: Apply the profile phone and founder number migration
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_profile_phone_founder_number.sql
 

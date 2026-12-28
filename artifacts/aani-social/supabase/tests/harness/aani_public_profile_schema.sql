@@ -185,6 +185,15 @@ create table if not exists public.posts (
   created_at timestamptz not null default now()
 );
 
+-- جدول messages: شرط مسبق لترحيلات 20271219000000 و20271224000000.
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_id uuid not null,
+  recipient_id uuid,
+  content text not null default '',
+  created_at timestamptz not null default now()
+);
+
 alter table public.posts enable row level security;
 grant select on public.posts to authenticated;
 
