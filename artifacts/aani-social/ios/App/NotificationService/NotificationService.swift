@@ -32,11 +32,15 @@ class NotificationService: UNNotificationServiceExtension {
         self.contentHandler = contentHandler
         self.bestAttemptContent = request.content.mutableCopy() as? UNMutableNotificationContent
         let userInfo = request.content.userInfo
-        let data: [String: Any]
+        var data: [String: Any] = [:]
         if let nested = userInfo["data"] as? [String: Any] {
             data = nested
         } else {
-            data = userInfo
+            for (key, value) in userInfo {
+                if let name = key as? String {
+                    data[name] = value
+                }
+            }
         }
         let type = data["type"] as? String ?? ""
         let token = data["delivery_token"] as? String ?? ""
