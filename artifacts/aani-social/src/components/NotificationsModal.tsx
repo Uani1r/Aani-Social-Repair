@@ -1127,7 +1127,7 @@ export default function NotificationsModal({
     }
     const target = restoreNotificationScroll;
     const startedAt = Date.now();
-    let frame = 0;
+    let timer = 0;
     const list = listRef.current;
     const apply = () => {
       const element = listRef.current;
@@ -1138,7 +1138,7 @@ export default function NotificationsModal({
     const stopOnUser = () => {
       notificationsScrollRestoreFinishedRef.current = true;
       resizeObserver?.disconnect();
-      window.cancelAnimationFrame(frame);
+      if (timer) window.clearTimeout(timer);
     };
     list?.addEventListener('pointerdown', stopOnUser, { once: true });
     list?.addEventListener('touchstart', stopOnUser, { once: true, passive: true });
@@ -1148,22 +1148,23 @@ export default function NotificationsModal({
       resizeObserver = new ResizeObserver(apply);
       resizeObserver.observe(list);
     }
-    // نثبّت الموضع حتى انتهاء المهلة بلا إعادة رسم: بعض المتصفحات (WebKit)
-    // تعيد ضبط التمرير بعد أول إطار من الرجوع، ومسح حالة الاستعادة نفسه قد
-    // يُعيد رسم القائمة فينحدر التمرير إلى الصفر قبل أن يقرأه المستخدم.
-    const attempt = () => {
+    // مثبّت خفيف كل 100ms بدل حلقة rAF: بعض المتصفحات (WebKit) تعيد ضبط
+    // التمرير بعد إطار الرجوع، فتُعاد المحاولة بلا إعادة رسم للقائمة.
+    const retry = () => {
+      if (notificationsScrollRestoreFinishedRef.current) return;
       apply();
       if (Date.now() - startedAt >= 3_000) {
         notificationsScrollRestoreFinishedRef.current = true;
         resizeObserver?.disconnect();
         return;
       }
-      frame = window.requestAnimationFrame(attempt);
+      timer = window.setTimeout(retry, 100);
     };
-    frame = window.requestAnimationFrame(attempt);
+    apply();
+    timer = window.setTimeout(retry, 100);
     return () => {
       resizeObserver?.disconnect();
-      window.cancelAnimationFrame(frame);
+      if (timer) window.clearTimeout(timer);
       list?.removeEventListener('pointerdown', stopOnUser);
       list?.removeEventListener('touchstart', stopOnUser);
       list?.removeEventListener('wheel', stopOnUser);
@@ -1283,6 +1284,7 @@ export default function NotificationsModal({
    */
   const markNotificationsRestoreEntry = (targetPath: string) => {
     const token = savedNotificationsTokenRef.current;
+    const savedScrollTop = notificationsSessionByUser.get(currentUserId)?.scrollTop ?? 0;
     // المقارنة تُجرى على المسار وحده (بلا استعلام/هاش) لأن مسار Wouter هو pathname.
     const targetPathname = targetPath.split(/[?#]/)[0] || targetPath;
     pendingNotificationsRestore = true;
@@ -1293,7 +1295,7 @@ export default function NotificationsModal({
       window.history.replaceState(
         {
           ...(window.history.state || {}),
-          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token },
+          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token, scrollTop: savedScrollTop },
         },
         '',
       );

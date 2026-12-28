@@ -324,7 +324,16 @@ export async function goBackAndExpectNotificationsRestored(
     pages: snapshot.pages,
   });
   // وموضع التمرير نفسه بدقة بيكسل واحد.
-  expect(restored.scrollTop, 'موضع التمرير المستعاد').toBeGreaterThanOrEqual(snapshot.scrollTop - 1);
+  const scrollInfo = await page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>('.aani-notifications-list');
+    return JSON.stringify({
+      restore: (window.history.state as { aaniOverlayRestore?: unknown } | null)?.aaniOverlayRestore ?? null,
+      top: list?.scrollTop ?? -1,
+      scrollHeight: list?.scrollHeight ?? -1,
+      clientHeight: list?.clientHeight ?? -1,
+    });
+  });
+  expect(restored.scrollTop, `موضع التمرير المستعاد ${scrollInfo}`).toBeGreaterThanOrEqual(snapshot.scrollTop - 1);
   expect(restored.scrollTop, 'موضع التمرير المستعاد').toBeLessThanOrEqual(snapshot.scrollTop + 1);
 }
 
