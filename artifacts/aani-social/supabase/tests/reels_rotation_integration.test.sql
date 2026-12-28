@@ -4,6 +4,7 @@
 -- يُشغّل الترحيلين الفعليين على مخطط اختباري مصغّر ثم يستدعي الدوال الحقيقية:
 --   20270213000000_get_personalized_reels_v2b.sql           (المحرك الأصلي)
 --   20270223000000_get_personalized_reels_impression_rotation.sql (التدوير)
+--   20280201000004_get_personalized_reels_eligibility_gap.sql (إغلاق فجوة الأهلية)
 --
 -- التشغيل (قاعدة اختبارية فارغة، ليس الإنتاج ولا Supabase):
 --   psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
@@ -143,6 +144,7 @@ create policy posts_test_select
 -- 6) تطبيق الترحيلين الفعليين
 \ir ../migrations/20270213000000_get_personalized_reels_v2b.sql
 \ir ../migrations/20270223000000_get_personalized_reels_impression_rotation.sql
+\ir ../migrations/20280201000004_get_personalized_reels_eligibility_gap.sql
 
 -- 7) بيانات الاختبار — موزّعة على المصادر الثلاثة بما يوافق حصص المحرك
 --    (40% متابعات، 40% اكتشاف، 20% إعادات نشر)، حتى لا يكون العدد النهائي
@@ -314,4 +316,7 @@ begin
   end if;
 end $$;
 
-raise notice 'reels rotation integration test: OK';
+do $$
+begin
+  raise notice 'reels rotation integration test: OK';
+end $$;

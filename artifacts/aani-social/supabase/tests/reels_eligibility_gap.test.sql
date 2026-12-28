@@ -301,4 +301,7 @@ begin
   end if;
 end $$;
 
-raise notice 'reels eligibility gap test: OK';
+do $$
+begin
+  raise notice 'reels eligibility gap test: OK';
+end $$;
