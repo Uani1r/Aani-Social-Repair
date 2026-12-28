@@ -4,6 +4,7 @@
 -- يُشغّل الترحيلين الفعليين على مخطط اختباري مصغّر ثم يستدعي الدوال الحقيقية:
 --   20270213000000_get_personalized_reels_v2b.sql           (المحرك الأصلي)
 --   20270223000000_get_personalized_reels_impression_rotation.sql (التدوير)
+--   20280201000004_get_personalized_reels_eligibility_gap.sql (إغلاق فجوة الأهلية)
 --
 -- التشغيل (قاعدة اختبارية فارغة، ليس الإنتاج ولا Supabase):
 --   psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
@@ -143,6 +144,7 @@ create policy posts_test_select
 -- 6) تطبيق الترحيلين الفعليين
 \ir ../migrations/20270213000000_get_personalized_reels_v2b.sql
 \ir ../migrations/20270223000000_get_personalized_reels_impression_rotation.sql
+\ir ../migrations/20280201000004_get_personalized_reels_eligibility_gap.sql
 
 -- 7) بيانات الاختبار — موزّعة على المصادر الثلاثة بما يوافق حصص المحرك
 --    (40% متابعات، 40% اكتشاف، 20% إعادات نشر)، حتى لا يكون العدد النهائي
@@ -199,7 +201,7 @@ insert into public.post_impressions (event_id, user_id, post_id, surface, conten
 select gen_random_uuid(), '00000000-0000-4000-8000-0000000000ff', seen.post_id,
        'reels', 'video', gen_random_uuid(), now() - interval '10 minutes'
 from (
-  select post_id from public.posts
+  select id as post_id from public.posts
   where user_id in ('00000000-0000-4000-8000-0000000000aa', '00000000-0000-4000-8000-0000000000bb')
     and id <> '00000000-0000-4000-8000-000000000101'::uuid
 ) as seen;
@@ -216,7 +218,7 @@ values (gen_random_uuid(), '00000000-0000-4000-8000-0000000000ff',
 
 -- 8) الاستدعاء الفعلي بصفة authenticated
 set role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', true);
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', false);
 
 create temp table t_engine_40 as
   select * from public.aani_get_personalized_reels_relevance(40, 40);
@@ -314,4 +316,7 @@ begin
   end if;
 end $$;
 
-raise notice 'reels rotation integration test: OK';
+do $$
+begin
+  raise notice 'reels rotation integration test: OK';
+end $$;
