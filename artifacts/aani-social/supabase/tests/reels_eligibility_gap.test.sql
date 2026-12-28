@@ -4,7 +4,6 @@
 -- يُشغّل الترحيلات الفعلية على مخطط اختباري مصغّر ثم يستدعي الدوال الحقيقية:
 --   20270213000000_get_personalized_reels_v2b.sql
 --   20270223000000_get_personalized_reels_impression_rotation.sql
---   20270222000000_get_personalized_feed_impression_rotation.sql غير مطلوب
 --   20280201000004_get_personalized_reels_eligibility_gap.sql
 --
 -- التشغيل (قاعدة اختبارية فارغة، ليس الإنتاج ولا Supabase):
