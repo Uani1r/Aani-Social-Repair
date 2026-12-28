@@ -523,6 +523,9 @@ export default function NotificationsModal({
   const notificationsRestoreConsumedRef = useRef(false);
   // رقم آخر جلسة إشعارات حُفظت، لربط نية الرجوع بها ومنع استعادة جلسة قديمة.
   const savedNotificationsTokenRef = useRef(0);
+  // هل انتهت استعادة تمرير هذه الفتحة؟ يمنع إعادة تطبيق الموضع القديم عند
+  // أي إعادة رسم لاحقة للقائمة (وصول عناصر جديدة مثلاً).
+  const notificationsScrollRestoreFinishedRef = useRef(false);
 
   /** حفظ جلسة الإشعارات الحالية للحساب: القسم والقائمة وآخر صفحة محمّلة والتمرير. */
   const saveNotificationsSession = useCallback(() => {
@@ -1054,10 +1057,12 @@ export default function NotificationsModal({
   useLayoutEffect(() => {
     if (!isOpen) {
       notificationsRestoreConsumedRef.current = false;
+      notificationsScrollRestoreFinishedRef.current = false;
       return;
     }
     if (!restoreNotificationsSession || notificationsRestoreConsumedRef.current) return;
     notificationsRestoreConsumedRef.current = true;
+    notificationsScrollRestoreFinishedRef.current = false;
     restoreNotificationsState();
     clearPendingNotificationsRestore();
   }, [currentUserId, isOpen, restoreNotificationsSession, restoreNotificationsState]);
@@ -1076,6 +1081,7 @@ export default function NotificationsModal({
     notificationsSessionByUser.delete(currentUserId);
     notificationOffsetRef.current = 0;
     notificationHasMoreRef.current = true;
+    notificationsScrollRestoreFinishedRef.current = false;
     setRestoreNotificationScroll(null);
     return undefined;
   }, [currentUserId, isOpen, restoreNotificationsSession]);
@@ -1111,7 +1117,14 @@ export default function NotificationsModal({
 
   // إعادة مكان تمرير قائمة الإشعارات نفسه بعد أن تُرسم القائمة المستعادة.
   useLayoutEffect(() => {
-    if (restoreNotificationScroll === null || !isOpen || activeFilter === 'suggestions') return undefined;
+    if (
+      restoreNotificationScroll === null
+      || !isOpen
+      || activeFilter === 'suggestions'
+      || notificationsScrollRestoreFinishedRef.current
+    ) {
+      return undefined;
+    }
     const target = restoreNotificationScroll;
     const startedAt = Date.now();
     let frame = 0;
@@ -1120,24 +1133,29 @@ export default function NotificationsModal({
       const element = listRef.current;
       if (element) element.scrollTop = target;
     };
+    let resizeObserver: ResizeObserver | null = null;
     // أي تفاعل من المستخدم مع القائمة يوقف الاستعادة فوراً حتى لا تقاوم حركته.
-    const stopOnUser = () => setRestoreNotificationScroll(null);
+    const stopOnUser = () => {
+      notificationsScrollRestoreFinishedRef.current = true;
+      resizeObserver?.disconnect();
+      window.cancelAnimationFrame(frame);
+    };
     list?.addEventListener('pointerdown', stopOnUser, { once: true });
     list?.addEventListener('touchstart', stopOnUser, { once: true, passive: true });
     list?.addEventListener('wheel', stopOnUser, { once: true, passive: true });
     list?.addEventListener('keydown', stopOnUser, { once: true });
-    let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver === 'function' && list) {
       resizeObserver = new ResizeObserver(apply);
       resizeObserver.observe(list);
     }
-    // نُبقي الموضع مثبتاً حتى انتهاء المهلة: بعض المتصفحات تعيد ضبط التمرير
-    // بعد أول إطار من الرجوع، وأي تفاعل من المستخدم يوقف التثبيت فوراً.
+    // نثبّت الموضع حتى انتهاء المهلة بلا إعادة رسم: بعض المتصفحات (WebKit)
+    // تعيد ضبط التمرير بعد أول إطار من الرجوع، ومسح حالة الاستعادة نفسه قد
+    // يُعيد رسم القائمة فينحدر التمرير إلى الصفر قبل أن يقرأه المستخدم.
     const attempt = () => {
       apply();
       if (Date.now() - startedAt >= 3_000) {
+        notificationsScrollRestoreFinishedRef.current = true;
         resizeObserver?.disconnect();
-        setRestoreNotificationScroll(null);
         return;
       }
       frame = window.requestAnimationFrame(attempt);
@@ -1265,7 +1283,6 @@ export default function NotificationsModal({
    */
   const markNotificationsRestoreEntry = (targetPath: string) => {
     const token = savedNotificationsTokenRef.current;
-    const savedScrollTop = notificationsSessionByUser.get(currentUserId)?.scrollTop ?? 0;
     // المقارنة تُجرى على المسار وحده (بلا استعلام/هاش) لأن مسار Wouter هو pathname.
     const targetPathname = targetPath.split(/[?#]/)[0] || targetPath;
     pendingNotificationsRestore = true;
@@ -1276,7 +1293,7 @@ export default function NotificationsModal({
       window.history.replaceState(
         {
           ...(window.history.state || {}),
-          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token, scrollTop: savedScrollTop },
+          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token },
         },
         '',
       );
