@@ -389,17 +389,17 @@ select (public.aani_admin_suspend_user(
   :'B'::uuid, 'تعطيل لاختبار الملف العام', null
 ) ->> 'suspension_id') as public_susp \gset
 
--- حساب طبيعي يقرأ ملف الحساب المعطّل: الحارس يفحص المستدعي وحده.
+-- حساب طبيعي يقرأ ملف الحساب المعطّل: الملف مخفي بالكامل (20271224).
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 select public.aani_public_test_assert(
-  (select username from public.aani_public_profile(:'B'::uuid)) = 'normal_user',
-  'a normal account must still read another public profile'
+  (select count(*) from public.aani_public_profile(:'B'::uuid)) = 0,
+  'a suspended account profile must be hidden from a normal reader'
 );
 select public.aani_public_test_assert(
-  (select birth_date from public.aani_public_profile(:'B'::uuid)) is null,
-  'the visibility flags must still apply to the normal reader'
+  (select username from public.aani_public_profile(:'B'::uuid)) is null,
+  'a suspended account username must not leak to a normal reader'
 );
 
 -- الحساب المعطّل: يُرفض قبل أي صف على ملف غيره وملفه.
