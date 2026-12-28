@@ -627,6 +627,163 @@ test.describe('الرئيسية: الشريط والقصص في التدفق ا�
     expect(errors).toEqual([]);
   });
 
+  test('الانتقال بين الرئيسية والريلز يعيد تهيئة مصدر التمرير بلا قفزة خاطئة', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+
+    const setReelsScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
+      if (!container) throw new Error('reels page container is not mounted');
+      container.scrollTop = value;
+    }, top);
+
+    // في الرئيسية: النزول إلى 200 يخفي الشريط.
+    await scrollWindowTo(page, 200);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+
+    // إلى الريلز: خط الأساس من حاوية الريلز (0)، فنزول 80 يبقي الإخفاء
+    // (خط أساس قديم 200 كان سيعطي دلتا سالبة ويظهره خطأً).
+    await navigateHarness(page, '/reels');
+    await page.waitForTimeout(150);
+    await expect(page.locator('.reels-container[data-reels-page-scroller="true"]')).toBeVisible();
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
+      if (container) container.style.scrollSnapType = 'none';
+    });
+    await setReelsScroll(80);
+    await page.waitForTimeout(100);
+    expect((await readBottomNav(page)).hidden, 'نزول الريلز من خط أساس جديد يبقي الشريط مخفياً').toBe(true);
+    await setReelsScroll(70);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+
+    await setReelsScroll(300);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+
+    // العودة إلى الرئيسية: خط الأساس من تمرير المستند الحالي، فنزول 60 إلى 260
+    // يخفي (خط أساس الريلز القديم 300 كان سيعطي دلتا سالبة ويظهره خطأً).
+    await navigateHarness(page, '/feed');
+    await page.waitForTimeout(150);
+    await scrollWindowTo(page, 260);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+    await scrollWindowTo(page, 240);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  test('لا تتراكم مستمعات scroll عند التنقل ولا يبقى مستمع حاوية الريلز السابقة', async ({ page }) => {
+    await page.addInitScript(() => {
+      const counts = new WeakMap<EventTarget, Record<string, number>>();
+      const keyFor = (type: string, options?: boolean | AddEventListenerOptions) => {
+        const capture = typeof options === 'boolean' ? options : Boolean(options && options.capture);
+        return `${type}:${capture}`;
+      };
+      const originalAdd = EventTarget.prototype.addEventListener;
+      const originalRemove = EventTarget.prototype.removeEventListener;
+      const bump = (target: EventTarget, key: string, delta: number) => {
+        let map = counts.get(target);
+        if (!map) {
+          map = {};
+          counts.set(target, map);
+        }
+        map[key] = (map[key] || 0) + delta;
+      };
+      EventTarget.prototype.addEventListener = function (
+        this: EventTarget,
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (type === 'scroll') bump(this, keyFor(type, options), 1);
+        return originalAdd.call(this, type, listener, options);
+      };
+      EventTarget.prototype.removeEventListener = function (
+        this: EventTarget,
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (type === 'scroll') bump(this, keyFor(type, options), -1);
+        return originalRemove.call(this, type, listener, options);
+      };
+      (window as unknown as { __scrollListenerCount?: (target: EventTarget) => number })
+        .__scrollListenerCount = (target: EventTarget) => {
+          const map = counts.get(target);
+          if (!map) return 0;
+          return Object.entries(map)
+            .filter(([key]) => key.startsWith('scroll:'))
+            .reduce((sum, [, value]) => sum + value, 0);
+        };
+    });
+
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+
+    const readCounts = () => page.evaluate(() => {
+      const get = (window as unknown as { __scrollListenerCount?: (target: EventTarget) => number })
+        .__scrollListenerCount;
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
+      const oldContainer = (window as unknown as { __trackedReelsContainer?: Element | null })
+        .__trackedReelsContainer ?? null;
+      return {
+        window: get ? get(window) : -1,
+        container: container && get ? get(container) : null,
+        oldContainer: oldContainer && get ? get(oldContainer) : null,
+      };
+    });
+
+    const baseline = await readCounts();
+    expect(baseline.window).toBeGreaterThan(0);
+
+    for (let round = 0; round < 3; round += 1) {
+      await navigateHarness(page, '/reels');
+      await page.waitForTimeout(120);
+      const onReels = await readCounts();
+      expect(onReels.container, `الدورة ${round + 1}: مستمع واحد على حاوية الريلز`).toBe(1);
+      await page.evaluate(() => {
+        (window as unknown as { __trackedReelsContainer?: Element | null }).__trackedReelsContainer =
+          document.querySelector('.reels-container[data-reels-page-scroller="true"]');
+      });
+
+      await navigateHarness(page, '/feed');
+      await page.waitForTimeout(120);
+      const backOnFeed = await readCounts();
+      expect(backOnFeed.window, `الدورة ${round + 1}: لا تراكم على window`).toBe(baseline.window);
+      expect(backOnFeed.oldContainer, `الدورة ${round + 1}: أُزيل مستمع حاوية الريلز السابقة`).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية تقرأ موضع التمرير من المستند حتى لو أعاد window.scrollY الصفر', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
+    await openHarness(page);
+    await page.evaluate(() => {
+      Object.defineProperty(window, 'scrollY', { configurable: true, get: () => 0 });
+      Object.defineProperty(window, 'pageYOffset', { configurable: true, get: () => 0 });
+    });
+    const scrollDocumentTo = (top: number) => page.evaluate(value => new Promise<void>((resolve) => {
+      window.scrollTo(0, value);
+      const deadline = performance.now() + 800;
+      const check = () => {
+        const actual = document.scrollingElement?.scrollTop
+          ?? document.documentElement.scrollTop
+          ?? document.body.scrollTop
+          ?? 0;
+        if (Math.abs(actual - value) <= 1 || performance.now() >= deadline) resolve();
+        else window.requestAnimationFrame(check);
+      };
+      window.requestAnimationFrame(check);
+    }), top);
+
+    await scrollDocumentTo(200);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+    await scrollDocumentTo(170);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
 });
 
 // ============================================================================
@@ -740,7 +897,7 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     expect(errors).toEqual([]);
   });
 
-  test('النقر على روابط الشريط يعمل والشريط لا يتغير موضعه بالتمرير في الريلز', async ({ page }) => {
+  test('النقر على روابط الشريط يعمل والشريط يخفي ويظهر بتمرير الريلز', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openHarness(page);
@@ -754,11 +911,20 @@ test.describe('الشريط السفلي الثابت: قياسات هاتف 390
     await expect(page.locator('.reels-container')).toBeVisible();
     await page.evaluate(() => {
       const container = document.querySelector<HTMLElement>('.reels-container');
-      if (container) container.scrollTop = 200;
+      if (container) container.style.scrollSnapType = 'none';
     });
-    await page.waitForTimeout(120);
+    const setReelsScroll = (top: number) => page.evaluate((value) => {
+      const container = document.querySelector<HTMLElement>('.reels-container');
+      if (!container) throw new Error('reels container is not mounted');
+      container.scrollTop = value;
+    }, top);
+    await setReelsScroll(200);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(true);
+    await setReelsScroll(140);
+    await expect.poll(async () => (await readBottomNav(page)).hidden, { timeout: 5_000 }).toBe(false);
+    await expect.poll(async () => (await readBottomNav(page)).transform, { timeout: 4_000 })
+      .toMatch(IDENTITY_TRANSFORM);
     const inReels = await readBottomNav(page);
-    expect(inReels.hidden).toBe(false);
     expect(inReels.rect.y).toBeCloseTo(before.rect.y, 1);
     expect(inReels.pointerEvents).not.toBe('none');
 

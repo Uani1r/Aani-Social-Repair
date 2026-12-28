@@ -141,7 +141,7 @@ const noopWithId = (_postId: string) => undefined;
 const reels = [0, 1, 2, 3].map(reelPost);
 
 function ReelSlides() {
-  return <div id="reels-scroll-test" className="reels-container">
+  return <div id="reels-scroll-test" className="reels-container" data-reels-page-scroller="true">
       {reels.map((post, index) => (
         <Fragment key={post.id}>
           <ReelSlide

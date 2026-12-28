@@ -48,7 +48,7 @@ import type { ShellProps } from './types';
 import { isContentRefreshing, requestContentRefresh, subscribeContentRefresh } from '@/lib/contentRefresh';
 import { useRouteScrollMemory } from '@/hooks/useRouteScrollMemory';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
-import { isUnifiedTopBarVisibleInViewport } from '@/lib/pullRefreshGesture';
+import { isUnifiedTopBarVisibleInViewport, readElementScrollTop, readPageScrollTop } from '@/lib/pullRefreshGesture';
 import { clearRouteScrollPosition } from '@/lib/routeScrollMemory';
 import { clearSavedFeedScrollPosition } from '@/pages/FeedPage';
 import { goBackOrPush } from '@/lib/overlayBack';
@@ -598,28 +598,71 @@ export default function Shell({
   useEffect(() => {
     const SCROLL_THRESHOLD = 8;
     const TOP_OFFSET = 40;
-    let lastScrollTop = window.scrollY;
+    // الرئيسية تُمرَّر عبر المستند، والريلز عبر حاوية صفحة /reels وحدها (لا
+    // عارض ريلز الرئيسية ولا مشغّل داخل حوار أو ملف شخصي). عند تغيّر المسار
+    // يُزال مستمع المصدر السابق ويُربَط المصدر الجديد وتُهيَّأ آخر قيمة منه.
+    const REELS_PAGE_SCROLLER_SELECTOR = '.reels-container[data-reels-page-scroller="true"]';
+    let scrollSource: HTMLElement | Window | null = path === '/reels'
+      ? document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR)
+      : window;
+    let removeListener: (() => void) | null = null;
+    let observer: MutationObserver | null = null;
+    let cancelled = false;
 
-    const onScroll = () => {
-      const currentScrollTop = window.scrollY;
-      const delta = currentScrollTop - lastScrollTop;
-      if (currentScrollTop < TOP_OFFSET) {
-        setBottomNavHidden(false);
+    const bind = () => {
+      if (cancelled || !scrollSource) return;
+      const source = scrollSource;
+      const readScrollTop = () => (
+        source instanceof HTMLElement
+          ? readElementScrollTop(source)
+          : readPageScrollTop()
+      );
+      let lastScrollTop = readScrollTop();
+
+      const onScroll = () => {
+        const currentScrollTop = readScrollTop();
+        const delta = currentScrollTop - lastScrollTop;
+        if (currentScrollTop < TOP_OFFSET) {
+          setBottomNavHidden(false);
+          lastScrollTop = currentScrollTop;
+          return;
+        }
+        if (Math.abs(delta) < SCROLL_THRESHOLD) return;
+        if (delta > 0) {
+          setBottomNavHidden(true);
+        } else {
+          setBottomNavHidden(false);
+        }
         lastScrollTop = currentScrollTop;
-        return;
-      }
-      if (Math.abs(delta) < SCROLL_THRESHOLD) return;
-      if (delta > 0) {
-        setBottomNavHidden(true);
-      } else {
-        setBottomNavHidden(false);
-      }
-      lastScrollTop = currentScrollTop;
+      };
+
+      const scrollTarget: EventTarget = source;
+      scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+      removeListener = () => scrollTarget.removeEventListener('scroll', onScroll);
     };
 
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+    if (scrollSource) {
+      bind();
+    } else {
+      // حاوية صفحة /reels قد تُركَّب بعد أثر المسار (مثل بوابة التحميل في اختبار
+      // الصفحة): نربط بها فور ظهورها بدل ترك الشريط بلا مصدر تمرير.
+      observer = new MutationObserver(() => {
+        const container = document.querySelector<HTMLElement>(REELS_PAGE_SCROLLER_SELECTOR);
+        if (!container) return;
+        observer?.disconnect();
+        observer = null;
+        scrollSource = container;
+        bind();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      removeListener?.();
+    };
+  }, [path]);
 
   // إخفاء/إظهار الشريط العلوي حسب اتجاه حركة الإصبع (سلوكه الحالي محفوظ)
   const [chromeHidden, setChromeHidden] = useState(false);

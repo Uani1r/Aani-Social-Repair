@@ -132,6 +132,7 @@ function FakeReelsContent() {
     <div
       id="harness-reels-scroll"
       className="reels-container"
+      data-reels-page-scroller="true"
       style={{
         position: 'fixed',
         inset: 0,
