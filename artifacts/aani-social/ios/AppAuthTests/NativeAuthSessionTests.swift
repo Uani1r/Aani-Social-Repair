@@ -45,13 +45,23 @@ private func makeToken(sub: String) -> String {
     return "\(header).\(payload).signature-\(sub)"
 }
 
-private func makeToken(payloadJSON: String) -> String {
-    let header = "eyJhbGciOiJIUzI1NiJ9"
-    let payload = Data(payloadJSON.utf8).base64EncodedString()
+private func base64URL(_ text: String) -> String {
+    Data(text.utf8).base64EncodedString()
         .replacingOccurrences(of: "+", with: "-")
         .replacingOccurrences(of: "/", with: "_")
         .replacingOccurrences(of: "=", with: "")
-    return "\(header).\(payload).signature"
+}
+
+private func makeToken(payloadJSON: String) -> String {
+    makeToken(headerJSON: "{\"alg\":\"HS256\",\"typ\":\"JWT\"}", payloadJSON: payloadJSON)
+}
+
+private func makeToken(
+    headerJSON: String,
+    payloadJSON: String,
+    signature: String = "signature"
+) -> String {
+    "\(base64URL(headerJSON)).\(base64URL(payloadJSON)).\(signature)"
 }
 
 final class NativeAuthSessionTests: XCTestCase {
@@ -291,6 +301,83 @@ final class NativeAuthSessionTests: XCTestCase {
 
         XCTAssertNotEqual(store.accessToken, tokenA)
         XCTAssertNil(store.accessToken)
+    }
+
+    func testTwoPartJWTWithValidSubIsRejected() {
+        let validParts = makeToken(sub: "user-a").split(separator: ".", omittingEmptySubsequences: false)
+        let twoParts = "\(validParts[0]).\(validParts[1])"
+
+        XCTAssertEqual(NativeAuthSessionStore.tokenSubject(twoParts), "")
+        forceStoredToken(twoParts, active: true, subject: "user-a")
+        XCTAssertNil(store.accessToken)
+    }
+
+    func testFourPartJWTWithValidSubIsRejected() {
+        let fourParts = "\(makeToken(sub: "user-a")).extra"
+
+        XCTAssertEqual(NativeAuthSessionStore.tokenSubject(fourParts), "")
+        forceStoredToken(fourParts, active: true, subject: "user-a")
+        XCTAssertNil(store.accessToken)
+    }
+
+    func testEmptyJWTSegmentsAreRejected() {
+        let parts = makeToken(sub: "user-a")
+            .split(separator: ".", omittingEmptySubsequences: false)
+            .map(String.init)
+        let tokens = [
+            ".\(parts[1]).\(parts[2])",
+            "\(parts[0])..\(parts[2])",
+            "\(parts[0]).\(parts[1]).",
+        ]
+
+        for token in tokens {
+            XCTAssertEqual(NativeAuthSessionStore.tokenSubject(token), "", token)
+            forceStoredToken(token, active: true, subject: "user-a")
+            XCTAssertNil(store.accessToken, token)
+        }
+    }
+
+    func testInvalidHeaderIsRejected() {
+        let invalidJSONHeader = makeToken(
+            headerJSON: "not-json",
+            payloadJSON: "{\"sub\":\"user-a\"}"
+        )
+        let invalidBase64Header = "@@@@.\(base64URL("{\"sub\":\"user-a\"}")).signature"
+
+        for token in [invalidJSONHeader, invalidBase64Header] {
+            XCTAssertEqual(NativeAuthSessionStore.tokenSubject(token), "", token)
+            forceStoredToken(token, active: true, subject: "user-a")
+            XCTAssertNil(store.accessToken, token)
+        }
+    }
+
+    func testInvalidPayloadSegmentIsRejected() {
+        let invalidJSONPayload = makeToken(
+            headerJSON: "{\"alg\":\"HS256\"}",
+            payloadJSON: "not-json"
+        )
+        let nonObjectPayload = makeToken(
+            headerJSON: "{\"alg\":\"HS256\"}",
+            payloadJSON: "[1,2]"
+        )
+        let invalidBase64Payload = "\(base64URL("{\"alg\":\"HS256\"}")).@@@.signature"
+
+        for token in [invalidJSONPayload, nonObjectPayload, invalidBase64Payload] {
+            XCTAssertEqual(NativeAuthSessionStore.tokenSubject(token), "", token)
+            forceStoredToken(token, active: true, subject: "user-a")
+            XCTAssertNil(store.accessToken, token)
+        }
+    }
+
+    func testValidThreePartJWTWithMatchingSubIsAccepted() {
+        let token = makeToken(
+            headerJSON: "{\"alg\":\"HS256\",\"typ\":\"JWT\"}",
+            payloadJSON: "{\"sub\":\"user-a\",\"role\":\"authenticated\"}"
+        )
+
+        XCTAssertEqual(NativeAuthSessionStore.tokenSubject(token), "user-a")
+        forceStoredToken(token, active: true, subject: "user-a")
+        XCTAssertEqual(store.accessToken, token)
     }
 
     func testValidLoginAndRefreshStillReturnMatchingToken() {

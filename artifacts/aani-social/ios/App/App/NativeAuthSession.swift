@@ -73,15 +73,34 @@ final class NativeAuthSessionStore {
         self.onClearPendingAction = onClearPendingAction
     }
 
-    static func tokenSubject(_ token: String) -> String {
-        let parts = token.split(separator: ".")
-        guard parts.count >= 2 else { return "" }
-        var base64 = String(parts[1])
+    /**
+     * جزء JWT بترميز Base64URL بلا حشو: يجب ألا يكون فارغاً، ولا يحوي محارف
+     * خارج أبجدية Base64URL، وأن يفك إلى كائن JSON صالح.
+     */
+    private static func decodeJWTSegment(_ segment: Substring) -> [String: Any]? {
+        guard !segment.isEmpty else { return nil }
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        guard segment.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              segment.count % 4 != 1 else { return nil }
+        var base64 = String(segment)
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
         while base64.count % 4 != 0 { base64 += "=" }
         guard let data = Data(base64Encoded: base64),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return json
+    }
+
+    /**
+     * لا يُقبل إلا JWT بثلاثة أجزاء بالضبط (Header.Payload.Signature)، بلا جزء
+     * فارغ، مع Header وPayload صالحين، وsub نصي غير فارغ.
+     */
+    static func tokenSubject(_ token: String) -> String {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return "" }
+        guard !parts[2].isEmpty,
+              decodeJWTSegment(parts[0]) != nil,
+              let json = decodeJWTSegment(parts[1]),
               let sub = json["sub"] as? String else { return "" }
         return sub.trimmingCharacters(in: .whitespacesAndNewlines)
     }
