@@ -264,7 +264,7 @@ begin
       using actor_id, p_blocked_user_id;
 
     if remaining_rows > 0 then
-      raise exception 'public.user_blocks: % صفاً بقي بعد الحذف', remaining_rows
+      raise exception 'public.user_blocks: %% صفاً بقي بعد الحذف', remaining_rows
         using errcode = '42501';
     end if;
   end;
@@ -1170,8 +1170,9 @@ begin
     as $body$
     declare
       actor_id uuid;
-      payload jsonb := coalesce(new.payload, '{}'::jsonb);
+      payload jsonb;
     begin
+      payload := coalesce(new.payload, '{}'::jsonb);
       if new.recipient_user_id is null then
         return new;
       end if;
