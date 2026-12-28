@@ -319,24 +319,12 @@ export async function goBackAndExpectNotificationsRestored(
     scrollTop: await settledScrollTop(page),
   };
   // القائمة بترتيبها والصفحات المحمّلة نفسها (بلا جلب صفحة أولى ولا أي صفحة).
-  const debugInfo = await page.evaluate(() => JSON.stringify({
-    debug: (window as unknown as { __aaniNotifyDebug?: unknown }).__aaniNotifyDebug ?? null,
-    scrollNow: document.querySelector<HTMLElement>('.aani-notifications-list')?.scrollTop ?? -1,
-    maxScroll: (() => {
-      const list = document.querySelector<HTMLElement>('.aani-notifications-list');
-      return list ? list.scrollHeight - list.clientHeight : -1;
-    })(),
-  }));
-  expect({ texts: restored.texts, pages: restored.pages, dbg: debugInfo }).toEqual({
+  expect({ texts: restored.texts, pages: restored.pages }).toEqual({
     texts: snapshot.texts,
     pages: snapshot.pages,
-    dbg: debugInfo,
   });
   // وموضع التمرير نفسه بدقة بيكسل واحد.
-  const debug = await page.evaluate(() => JSON.stringify(
-    (window as unknown as { __aaniNotifyDebug?: unknown }).__aaniNotifyDebug ?? null,
-  ));
-  expect(restored.scrollTop, `موضع التمرير المستعاد [${debug}]`).toBeGreaterThanOrEqual(snapshot.scrollTop - 1);
+  expect(restored.scrollTop, 'موضع التمرير المستعاد').toBeGreaterThanOrEqual(snapshot.scrollTop - 1);
   expect(restored.scrollTop, 'موضع التمرير المستعاد').toBeLessThanOrEqual(snapshot.scrollTop + 1);
 }
 

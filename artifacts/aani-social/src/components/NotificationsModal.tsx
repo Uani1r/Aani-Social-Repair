@@ -528,19 +528,10 @@ export default function NotificationsModal({
   const saveNotificationsSession = useCallback(() => {
     const token = ++notificationsSessionSequence;
     savedNotificationsTokenRef.current = token;
-    const scrollTop = listRef.current?.scrollTop ?? 0;
-    if (typeof window !== 'undefined') {
-      (window as unknown as { __aaniNotifyDebug?: Record<string, unknown> }).__aaniNotifyDebug = {
-        ...(window as unknown as { __aaniNotifyDebug?: Record<string, unknown> }).__aaniNotifyDebug,
-        saveScroll: scrollTop,
-        saveFilter: activeFilter,
-        saveItems: items.length,
-      };
-    }
     notificationsSessionByUser.set(currentUserId, {
       activeFilter,
       items,
-      scrollTop,
+      scrollTop: listRef.current?.scrollTop ?? 0,
       offset: notificationOffsetRef.current,
       hasMore: notificationHasMoreRef.current,
       userId: currentUserId,
@@ -571,14 +562,6 @@ export default function NotificationsModal({
     }
     // تُستهلك الجلسة مرة واحدة فلا تُستعاد في رجوع لاحق لا علاقة له بها.
     notificationsSessionByUser.delete(currentUserId);
-    if (typeof window !== 'undefined') {
-      (window as unknown as { __aaniNotifyDebug?: Record<string, unknown> }).__aaniNotifyDebug = {
-        ...(window as unknown as { __aaniNotifyDebug?: Record<string, unknown> }).__aaniNotifyDebug,
-        restoreScroll: saved.scrollTop,
-        restoreFilter: saved.activeFilter,
-        restoreItems: saved.items.length,
-      };
-    }
 
     setActiveFilter(saved.activeFilter);
     setItems(saved.items);
@@ -1133,21 +1116,9 @@ export default function NotificationsModal({
     const startedAt = Date.now();
     let frame = 0;
     const list = listRef.current;
-    if (typeof window !== 'undefined') {
-      (window as unknown as { __aaniNotifyDebug?: Record<string, unknown> }).__aaniNotifyDebug = {
-        ...(window as unknown as { __aaniNotifyDebug?: Record<string, unknown> }).__aaniNotifyDebug,
-        effectTarget: target,
-        effectList: Boolean(list),
-        effectMaxScroll: list ? list.scrollHeight - list.clientHeight : -1,
-      };
-    }
     const apply = () => {
       const element = listRef.current;
       if (element) element.scrollTop = target;
-    };
-    const done = () => {
-      const element = listRef.current;
-      return Boolean(element) && Math.abs(element!.scrollTop - target) <= 1;
     };
     // أي تفاعل من المستخدم مع القائمة يوقف الاستعادة فوراً حتى لا تقاوم حركته.
     const stopOnUser = () => setRestoreNotificationScroll(null);
@@ -1160,13 +1131,11 @@ export default function NotificationsModal({
       resizeObserver = new ResizeObserver(apply);
       resizeObserver.observe(list);
     }
-    // إطار واحد قد لا يكفي: بعض المتصفحات تعيد ضبط التمرير بعد أول إطار من
-    // الرجوع، فنثبّت الموضع لإطارات متتالية قبل إنهاء الاستعادة.
-    let stableFrames = 0;
+    // نُبقي الموضع مثبتاً حتى انتهاء المهلة: بعض المتصفحات تعيد ضبط التمرير
+    // بعد أول إطار من الرجوع، وأي تفاعل من المستخدم يوقف التثبيت فوراً.
     const attempt = () => {
       apply();
-      stableFrames = done() ? stableFrames + 1 : 0;
-      if (stableFrames >= 8 || Date.now() - startedAt >= 3_000) {
+      if (Date.now() - startedAt >= 3_000) {
         resizeObserver?.disconnect();
         setRestoreNotificationScroll(null);
         return;
