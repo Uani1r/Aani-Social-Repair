@@ -55,12 +55,10 @@ type NotificationRowSpec = {
 
 /**
  * صفوف الإشعارات بالترتيب الزمني (الأحدث أولاً — الصف 0 هو الأحدث).
- * الصفحة الأولى (0..19) تحمل مزيجاً من كل الأقسام، والصفحة الثانية (20..25)
- * تكمل القائمة كي يُختبر «تحميل المزيد» فعلياً.
- *   indices 0..19: like, comment, follow, like, comment, like, follow, like,
- *                  reply, comment, like, follow, like, comment, repost, like,
- *                  follow, comment, reply, like
- *   indices 20..25: like, comment, follow, like, reply, repost
+ * الصفحة الأولى (0..19) تحمل مزيجاً من كل الأقسام (5 إعجابات، 6 تعليقات،
+ * 4 متابعات، ردّان، 3 إعادات نشر) فيبقى كل قسم مصفّى أقصر من الشاشة فلا
+ * يُحمّل «المزيد» تلقائياً، والصفحة الثانية (20..25) تكمل القائمة كي يُختبر
+ * «تحميل المزيد» فعلياً في تبويب «الكل».
  * الصف 0 إعجاب بتعليق (يحمل comment_id) فيفتح وجهة التعليق، وبقية الإعجابات
  * إعجاب بمنشورات مختلفة فلا تُجمع في بطاقة واحدة.
  */
@@ -72,25 +70,25 @@ const NOTIFICATION_ROW_SPECS: NotificationRowSpec[] = [
   { type: 'comment', postId: 'post-c2', commentId: 'cmt-c2' },
   { type: 'like', reference: 'post-c' },
   { type: 'follow' },
-  { type: 'like', reference: 'post-d' },
   { type: 'reply', postId: 'post-c3', commentId: 'cmt-r1' },
+  { type: 'like', reference: 'post-d' },
   { type: 'comment', postId: 'post-c4', commentId: 'cmt-c4' },
+  { type: 'follow' },
+  { type: 'reply', postId: 'post-c5', commentId: 'cmt-r2' },
+  { type: 'repost', reference: 'post-rp1' },
+  { type: 'comment', postId: 'post-c6', commentId: 'cmt-c6' },
   { type: 'like', reference: 'post-e' },
   { type: 'follow' },
-  { type: 'like', reference: 'post-f' },
-  { type: 'comment', postId: 'post-c5', commentId: 'cmt-c5' },
-  { type: 'repost', reference: 'post-rp1' },
-  { type: 'like', reference: 'post-g' },
-  { type: 'follow' },
-  { type: 'comment', postId: 'post-c6', commentId: 'cmt-c6' },
-  { type: 'reply', postId: 'post-c7', commentId: 'cmt-r2' },
-  { type: 'like', reference: 'post-h' },
-  { type: 'like', reference: 'post-i' },
-  { type: 'comment', postId: 'post-c8', commentId: 'cmt-c8' },
-  { type: 'follow' },
-  { type: 'like', reference: 'post-j' },
-  { type: 'reply', postId: 'post-c9', commentId: 'cmt-r3' },
+  { type: 'comment', postId: 'post-c7', commentId: 'cmt-c7' },
   { type: 'repost', reference: 'post-rp2' },
+  { type: 'comment', postId: 'post-c8', commentId: 'cmt-c8' },
+  { type: 'repost', reference: 'post-rp3' },
+  { type: 'like', reference: 'post-f' },
+  { type: 'like', reference: 'post-g' },
+  { type: 'comment', postId: 'post-c9', commentId: 'cmt-c9' },
+  { type: 'follow' },
+  { type: 'repost', reference: 'post-rp4' },
+  { type: 'like', reference: 'post-h' },
 ];
 
 const NOTIFICATION_CONTENT: Record<string, string> = {

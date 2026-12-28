@@ -75,7 +75,7 @@ test('الإعجابات ثم ملف شخصي ثم رجوع: يبقى قسم ا�
   await selectNotificationsTab(page, LIKES_TAB);
   await scrollNotificationsTo(page, 90);
   const snapshot = await notificationsSnapshot(page, LIKES_TAB);
-  expect(snapshot.texts.length).toBe(8);
+  expect(snapshot.texts.length).toBe(5);
 
   await openNotificationActorProfile(page, 1);
   await expect.poll(() => currentRoute(page)).toContain('/profile/c0000000-');
