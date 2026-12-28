@@ -115,6 +115,14 @@ async function main() {
   const clientB = clients.b;
   const clientC = clients.c;
 
+  // عميل ثانٍ لنفس حساب B: قناة عامة على الموضوع نفسه لا يمكن فتحها على
+  // الاتصال الذي يشترك أصلاً في القناة الخاصة بالموضوع ذاته.
+  const clientBPublic = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+  const signedInPublic = await clientBPublic.auth.signInWithPassword({ email: B.email, password });
+  assert(!signedInPublic.error, `sign in b (public listener): ${signedInPublic.error?.message}`);
+
   const topicB = `aani-call-user-${B.id}`;
   const receivedByB = [];
   const receivedPublic = [];
@@ -134,18 +142,18 @@ async function main() {
 
     // A (blocked, non-owner) must NOT join/read B's inbox.
     const inboxA = await joinChannel(clientA, topicB, { private: true });
-    channels.push(inboxA.channel);
     assert(inboxA.status !== 'SUBSCRIBED', `A must not join B's private call inbox (status=${inboxA.status})`);
+    await clientA.removeChannel(inboxA.channel);
 
     // C (unblocked, non-owner) must NOT join/read B's inbox either.
     const inboxC = await joinChannel(clientC, topicB, { private: true });
-    channels.push(inboxC.channel);
     assert(inboxC.status !== 'SUBSCRIBED', `C must not join B's private call inbox (status=${inboxC.status})`);
+    await clientC.removeChannel(inboxC.channel);
 
     // A public channel on the same topic must not receive the private signals.
     // The owner B joins it (non-owners are refused by the read policy, which
     // itself proves a private inbox cannot be read by another account).
-    const publicB = await joinChannel(clientB, topicB, { private: false, onSignal: payload => receivedPublic.push(payload) });
+    const publicB = await joinChannel(clientBPublic, topicB, { private: false, onSignal: payload => receivedPublic.push(payload) });
     channels.push(publicB.channel);
     assert(publicB.status === 'SUBSCRIBED', `owner public channel join should succeed (status=${publicB.status})`);
 
@@ -236,7 +244,7 @@ async function main() {
 
     console.log('blocking call realtime permissions: all assertions passed');
   } finally {
-    for (const client of [clientA, clientB, clientC]) {
+    for (const client of [clientA, clientB, clientC, clientBPublic]) {
       try {
         await client.removeAllChannels();
       } catch {
