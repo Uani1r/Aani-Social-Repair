@@ -1415,8 +1415,23 @@ $$;
 revoke all on function public.aani_call_topic_target(text) from public, anon;
 grant execute on function public.aani_call_topic_target(text) to authenticated;
 
--- هل يحق للمستدعي فتح/الكتابة في قناة مكالمات target؟ (target = صاحب القناة)
-create or replace function public.aani_call_topic_allowed(p_target uuid)
+-- قراءة صندوق المكالمات: صاحبه وحده (لا يكفي أن يكون المستدعي غير محظور).
+create or replace function public.aani_call_topic_read_allowed(p_target uuid)
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select (select auth.uid()) is not null
+    and p_target is not null
+    and p_target = (select auth.uid());
+$$;
+revoke all on function public.aani_call_topic_read_allowed(uuid) from public, anon;
+grant execute on function public.aani_call_topic_read_allowed(uuid) to authenticated;
+
+-- إرسال إشارة إلى صندوق target: بلا حظر في الاتجاهين (الهوية والاتجاه يفرضان
+-- في سياسة realtime.messages على payload).
+create or replace function public.aani_call_topic_write_allowed(p_target uuid)
 returns boolean
 language sql
 stable
@@ -1433,8 +1448,61 @@ as $$
       )
     );
 $$;
-revoke all on function public.aani_call_topic_allowed(uuid) from public, anon;
-grant execute on function public.aani_call_topic_allowed(uuid) to authenticated;
+revoke all on function public.aani_call_topic_write_allowed(uuid) from public, anon;
+grant execute on function public.aani_call_topic_write_allowed(uuid) to authenticated;
+alter function public.aani_call_topic_write_allowed(uuid) owner to postgres;
+
+-- أُلغيت الدالة القديمة التي كانت تمنح القراءة والكتابة معاً لكل غير محظور
+-- (تُحذف بعد إسقاط السياسات القديمة المعتمدة عليها في القسم 10b).
+
+-- مسار إرسال الإشارات: لا ينضم المرسل إلى صندوق المستلم إطلاقاً. يتحقق الخادم
+-- من هوية المرسل واتجاه الإشارة والحظر في الاتجاهين، ثم ينشرها private=true
+-- فلا تصل إلا القنوات الخاصة (التي يجتاز انضمامها سياسة القراءة لصاحب الصندوق).
+create or replace function public.aani_send_call_signal(p_recipient uuid, p_payload jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_sender uuid := auth.uid();
+  v_topic text;
+  v_payload jsonb;
+begin
+  if v_sender is null then
+    raise exception 'Authentication is required' using errcode = '42501';
+  end if;
+  if p_recipient is null or p_recipient = v_sender then
+    raise exception 'Invalid call recipient' using errcode = '22023';
+  end if;
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'Invalid call signal payload' using errcode = '22023';
+  end if;
+  if octet_length(p_payload::text) > 262144 then
+    raise exception 'Call signal payload is too large' using errcode = '22023';
+  end if;
+  if public.aani_blocks_exist(v_sender, p_recipient)
+     or public.aani_blocks_exist(p_recipient, v_sender) then
+    raise exception 'Call signal is not allowed between blocked accounts' using errcode = '42501';
+  end if;
+
+  v_payload := p_payload || jsonb_build_object('from', v_sender::text, 'to', p_recipient::text);
+  v_topic := 'aani-call-user-' || p_recipient::text;
+  perform set_config('realtime.topic', v_topic, true);
+
+  if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is not null then
+    perform realtime.send(v_payload, 'signal', v_topic, true);
+  elsif to_regclass('realtime.messages') is not null then
+    insert into realtime.messages (topic, extension, payload, event, private)
+    values (v_topic, 'broadcast', v_payload, 'signal', true);
+  else
+    raise exception 'Realtime is unavailable' using errcode = '55000';
+  end if;
+end;
+$$;
+revoke all on function public.aani_send_call_signal(uuid, jsonb) from public, anon;
+grant execute on function public.aani_send_call_signal(uuid, jsonb) to authenticated;
+alter function public.aani_send_call_signal(uuid, jsonb) owner to postgres;
 
 do $$
 begin
@@ -1462,40 +1530,60 @@ begin
       )$p$;
   end if;
 
-  -- قنوات المكالمات: aani-call-user-<recipient>
+  -- صندوق المكالمات (aani-call-user-<owner>): القراءة/الانضمام لصاحبه وحده،
+  -- والإرسال بهوية المرسل (payload.from) واتجاهه (payload.to) وبلا حظر في الاتجاهين.
+  -- الرسائل تُنشر private=true فلا تصل قناة عامة ولا تُقرأ إلا عبر سياسة القراءة.
   execute $p$drop policy if exists aani_call_inbox_broadcast_block_write on realtime.messages$p$;
-  execute $p$create policy aani_call_inbox_broadcast_block_write on realtime.messages
-    as restrictive for insert to authenticated
-    with check (
-      extension <> 'broadcast'
-      or coalesce(realtime.topic(), '') not like 'aani-call-user-%'
-      or public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
-    )$p$;
   execute $p$drop policy if exists aani_call_inbox_broadcast_block_read on realtime.messages$p$;
-  execute $p$create policy aani_call_inbox_broadcast_block_read on realtime.messages
-    as restrictive for select to authenticated
-    using (
-      extension <> 'broadcast'
-      or coalesce(realtime.topic(), '') not like 'aani-call-user-%'
-      or public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
-    )$p$;
   execute $p$drop policy if exists aani_call_inbox_broadcast_read on realtime.messages$p$;
-  execute $p$create policy aani_call_inbox_broadcast_read on realtime.messages
+  execute $p$drop policy if exists aani_call_inbox_broadcast_write on realtime.messages$p$;
+
+  execute $p$drop policy if exists aani_call_inbox_read_owner on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_read_owner on realtime.messages
     for select to authenticated
     using (
-      extension = 'broadcast'
-      and coalesce(realtime.topic(), '') like 'aani-call-user-%'
-      and public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
+      realtime.messages.extension = 'broadcast'
+      and coalesce(realtime.messages.topic, '') like 'aani-call-user-%'
+      and public.aani_call_topic_read_allowed(public.aani_call_topic_target(realtime.messages.topic))
     )$p$;
-  execute $p$drop policy if exists aani_call_inbox_broadcast_write on realtime.messages$p$;
-  execute $p$create policy aani_call_inbox_broadcast_write on realtime.messages
+  execute $p$drop policy if exists aani_call_inbox_read_owner_guard on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_read_owner_guard on realtime.messages
+    as restrictive for select to authenticated
+    using (
+      realtime.messages.extension <> 'broadcast'
+      or coalesce(realtime.messages.topic, '') not like 'aani-call-user-%'
+      or public.aani_call_topic_read_allowed(public.aani_call_topic_target(realtime.messages.topic))
+    )$p$;
+
+  execute $p$drop policy if exists aani_call_inbox_write_sender on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_write_sender on realtime.messages
     for insert to authenticated
     with check (
-      extension = 'broadcast'
-      and coalesce(realtime.topic(), '') like 'aani-call-user-%'
-      and public.aani_call_topic_allowed(public.aani_call_topic_target(realtime.topic()))
+      realtime.messages.extension = 'broadcast'
+      and coalesce(realtime.messages.topic, '') like 'aani-call-user-%'
+      and public.aani_call_topic_target(realtime.messages.topic) is not null
+      and public.aani_call_topic_write_allowed(public.aani_call_topic_target(realtime.messages.topic))
+      and realtime.messages.payload is not null
+      and realtime.messages.payload ->> 'from' = (select auth.uid())::text
+      and realtime.messages.payload ->> 'to' = public.aani_call_topic_target(realtime.messages.topic)::text
+    )$p$;
+  execute $p$drop policy if exists aani_call_inbox_write_sender_guard on realtime.messages$p$;
+  execute $p$create policy aani_call_inbox_write_sender_guard on realtime.messages
+    as restrictive for insert to authenticated
+    with check (
+      realtime.messages.extension <> 'broadcast'
+      or coalesce(realtime.messages.topic, '') not like 'aani-call-user-%'
+      or (
+        public.aani_call_topic_target(realtime.messages.topic) is not null
+        and public.aani_call_topic_write_allowed(public.aani_call_topic_target(realtime.messages.topic))
+        and realtime.messages.payload is not null
+        and realtime.messages.payload ->> 'from' = (select auth.uid())::text
+        and realtime.messages.payload ->> 'to' = public.aani_call_topic_target(realtime.messages.topic)::text
+      )
     )$p$;
 end $$;
+
+drop function if exists public.aani_call_topic_allowed(uuid);
 
 -- ---------------------------------------------------------------------
 -- 11) تحقق سريع بعد التطبيق
@@ -1567,6 +1655,39 @@ begin
       and not tgisinternal
   ) then
     raise exception 'ASSERT: message requests block trigger missing';
+  end if;
+  if to_regprocedure('public.aani_call_topic_allowed(uuid)') is not null then
+    raise exception 'ASSERT: legacy aani_call_topic_allowed must be dropped';
+  end if;
+  if to_regprocedure('public.aani_call_topic_read_allowed(uuid)') is null
+     or to_regprocedure('public.aani_call_topic_write_allowed(uuid)') is null
+     or to_regprocedure('public.aani_send_call_signal(uuid, jsonb)') is null then
+    raise exception 'ASSERT: call signal functions missing after migration';
+  end if;
+  if not exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname = 'aani_send_call_signal' and p.prosecdef
+  ) then
+    raise exception 'ASSERT: aani_send_call_signal must be security definer';
+  end if;
+  if has_function_privilege('anon', 'public.aani_send_call_signal(uuid,jsonb)', 'EXECUTE') then
+    raise exception 'ASSERT: anon must not execute aani_send_call_signal';
+  end if;
+  if to_regclass('realtime.messages') is not null and to_regprocedure('realtime.topic()') is not null then
+    if not exists (
+      select 1 from pg_policies
+      where schemaname = 'realtime' and tablename = 'messages'
+        and policyname = 'aani_call_inbox_read_owner_guard' and permissive = 'RESTRICTIVE'
+    ) then
+      raise exception 'ASSERT: call inbox read owner guard missing';
+    end if;
+    if not exists (
+      select 1 from pg_policies
+      where schemaname = 'realtime' and tablename = 'messages'
+        and policyname = 'aani_call_inbox_write_sender_guard' and permissive = 'RESTRICTIVE'
+    ) then
+      raise exception 'ASSERT: call inbox write sender guard missing';
+    end if;
   end if;
 end $$;
 

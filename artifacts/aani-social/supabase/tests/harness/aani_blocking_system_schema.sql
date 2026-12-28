@@ -219,6 +219,22 @@ grant usage on schema realtime to authenticated;
 grant select, insert on realtime.messages to authenticated;
 grant usage, select on sequence realtime.messages_id_seq to authenticated;
 grant execute on function realtime.topic() to authenticated;
+-- بديل realtime.send في الإنتاج (توقيع Supabase نفسه): يُدرج الرسالة في realtime.messages.
+create or replace function realtime.send(
+  p_payload jsonb,
+  p_event text,
+  p_topic text,
+  p_private boolean default true
+)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  insert into realtime.messages (topic, extension, payload, event, private)
+  values (p_topic, 'broadcast', p_payload, p_event, coalesce(p_private, true));
+$$;
+grant execute on function realtime.send(jsonb, text, text, boolean) to authenticated;
 alter table realtime.messages enable row level security;
 -- صلاحية أساسية مفتوحة (كما في القنوات العامة) كي يظهر أثر الحراس restrictive.
 create policy realtime_messages_read_all on realtime.messages

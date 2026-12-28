@@ -382,6 +382,13 @@ type BlockFixture = {
   blockedList?: AnyRecord[];
   blocks?: AnyRecord[];
   blockStateByOther?: Record<string, string>;
+  /** فشل RPC حالة الحظر (aani_get_block_state) لمحاكاة تعذر التحقق. */
+  blockStateError?: boolean;
+  /** حالة الاشتراك التي يُرجعها أول N قناة (CHANNEL_ERROR فمثلاً) قبل SUBSCRIBED. */
+  channelStatus?: string;
+  channelFailureCount?: number;
+  /** فشل RPC إرسال إشارة المكالمة (aani_send_call_signal). */
+  callSignalError?: boolean;
 };
 
 function readBlockFixture(): BlockFixture | null {
@@ -1164,7 +1171,14 @@ function makeChannel(handlers: Set<PostgresChangeHandler>): AnyRecord {
     },
     subscribe: (callback?: (status: string) => void) => {
       if (typeof callback === 'function') {
-        Promise.resolve().then(() => callback('SUBSCRIBED'));
+        const fixture = readBlockFixture();
+        const holder = (typeof window !== 'undefined' ? window : null) as unknown as { __aaniChannelAttempts?: number } | null;
+        const attempt = holder ? (holder.__aaniChannelAttempts ?? 0) + 1 : 1;
+        if (holder) holder.__aaniChannelAttempts = attempt;
+        const failures = Number(fixture?.channelFailureCount ?? 0);
+        const failing = Boolean(fixture?.channelStatus) && attempt <= failures;
+        const status = failing ? String(fixture?.channelStatus) : 'SUBSCRIBED';
+        Promise.resolve().then(() => callback(status));
       }
       return channel;
     },
@@ -1694,10 +1708,19 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       if (blockFixture) {
         const targetId = String(params?.p_other_user_id ?? params?.p_blocked_user_id ?? '');
         if (name === 'aani_get_block_state') {
+          if (blockFixture.blockStateError) {
+            return Promise.resolve({ data: null, error: { message: 'block state unavailable', code: 'P0001' } });
+          }
           return Promise.resolve({
             data: blockFixture.blockStateByOther?.[targetId] ?? 'none',
             error: null,
           });
+        }
+        if (name === 'aani_send_call_signal') {
+          if (blockFixture.callSignalError) {
+            return Promise.resolve({ data: null, error: { message: 'تعذر إرسال إشارة المكالمة.', code: 'P0001' } });
+          }
+          return Promise.resolve({ data: null, error: null });
         }
         if (name === 'aani_get_blocked_user_ids') {
           return Promise.resolve({ data: blockFixture.blockedIds ?? [], error: null });
@@ -1751,8 +1774,19 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         fontPreference: config.fontFixture ?? 'alexandria',
       }));
     },
-    channel: () => {
+    channel: (topic?: unknown, options?: unknown) => {
       const created = makeChannel(channelHandlers);
+      if (typeof window !== 'undefined') {
+        const holder = window as unknown as { __aaniChannelLog?: { topic: string; private: boolean }[] };
+        if (!Array.isArray(holder.__aaniChannelLog)) holder.__aaniChannelLog = [];
+        const config = (options && typeof options === 'object')
+          ? (options as { config?: { private?: unknown } }).config
+          : undefined;
+        holder.__aaniChannelLog.push({
+          topic: typeof topic === 'string' ? topic : '',
+          private: config?.private === true,
+        });
+      }
       channels.add(created);
       return created;
     },

@@ -1401,6 +1401,8 @@ export default function ProfilePage({
     if (own || !activeUserId || !currentUserId || !supabaseConfigured) return () => { active = false; };
     void fetchBlockRelationship(activeUserId).then(relationship => {
       if (!active) return;
+      // تعذر التحقق من الخادم لا يُعرض كـ 'none' ولا يغيّر واجهة الملف.
+      if (relationship === 'unknown') return;
       setBlockRelationship(relationship);
       if (relationship === 'blocked_by') setProfileUnavailable(true);
     });

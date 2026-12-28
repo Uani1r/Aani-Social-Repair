@@ -11,6 +11,12 @@ import { readLocalBlockedUserIds } from '@/lib/comments/localModeration';
 
 export type BlockRelationship = 'none' | 'blocked' | 'blocked_by';
 
+/**
+ * نتيجة التحقق من الخادم: 'unknown' تعني أن حالة الحظر لم تُتحقق (فشل RPC أو
+ * انقطاع الشبكة أو غياب الدالة)، وهي ليست 'none'. مسارات المكالمات تفشل مغلقة.
+ */
+export type BlockRelationshipState = BlockRelationship | 'unknown';
+
 export type BlockChangedDetail = {
   actorId?: string;
   targetId: string;
@@ -22,9 +28,9 @@ export const BLOCK_CHANGED_EVENT = 'aani:block-changed';
 const blockedIdsCache = new Map<string, Set<string>>();
 const pendingLoads = new Map<string, Promise<Set<string>>>();
 
-function normalizeRelationship(value: unknown): BlockRelationship {
-  if (value === 'blocked' || value === 'blocked_by') return value;
-  return 'none';
+function normalizeRelationship(value: unknown): BlockRelationshipState {
+  if (value === 'none' || value === 'blocked' || value === 'blocked_by') return value;
+  return 'unknown';
 }
 
 export function getCachedBlockedUserIds(userId: string): Set<string> {
@@ -68,14 +74,15 @@ export async function loadBlockedUserIds(userId: string, options: { force?: bool
   }
 }
 
-export async function fetchBlockRelationship(otherUserId: string): Promise<BlockRelationship> {
-  if (!otherUserId || !supabaseConfigured) return 'none';
+export async function fetchBlockRelationship(otherUserId: string): Promise<BlockRelationshipState> {
+  if (!otherUserId) return 'unknown';
+  if (!supabaseConfigured) return 'none';
   try {
     const { data, error } = await supabase.rpc('aani_get_block_state', { p_other_user_id: otherUserId });
-    if (error) return 'none';
+    if (error) return 'unknown';
     return normalizeRelationship(data);
   } catch {
-    return 'none';
+    return 'unknown';
   }
 }
 

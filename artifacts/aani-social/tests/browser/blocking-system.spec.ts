@@ -284,3 +284,66 @@ test('الإشعارات: إشعار المحظور يختفي فوراً ويع
   }, { actor: ID_A, target: ID_B });
   await expect(rows.first()).toBeVisible({ timeout: 20_000 });
 });
+
+type ChannelLogEntry = { topic: string; private: boolean };
+
+async function readChannelLog(page: Page): Promise<ChannelLogEntry[]> {
+  return await page.evaluate(() => (window as unknown as { __aaniChannelLog?: ChannelLogEntry[] }).__aaniChannelLog ?? []);
+}
+
+test('المكالمات: فشل RPC حالة الحظر يمنع المكالمة ولا يفتح أي قناة عامة', async ({ page }) => {
+  await openBlockHarness(page, {
+    account: 'account-a',
+    path: '/call',
+    profiles: [PROFILE_A, PROFILE_B],
+    blockStateError: true,
+  });
+
+  await page.getByTestId('start-call-audio').click();
+  await expect(page.getByText('تعذر التحقق من حالة الحظر. حاول مرة أخرى.')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.aani-call-overlay')).toHaveCount(0);
+
+  await page.waitForTimeout(300);
+  const log = await readChannelLog(page);
+  expect(log.length).toBeGreaterThan(0);
+  expect(log.every(entry => entry.private === true)).toBe(true);
+  expect(log.some(entry => entry.topic.includes(ID_B))).toBe(false);
+});
+
+test('المكالمات: الحظر المؤكد يمنع بدء المكالمة دون فتح قناة للطرف الآخر', async ({ page }) => {
+  await openBlockHarness(page, {
+    account: 'account-a',
+    path: '/call',
+    profiles: [PROFILE_A, PROFILE_B],
+    blockStateByOther: { [ID_B]: 'blocked' },
+    blockedIds: [ID_B],
+  });
+
+  await page.getByTestId('start-call-audio').click();
+  await expect(page.getByText('لا يمكن إجراء مكالمة مع هذا الحساب.')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.aani-call-overlay')).toHaveCount(0);
+
+  await page.waitForTimeout(300);
+  const log = await readChannelLog(page);
+  expect(log.every(entry => entry.private === true)).toBe(true);
+  expect(log.some(entry => entry.topic.includes(ID_B))).toBe(false);
+});
+
+test('المكالمات: فشل/انتهاء مهلة القناة الخاصة يعيد الاتصال بقناة خاصة فقط', async ({ page }) => {
+  await openBlockHarness(page, {
+    account: 'account-a',
+    path: '/call',
+    profiles: [PROFILE_A, PROFILE_B],
+    channelStatus: 'TIMED_OUT',
+    channelFailureCount: 1,
+  });
+
+  await expect.poll(
+    async () => (await readChannelLog(page)).length,
+    { timeout: 10_000 },
+  ).toBeGreaterThan(1);
+
+  const log = await readChannelLog(page);
+  expect(log.every(entry => entry.private === true)).toBe(true);
+  expect(log.every(entry => entry.topic === `aani-call-user-${ID_A}`)).toBe(true);
+});

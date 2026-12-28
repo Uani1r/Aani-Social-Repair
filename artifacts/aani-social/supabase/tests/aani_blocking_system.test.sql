@@ -516,40 +516,80 @@ begin
 end
 $$;
 
--- قنوات المكالمات (aani-call-user-<id>): لا إنشاء ولا قراءة بين محظورين.
+-- =====================================================================
+-- 2c) صندوق المكالمات (aani-call-user-<id>): القراءة لصاحبه فقط، والإرسال
+--     بهوية المرسل واتجاهه وبلا حظر في الاتجاهين (A وB محظوران، C حر).
+-- =====================================================================
+reset role;
 do $$
 declare
-  v_topic text := 'aani-call-user-' || current_setting('test.b');
+  v_topic_a text := 'aani-call-user-' || current_setting('test.a');
+  v_topic_b text := 'aani-call-user-' || current_setting('test.b');
 begin
-  insert into realtime.messages (topic, extension) values (v_topic, 'broadcast');
-  perform set_config('realtime.topic', v_topic, true);
+  -- إشارتان قديمتان كُتبتا قبل الحظر (تحملان SDP).
+  insert into realtime.messages (topic, extension, payload, event, private) values
+    (v_topic_b, 'broadcast',
+     jsonb_build_object('type', 'offer', 'from', current_setting('test.a'), 'to', current_setting('test.b'),
+                        'description', jsonb_build_object('type', 'offer', 'sdp', 'sdp-old-A')),
+     'signal', true),
+    (v_topic_a, 'broadcast',
+     jsonb_build_object('type', 'ice-candidate', 'from', current_setting('test.b'), 'to', current_setting('test.a'),
+                        'candidate', jsonb_build_object('candidate', 'old-ice-B')),
+     'signal', true);
 end
 $$;
 
 set local role authenticated;
-select set_config('request.jwt.claim.sub', current_setting('test.b'), true);
-do $$
-declare
-  v_count bigint;
-begin
-  select count(*) into v_count from realtime.messages
-  where topic = 'aani-call-user-' || current_setting('test.b')::text;
-  if v_count <> 1 then
-    raise exception 'ASSERT: owner must read own call inbox topic (rows=%)', v_count;
-  end if;
-end
-$$;
 
+-- A يقرأ صندوقه هو فقط حتى وهو محظور مع B.
 select set_config('request.jwt.claim.sub', current_setting('test.a'), true);
 do $$
 declare
   v_count bigint;
   v_code text;
+  v_topic_a text := 'aani-call-user-' || current_setting('test.a');
+  v_topic_b text := 'aani-call-user-' || current_setting('test.b');
   v_conversation_topic text := 'aani-conversation:'
     || least(current_setting('test.a')::uuid, current_setting('test.b')::uuid)::text
     || ':' || greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid)::text;
 begin
-  -- القناة الخاصة للمحادثة: لا نشر من A أثناء الحظر.
+  perform set_config('realtime.topic', v_topic_a, true);
+  select count(*) into v_count from realtime.messages where topic = v_topic_a;
+  if v_count <> 1 then
+    raise exception 'ASSERT: owner A must read own call inbox (rows=%)', v_count;
+  end if;
+
+  -- A المحظور لا يقرأ صندوق B (لا SDP ولا ICE).
+  select count(*) into v_count from realtime.messages where topic = v_topic_b;
+  if v_count <> 0 then
+    raise exception 'ASSERT: blocked A must not read B call inbox (rows=%)', v_count;
+  end if;
+
+  -- A المحظور لا يرسل إشارة إلى B عبر RPC.
+  begin
+    perform public.aani_send_call_signal(current_setting('test.b')::uuid, jsonb_build_object('type', 'hangup'));
+    raise exception 'ASSERT: blocked A call signal RPC must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then raise exception 'ASSERT: blocked A call RPC expected 42501, got % (%)', v_code, sqlerrm; end if;
+  end;
+
+  -- والنشر المباشر في صندوق B مرفوض أيضاً.
+  perform set_config('realtime.topic', v_topic_b, true);
+  begin
+    insert into realtime.messages (topic, extension, payload, event, private)
+    values (v_topic_b, 'broadcast',
+            jsonb_build_object('type', 'hangup', 'from', current_setting('test.a'), 'to', current_setting('test.b')),
+            'signal', true);
+    raise exception 'ASSERT: blocked A call signal publish must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then raise exception 'ASSERT: blocked A call publish expected 42501, got %', v_code; end if;
+  end;
+
+  -- قناة المحادثة: لا نشر من A أثناء الحظر.
   perform set_config('realtime.topic', v_conversation_topic, true);
   begin
     insert into realtime.messages (topic, extension)
@@ -562,40 +602,135 @@ begin
       raise exception 'ASSERT: conversation broadcast expected 42501, got % (%)', v_code, sqlerrm;
     end if;
   end;
+end
+$$;
 
-  -- قناة مكالمات B: A المحظور لا يقرأ ولا ينشر فيها.
-  perform set_config('realtime.topic', 'aani-call-user-' || current_setting('test.b')::text, true);
+-- B: يقرأ صندوقه كاملاً ولا يرسل إلى A المحظور.
+select set_config('request.jwt.claim.sub', current_setting('test.b'), true);
+do $$
+declare
+  v_count bigint;
+  v_code text;
+begin
   select count(*) into v_count from realtime.messages
   where topic = 'aani-call-user-' || current_setting('test.b')::text;
-  if v_count <> 0 then
-    raise exception 'ASSERT: blocked A must not read B call inbox topic (rows=%)', v_count;
+  if v_count <> 1 then
+    raise exception 'ASSERT: B must read own call inbox (rows=%)', v_count;
   end if;
+
   begin
-    insert into realtime.messages (topic, extension)
-    values ('aani-call-user-' || current_setting('test.b')::text, 'broadcast');
-    raise exception 'ASSERT: blocked A call signal publish must fail';
+    perform public.aani_send_call_signal(current_setting('test.a')::uuid, jsonb_build_object('type', 'answer'));
+    raise exception 'ASSERT: blocked B call signal RPC to A must fail';
   exception when others then
     get stacked diagnostics v_code = returned_sqlstate;
     if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
-    if v_code <> '42501' then
-      raise exception 'ASSERT: call topic insert expected 42501, got %', v_code;
-    end if;
+    if v_code <> '42501' then raise exception 'ASSERT: blocked B call RPC expected 42501, got %', v_code; end if;
   end;
 end
 $$;
 
+-- C (لا حظر معه): يرسل إلى B عبر RPC لكنه لا يقرأ صندوق B ولا صندوق A.
 select set_config('request.jwt.claim.sub', current_setting('test.c'), true);
-select set_config('realtime.topic', 'aani-call-user-' || current_setting('test.a'), true);
 do $$
 declare
   v_count bigint;
+  v_code text;
+  v_topic_a text := 'aani-call-user-' || current_setting('test.a');
+  v_topic_b text := 'aani-call-user-' || current_setting('test.b');
 begin
-  insert into realtime.messages (topic, extension)
-  values ('aani-call-user-' || current_setting('test.a')::text, 'broadcast');
+  perform set_config('realtime.topic', v_topic_b, true);
+  select count(*) into v_count from realtime.messages where topic = v_topic_b;
+  if v_count <> 0 then
+    raise exception 'ASSERT: C must not read B call inbox (rows=%)', v_count;
+  end if;
+
+  perform public.aani_send_call_signal(
+    current_setting('test.b')::uuid,
+    jsonb_build_object('type', 'offer', 'callId', 'call-c-to-b', 'mode', 'audio',
+                       'description', jsonb_build_object('type', 'offer', 'sdp', 'sdp-C'))
+  );
+  -- ما أرسله C إلى B لا يعود إليه: القراءة لصاحب الصندوق وحده.
+  select count(*) into v_count from realtime.messages where topic = v_topic_b;
+  if v_count <> 0 then
+    raise exception 'ASSERT: sender C must not read B call inbox (rows=%)', v_count;
+  end if;
+
+  -- C لا يقرأ صندوق A أيضاً رغم عدم وجود حظر بينهما.
+  perform set_config('realtime.topic', v_topic_a, true);
+  select count(*) into v_count from realtime.messages where topic = v_topic_a;
+  if v_count <> 0 then
+    raise exception 'ASSERT: C must not read A call inbox (rows=%)', v_count;
+  end if;
+
+  -- انتحال هوية A (المحظور) في النشر المباشر مرفوض.
+  perform set_config('realtime.topic', v_topic_b, true);
+  begin
+    insert into realtime.messages (topic, extension, payload, event, private)
+    values (v_topic_b, 'broadcast',
+            jsonb_build_object('type', 'offer', 'from', current_setting('test.a'), 'to', current_setting('test.b')),
+            'signal', true);
+    raise exception 'ASSERT: spoofed call signal sender must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then raise exception 'ASSERT: spoofed call signal expected 42501, got %', v_code; end if;
+  end;
+
+  -- C (غير محظور) ينشر باسمه إلى B مسموح، والوجهة يجب أن تطابق صاحب الصندوق.
+  insert into realtime.messages (topic, extension, payload, event, private)
+  values (v_topic_b, 'broadcast',
+          jsonb_build_object('type', 'ice-candidate', 'from', current_setting('test.c'), 'to', current_setting('test.b')),
+          'signal', true);
+  begin
+    insert into realtime.messages (topic, extension, payload, event, private)
+    values (v_topic_b, 'broadcast',
+            jsonb_build_object('type', 'ice-candidate', 'from', current_setting('test.c'), 'to', current_setting('test.a')),
+            'signal', true);
+    raise exception 'ASSERT: call signal to another inbox must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '42501' then raise exception 'ASSERT: wrong inbox target expected 42501, got %', v_code; end if;
+  end;
+
+  -- مرسل/مستلم غير صالح في RPC.
+  begin
+    perform public.aani_send_call_signal(null, '{}'::jsonb);
+    raise exception 'ASSERT: null call recipient must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '22023' then raise exception 'ASSERT: null recipient expected 22023, got %', v_code; end if;
+  end;
+  begin
+    perform public.aani_send_call_signal(current_setting('test.c')::uuid, '{}'::jsonb);
+    raise exception 'ASSERT: self call recipient must fail';
+  exception when others then
+    get stacked diagnostics v_code = returned_sqlstate;
+    if v_code = 'P0001' and sqlerrm like 'ASSERT:%' then raise; end if;
+    if v_code <> '22023' then raise exception 'ASSERT: self recipient expected 22023, got %', v_code; end if;
+  end;
+end
+$$;
+
+-- B يرى إشارتي C (RPC + النشر المباشر) وإشارة A القديمة ولا يرى غيرها.
+select set_config('request.jwt.claim.sub', current_setting('test.b'), true);
+do $$
+declare
+  v_count bigint;
+  v_sdp text;
+begin
   select count(*) into v_count from realtime.messages
-  where topic = 'aani-call-user-' || current_setting('test.a')::text;
-  if v_count <> 1 then
-    raise exception 'ASSERT: unblocked C must publish to A call inbox (rows=%)', v_count;
+  where topic = 'aani-call-user-' || current_setting('test.b')::text;
+  if v_count <> 3 then
+    raise exception 'ASSERT: B must read all own inbox signals (rows=%)', v_count;
+  end if;
+  select payload -> 'description' ->> 'sdp' into v_sdp from realtime.messages
+  where topic = 'aani-call-user-' || current_setting('test.b')::text
+    and payload ->> 'from' = current_setting('test.c')
+    and payload ->> 'type' = 'offer';
+  if v_sdp is distinct from 'sdp-C' then
+    raise exception 'ASSERT: B must receive the C signal payload (sdp=%)', coalesce(v_sdp, 'null');
   end if;
 end
 $$;
@@ -751,6 +886,39 @@ begin
     and user_b = greatest(current_setting('test.a')::uuid, current_setting('test.b')::uuid);
   if v_count <> 1 then
     raise exception 'ASSERT: old conversation membership must remain after unblock';
+  end if;
+end
+$$;
+
+-- المكالمات بعد رفع الحظر: A يرسل إلى B من جديد، والقراءة تبقى لصاحب الصندوق.
+select set_config('request.jwt.claim.sub', current_setting('test.a'), true);
+do $$
+declare
+  v_count bigint;
+  v_topic_b text := 'aani-call-user-' || current_setting('test.b');
+begin
+  select count(*) into v_count from realtime.messages where topic = v_topic_b;
+  if v_count <> 0 then
+    raise exception 'ASSERT: A must not read B call inbox after unblock (rows=%)', v_count;
+  end if;
+  perform public.aani_send_call_signal(
+    current_setting('test.b')::uuid,
+    jsonb_build_object('type', 'hangup', 'callId', 'call-a-after-unblock')
+  );
+  select count(*) into v_count from realtime.messages where topic = v_topic_b;
+  if v_count <> 0 then
+    raise exception 'ASSERT: A must still not read B call inbox after sending (rows=%)', v_count;
+  end if;
+end
+$$;
+select set_config('request.jwt.claim.sub', current_setting('test.b'), true);
+do $$
+declare v_count bigint;
+begin
+  select count(*) into v_count from realtime.messages
+  where topic = 'aani-call-user-' || current_setting('test.b')::text;
+  if v_count <> 4 then
+    raise exception 'ASSERT: B must receive the A signal after unblock (rows=%)', v_count;
   end if;
 end
 $$;
