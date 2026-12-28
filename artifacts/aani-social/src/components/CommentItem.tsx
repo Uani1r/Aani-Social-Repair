@@ -18,6 +18,7 @@ import type { CommentWithDetails } from '../lib/interactions';
 import CommentText from './CommentText';
 import UserIdentity from './UserIdentity';
 import { SignedImage } from './SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import { cleanUsername, displayName } from '../lib/types';
 import { IDENTITY_BADGE_GAP_PX } from '../lib/textLayout';
 
@@ -83,20 +84,6 @@ const formatRelativeTime = (value: string): string => {
   if (months === 2) return 'منذ شهرين';
   if (months < 11) return `منذ ${months} أشهر`;
   return `منذ ${months} شهر`;
-};
-
-const buildInitials = (fullName?: string | null): string => {
-  const source = (fullName ?? '').trim();
-  if (!source) return 'آ';
-
-  const initials = source
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? '')
-    .join('')
-    .slice(0, 2);
-
-  return initials || 'آ';
 };
 
 const formatRepliesLabel = (count: number): string => {
@@ -198,17 +185,11 @@ export const CommentItem: React.FC<CommentItemProps> = ({
     >
       <div className="comment-row relative flex py-2" dir="rtl">
         <div className="comment-avatar-wrap shrink-0">
-          {author?.avatar_url ? (
-            <SignedImage
-              src={author.avatar_url}
-              alt={authorName}
-              className={`comment-avatar ${ringClasses}`}
-            />
-          ) : (
-            <div className={`comment-avatar comment-avatar-fallback ${ringClasses}`}>
-              {buildInitials(authorName)}
-            </div>
-          )}
+          <ProfileAvatar
+            src={author?.avatar_url}
+            alt={authorName}
+            className={`comment-avatar ${ringClasses}`}
+          />
         </div>
 
         <div className="comment-content min-w-0 flex-1">

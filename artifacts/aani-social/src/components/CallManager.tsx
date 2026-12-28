@@ -5,8 +5,8 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 
 import { supabase } from '@/lib/supabase';
-import { useMediaUrl } from '@/lib/mediaAccess';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   makeCallPeerFromProfile,
@@ -260,12 +260,12 @@ function createCallId(): string {
   });
 }
 
-function CallAvatar({ peer, className = '' }: { peer: CallPeer; className?: string }) {
-  // صورة الطرف الآخر رابط ImageKit: تُوقَّع قبل العرض عند تفعيل التوقيع.
-  const avatarUrl = useMediaUrl(peer.avatarUrl ?? null);
+export function CallAvatar({ peer, className = '' }: { peer: CallPeer; className?: string }) {
+  // صورة الطرف الآخر: تُوقَّع وتنفّذ إعادة المحاولة/البديل الموحّد عبر
+  // ProfileAvatar، فلا تبقى صورة مكسورة عند غياب الرابط أو فشل تحميلها.
   return (
     <div className={`aani-call-avatar ${className}`.trim()} aria-label={peer.name}>
-      {avatarUrl ? <img src={avatarUrl} alt="" /> : <span>{peer.name.trim().charAt(0) || 'آ'}</span>}
+      <ProfileAvatar src={peer.avatarUrl ?? null} alt="" className="h-full w-full object-cover" />
     </div>
   );
 }

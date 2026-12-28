@@ -20,6 +20,7 @@ import { fetchPopularity, formatPopularity } from '@/lib/gifts';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 import Avatar from '@/components/Avatar';
+import DefaultAvatar from '@/components/DefaultAvatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import FeedPostCard from '@/components/FeedPostCard';
 import ProfileFeedViewer from '@/components/ProfileFeedViewer';
@@ -2772,7 +2773,7 @@ export default function ProfilePage({
                 </button>
               </div>
               <div className="profile-edit-avatar">
-                {avatarPreview ? <img src={avatarPreview} alt="معاينة الصورة الشخصية" /> : <span className="grid h-full w-full place-items-center text-3xl font-bold text-white/70">{displayName(person).slice(0, 1)}</span>}
+                {avatarPreview ? <img src={avatarPreview} alt="معاينة الصورة الشخصية" /> : <DefaultAvatar className="h-full w-full" />}
                 <button type="button" className="profile-edit-media-button" aria-label={avatarPreview ? 'تغيير الصورة الشخصية' : 'إضافة صورة شخصية'} onClick={() => avatarInputRef.current?.click()} disabled={profileSaving}>
                   <Camera size={21} />
                 </button>
@@ -3666,11 +3667,7 @@ export default function ProfilePage({
                   }}
                 />
               ) : (
-                <span className="flex h-full w-full items-center justify-center rounded-full bg-neutral-800">
-                  <svg className="h-8 w-8 text-neutral-400" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-                  </svg>
-                </span>
+                <DefaultAvatar className="h-full w-full" />
               )}
             </span>
             {isEditingProfile && (

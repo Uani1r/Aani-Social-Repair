@@ -2,7 +2,7 @@ import { useRef, type PointerEvent as ReactPointerEvent, type TouchEvent as Reac
 import { Star, Trash2, X } from 'lucide-react';
 
 import CloseFriendsSheet from '@/components/CloseFriendsSheet';
-import { SignedImage } from '@/components/SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import Avatar from '@/components/Avatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -467,13 +467,7 @@ export default function StoryCreationEditor({
               </span>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-white/85 backdrop-blur-sm" data-name-row="true">
-              {reshareStory.author?.avatar_url ? (
-                <SignedImage src={reshareStory.author.avatar_url} alt="" className="h-4 w-4 rounded-full object-cover" />
-              ) : (
-                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-white/20 text-[7px] font-bold">
-                  {displayName(reshareStory.author).replace('@', '').charAt(0)}
-                </span>
-              )}
+              <ProfileAvatar src={reshareStory.author?.avatar_url} alt="" className="h-4 w-4 rounded-full object-cover" />
               <span className="shrink-0">من قصة</span>
               <span
                 className={`${(reshareStory.author as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
@@ -577,13 +571,7 @@ export default function StoryCreationEditor({
             disabled={uploading || (!storyFile && !reshareStory?.media_url)}
             className="pointer-events-auto flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-white px-3 text-[12px] font-bold text-[#121212] shadow-lg transition hover:bg-zinc-100 active:scale-[0.98] disabled:opacity-40"
           >
-            {currentProfile?.avatar_url ? (
-              <SignedImage src={currentProfile.avatar_url} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
-            ) : (
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-[10px] font-bold text-white">
-                {displayName(currentProfile).replace('@', '').charAt(0)}
-              </span>
-            )}
+            <ProfileAvatar src={currentProfile?.avatar_url} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
             {uploading ? 'جارٍ النشر...' : 'قصتك'}
           </button>
           <button

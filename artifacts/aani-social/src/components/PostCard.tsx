@@ -10,7 +10,7 @@ import PostAudioBadge from './PostAudioBadge';
 import ExpandablePostText from './ExpandablePostText';
 import PostImagePreview from './PostImagePreview';
 import PostVideoPreview from './PostVideoPreview';
-import { SignedImage } from './SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import LikesListSheet from './LikesListSheet';
 import { getImageMediaAspectRatio, getVideoAspectRatio, parseVideoCrop } from '../lib/videoMedia';
 import { baseVideoUrl } from '../lib/sounds';
@@ -80,17 +80,11 @@ export default function PostCard({
       {/* رأس المنشور */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          {post.author?.avatar_url ? (
-            <SignedImage
-              src={post.author.avatar_url}
-              alt={displayName(post.author)}
-              className="h-10 w-10 rounded-full object-cover ring-1 ring-zinc-700"
-            />
-          ) : (
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-violet-600 text-sm font-bold text-white">
-              {displayName(post.author).charAt(0) || 'آ'}
-            </div>
-          )}
+          <ProfileAvatar
+            src={post.author?.avatar_url}
+            alt={displayName(post.author)}
+            className="h-10 w-10 rounded-full object-cover ring-1 ring-zinc-700"
+          />
           <div className="min-w-0">
             <PostHeaderIdentity
               post={post}
