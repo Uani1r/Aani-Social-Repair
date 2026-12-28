@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Aani Social</string>
-    <string name="title_activity_main">Aani Social</string>
+    <string name="app_name">آني | Ani</string>
+    <string name="title_activity_main">آني | Ani</string>
     <string name="package_name">com.aani.social</string>
     <string name="custom_url_scheme">com.aani.social</string>
     <!-- معرّف تطبيق AdMob الإنتاجي لمنصة Android لهذا التطبيق.
