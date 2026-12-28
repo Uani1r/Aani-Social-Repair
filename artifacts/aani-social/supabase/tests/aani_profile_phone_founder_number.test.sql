@@ -169,9 +169,14 @@ set founder_numbers_enabled = false,
 where id = 1;
 
 -- while disabled: new account gets 0, counter unchanged.
-insert into auth.users (id, email) values
-  ('b0000000-0000-0000-0000-000000000001', 'pf_disabled@test.local')
-on conflict (id) do nothing;
+do $$
+begin
+  insert into auth.users (id, email) values
+    ('b0000000-0000-0000-0000-000000000001', 'pf_disabled@test.local');
+exception when others then
+  raise exception 'INSERT_DISABLED_FAILED: % (%)', sqlstate, sqlerrm;
+end;
+$$;
 
 select public.aani_pf_test_assert(
   (select founder_number from public.profiles where id = 'b0000000-0000-0000-0000-000000000001'::uuid) = 0,
