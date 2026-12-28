@@ -15,6 +15,7 @@ import {
   shouldDeferReelsBatch,
 } from '@/lib/reelsBatches';
 import { currentReelsViewingSession, isReelsCacheFresh } from '@/lib/reelsViewingSession';
+import { BLOCK_CHANGED_EVENT, type BlockChangedDetail } from '@/lib/blockState';
 
 // ذاكرة مؤقتة على مستوى الوحدة (بديل Keep-Alive/staleTime):
 // عند التنقل بين التبويبات (الرئيسية/الريلز/الملف الشخصي) تُركَّب
@@ -1367,13 +1368,32 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     // الصريح في الرئيسية/الريلز، وaani:repost-changed للملف الشخصي وحده فلا
     // تُجلب قوائم الرئيسية أو الريلز ولا يتغيّر ترتيبها من إعادة النشر.
     const unregisterEvents = registerPostsListEvents({ query, refresh });
+    const onBlockChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BlockChangedDetail>).detail;
+      if (!detail || typeof detail.targetId !== 'string' || !detail.targetId) return;
+      const targetId = detail.targetId;
+      // إزالة فورية من الذاكرة والحالة قبل أي جلب، فلا تبقى منشورات المحظور.
+      postsCache.forEach((cached, key) => {
+        if (!key.endsWith(`:${currentUserId}`)) return;
+        const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+        if (next.length !== cached.length) postsCache.set(key, next);
+      });
+      setPostState(current => {
+        if (current.key !== cacheKey) return current;
+        const next = current.posts.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+        return next.length === current.posts.length ? current : { key: current.key, posts: next };
+      });
+      if (detail.blocked) void refresh(true, 'background');
+    };
+    window.addEventListener(BLOCK_CHANGED_EVENT, onBlockChanged);
     return () => {
       // إبطال صلاحية أي طلب سابق عند تغيّر المفتاح أو مغادرة المكوّن: نتائجه
       // تبقى في ذاكرة مفتاحه، لكنها لا تكتب على حالة الشاشة.
       requestIdRef.current += 1;
       unregisterEvents();
+      window.removeEventListener(BLOCK_CHANGED_EVENT, onBlockChanged);
     };
-  }, [refresh, cacheKey]);
+  }, [refresh, cacheKey, currentUserId, query]);
 
   const interactionVersion = useInteractionsVersion();
   const currentPosts = useMemo(

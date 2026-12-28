@@ -1,0 +1,118 @@
+name: Blocking system SQL and browser tests
+
+# Focused proof for the comprehensive blocking system:
+#   * SQL/RLS on a temporary PostgreSQL 17 database using the real migration.
+#   * Browser tests for profile unavailability, unblock buttons, search hiding,
+#     conversation composer states and the blocked accounts list.
+on:
+  push:
+    branches: [main, feat/blocking-system]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: blocking-system-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  blocking-system-sql:
+    name: Blocking system SQL/RLS tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_blocking_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_blocking_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the blocking test harness schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_blocking_system_schema.sql
+
+      - name: Apply the blocking migration twice (idempotency)
+        run: |
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_blocking_system.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_blocking_system.sql
+
+      - name: Run the blocking SQL/RLS assertions
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_blocking_system.test.sql
+
+  blocking-system-browser:
+    name: Blocking system browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit > /tmp/pw-install.log 2>&1 || (tail -30 /tmp/pw-install.log; exit 1)
+
+      - name: Run the blocking system browser tests
+        working-directory: artifacts/aani-social
+        shell: bash
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/blocking-system.spec.ts --config=playwright.blocking.config.ts --project=chromium --project=webkit --reporter=line > /tmp/pw.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -nE "^  [0-9]+\) |Error:|Expected:|Received:|at .*(blocking-system\.spec|blockingHarness|appRuntimeClient)\.ts" /tmp/pw.log | head -180
+          fi
+          exit "$status"

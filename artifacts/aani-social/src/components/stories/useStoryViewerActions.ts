@@ -6,6 +6,7 @@ import type {
   StoryViewerEntry,
 } from '@/lib/appShared';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { notifyBlockChanged } from '@/lib/blockState';
 import { pushGlobalError } from '@/lib/globalErrorStore';
 import { isImageStoryMediaType, sendStoryReplyMessage } from '@/lib/storyReplyMessages';
 import { displayName } from '@/lib/types';
@@ -324,6 +325,7 @@ export function useStoryViewerActions({
     try {
       const { error } = await supabase.rpc('aani_block_user', { p_blocked_user_id: viewer.user_id });
       if (error) throw error;
+      notifyBlockChanged({ actorId: userId, targetId: viewer.user_id, blocked: true });
       const wasVisible = storyViewers.some(item => item.user_id === viewer.user_id && item.is_viewer !== false);
       setStoryViewers(current => current.filter(item => item.user_id !== viewer.user_id));
       if (wasVisible) setStoryViewsCount(count => Math.max(0, count - 1));

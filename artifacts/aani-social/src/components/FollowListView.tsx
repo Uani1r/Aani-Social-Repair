@@ -13,6 +13,7 @@ import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { releaseOverlayBackForNavigation, goBackOrPush } from '@/lib/overlayBack';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { subscribeBlockChanged } from '@/lib/blockState';
 import { displayName, type Profile } from '@/lib/types';
 
 /**
@@ -167,6 +168,29 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
   }, [currentUserId]);
 
   // عمليات المتابعة تديرها أزرار FollowButton الموحدة عبر مخزن followState
+
+  // الحظر يلغي المتابعة في الاتجاهين فوراً: نزيل الحساب من القوائم المفتوحة.
+  useEffect(() => subscribeBlockChanged(detail => {
+    if (detail.actorId && detail.actorId !== currentUserId) return;
+    const isTarget = (person: Profile) => person.id !== detail.targetId;
+    const filterList = (items: ListState): ListState => (Array.isArray(items) ? items.filter(isTarget) : items);
+    setLists(current => ({
+      followers: filterList(current.followers),
+      following: filterList(current.following),
+    }));
+    sessionCacheByTarget.forEach(cache => {
+      cache.lists = {
+        followers: filterList(cache.lists.followers),
+        following: filterList(cache.lists.following),
+      };
+    });
+    setViewerFollowingIds(current => {
+      if (!current.has(detail.targetId)) return current;
+      const next = new Set(current);
+      next.delete(detail.targetId);
+      return next;
+    });
+  }), [currentUserId]);
 
   const activeList = lists[activeKind];
 

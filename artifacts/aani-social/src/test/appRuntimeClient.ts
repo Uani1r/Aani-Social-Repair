@@ -364,6 +364,90 @@ function readSuggestionsShellFixture(): SuggestionsShellFixture | null {
 }
 
 /**
+ * هارنس اختبار الحظر: جداول في الذاكرة تُجيب استعلامات الشاشات الحقيقية
+ * (الملف الشخصي، البحث، المحادثة، قائمة المحظورين) ودوال الحظر. لا شبكة.
+ */
+type BlockFixture = {
+  path?: string;
+  account?: AppRuntimeAccountId;
+  profiles?: AnyRecord[];
+  messages?: AnyRecord[];
+  posts?: AnyRecord[];
+  stories?: AnyRecord[];
+  follows?: AnyRecord[];
+  followRequests?: AnyRecord[];
+  notifications?: AnyRecord[];
+  inboxSummaries?: AnyRecord[];
+  blockedIds?: string[];
+  blockedList?: AnyRecord[];
+  blocks?: AnyRecord[];
+  blockStateByOther?: Record<string, string>;
+};
+
+function readBlockFixture(): BlockFixture | null {
+  if (typeof window === 'undefined') return null;
+  const fixture = (window as unknown as { __aaniBlockFixture?: unknown }).__aaniBlockFixture;
+  if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) return null;
+  return fixture as BlockFixture;
+}
+
+function blockFixtureBuilder(rows: AnyRecord[]): AnyRecord {
+  let filtered = [...rows];
+  let limit: number | null = null;
+  let from = 0;
+  let to = Number.MAX_SAFE_INTEGER;
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) builder[method] = () => builder;
+  builder.select = () => builder;
+  builder.eq = (column: string, value: unknown) => {
+    filtered = filtered.filter(row => row?.[column] === undefined || String(row?.[column]) === String(value));
+    return builder;
+  };
+  builder.neq = (column: string, value: unknown) => {
+    filtered = filtered.filter(row => String(row?.[column]) !== String(value));
+    return builder;
+  };
+  builder.in = (column: string, values: unknown) => {
+    const allowed = new Set((Array.isArray(values) ? values : []).map(String));
+    filtered = filtered.filter(row => allowed.has(String(row?.[column])));
+    return builder;
+  };
+  builder.is = (column: string, value: unknown) => {
+    filtered = filtered.filter(row => (value === null ? row?.[column] == null : String(row?.[column]) === String(value)));
+    return builder;
+  };
+  builder.gt = (column: string, value: unknown) => {
+    filtered = filtered.filter(row => String(row?.[column] ?? '') > String(value));
+    return builder;
+  };
+  builder.lt = (column: string, value: unknown) => {
+    filtered = filtered.filter(row => String(row?.[column] ?? '') < String(value));
+    return builder;
+  };
+  builder.limit = (value: number) => {
+    limit = Number(value) > 0 ? Number(value) : null;
+    return builder;
+  };
+  builder.range = (start: number, end: number) => {
+    from = start;
+    to = end;
+    return builder;
+  };
+  const resolveList = (): AnyRecord[] => {
+    if (limit !== null) return filtered.slice(0, limit);
+    return filtered.slice(from, to + 1);
+  };
+  const resolveResult = (): StubResult => ({ data: resolveList(), error: null, count: filtered.length });
+  builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+    Promise.resolve(resolveResult()).then(resolve, reject);
+  builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(resolveResult()).catch(reject);
+  builder.finally = (run: () => void) => Promise.resolve(resolveResult()).finally(run);
+  builder.single = () => Promise.resolve({ data: resolveList()[0] ?? null, error: null });
+  builder.maybeSingle = () => builder.single();
+  return builder;
+}
+
+/**
  * بنّاء إشعارات اختبار «الاقتراحات/الإشعارات» في Shell الحقيقي
  * (`__aaniSuggestionsShellFixture.notifications`): يحترم الفلاتر والترتيب
  * والترقيم `.range` كما يفعل PostgREST، فتُختبر صفحات القائمة الحقيقية
@@ -1357,6 +1441,24 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
     },
     from: (table: string) => {
       recordRuntimeQuery(table);
+      const blockFixture = readBlockFixture();
+      if (blockFixture) {
+        const tableRows = (() => {
+          switch (table) {
+            case 'profiles': return blockFixture.profiles ?? [];
+            case 'messages': return blockFixture.messages ?? [];
+            case 'posts': return blockFixture.posts ?? [];
+            case 'stories': return blockFixture.stories ?? [];
+            case 'follows': return blockFixture.follows ?? [];
+            case 'follow_requests': return blockFixture.followRequests ?? [];
+            case 'notifications': return blockFixture.notifications ?? [];
+            case 'user_blocks': return blockFixture.blocks ?? [];
+            default: return [];
+          }
+        })();
+        const built = blockFixtureBuilder(tableRows);
+        return table === 'profiles' ? trackProfileUpdate(built) : built;
+      }
       const failure = takeNextQueryFailure(table) ?? takeTableFailure(table);
       if (failure) {
         const failed = makeBuilder(
@@ -1588,6 +1690,43 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       return makeBuilder({ data: [], error: null, count: 0 }, { data: null, error: null });
     },
     rpc: (name: string, params?: Record<string, unknown>) => {
+      const blockFixture = readBlockFixture();
+      if (blockFixture) {
+        const targetId = String(params?.p_other_user_id ?? params?.p_blocked_user_id ?? '');
+        if (name === 'aani_get_block_state') {
+          return Promise.resolve({
+            data: blockFixture.blockStateByOther?.[targetId] ?? 'none',
+            error: null,
+          });
+        }
+        if (name === 'aani_get_blocked_user_ids') {
+          return Promise.resolve({ data: blockFixture.blockedIds ?? [], error: null });
+        }
+        if (name === 'aani_list_blocked_users') {
+          return Promise.resolve({ data: blockFixture.blockedList ?? [], error: null });
+        }
+        if (name === 'aani_block_user') {
+          blockFixture.blockedIds = Array.from(new Set([...(blockFixture.blockedIds ?? []), targetId]));
+          blockFixture.blockStateByOther = { ...(blockFixture.blockStateByOther ?? {}), [targetId]: 'blocked' };
+          const profile = (blockFixture.profiles ?? []).find(row => String(row.id) === targetId);
+          if (profile && !(blockFixture.blockedList ?? []).some(row => String(row.id) === targetId)) {
+            blockFixture.blockedList = [...(blockFixture.blockedList ?? []), profile];
+          }
+          return Promise.resolve({ data: null, error: null });
+        }
+        if (name === 'aani_unblock_user') {
+          blockFixture.blockedIds = (blockFixture.blockedIds ?? []).filter(id => id !== targetId);
+          blockFixture.blockStateByOther = { ...(blockFixture.blockStateByOther ?? {}), [targetId]: 'none' };
+          blockFixture.blockedList = (blockFixture.blockedList ?? []).filter(row => String(row.id) !== targetId);
+          return Promise.resolve({ data: null, error: null });
+        }
+        if (name === 'aani_get_messages_inbox_summaries') {
+          return Promise.resolve({ data: blockFixture.inboxSummaries ?? [], error: null });
+        }
+        if (name === 'aani_conversation_partner_suspended') {
+          return Promise.resolve({ data: false, error: null });
+        }
+      }
       const suggestionsShellFixture = readSuggestionsShellFixture();
       if (suggestionsShellFixture && name === 'aani_get_user_suggestions') {
         recordSuggestionsShellRpc(params);
