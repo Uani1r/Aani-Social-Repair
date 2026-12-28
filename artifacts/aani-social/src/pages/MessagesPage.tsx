@@ -5361,7 +5361,7 @@ export default function MessagesPage({
                                   <button
                                     type="button"
                                     aria-label={`إعادة الاتصال، مكالمة ${callLogModeLabel(callLogMessage.mode)}`}
-                                    disabled={isConversationRequestLocked(selectedConversation)}
+                                    disabled={isConversationRequestLocked(selectedConversation) || partnerBlockState !== 'none'}
                                     onClick={event => {
                                       event.stopPropagation();
                                       startCallNow(callLogMessage.mode, target);

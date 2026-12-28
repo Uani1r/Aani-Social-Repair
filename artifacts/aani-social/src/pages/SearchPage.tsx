@@ -170,7 +170,9 @@ export default function SearchPage({ userId }: { userId: string }) {
   useEffect(() => {
     let active = true;
     void loadBlockedUserIds(userId).then(ids => {
-      if (active) setBlockedIds(ids);
+      if (!active) return;
+      setBlockedIds(ids);
+      setProfiles(current => current.filter(profile => !ids.has(profile.id)));
     });
     const unsubscribe = subscribeBlockChanged(detail => {
       if (detail.actorId && detail.actorId !== userId) return;
@@ -351,6 +353,7 @@ export default function SearchPage({ userId }: { userId: string }) {
   // السحب للتحديث من أعلى البحث: يعيد البحث نفسه بالمصطلح الحالي — لا يمسح
   // المصطلح ولا سجل البحث، ويبقى البحث المعروض كما هو حتى تصل النتائج الجديدة.
   // مؤشر Ani الموحّد في Shell يظهر أثناء التحديث الفعلي وحده.
+  const visibleProfiles = profiles.filter(profile => !blockedIds.has(profile.id));
   const pullRefreshHandlers = usePullRefresh({
     onRefresh: () => {
       if (!normalizeSearchQuery(term)) return;
@@ -449,9 +452,9 @@ export default function SearchPage({ userId }: { userId: string }) {
         </div>
       )}
 
-      {!loading && !searchError && profiles.length > 0 && (
+      {!loading && !searchError && visibleProfiles.length > 0 && (
         <div className="card space-y-2 content-fade-in">
-          {profiles.map(profile => (
+          {visibleProfiles.map(profile => (
             <Link
               key={profile.id}
               href={`/profile/${encodeURIComponent(profile.id)}?from=search`}
@@ -477,7 +480,7 @@ export default function SearchPage({ userId }: { userId: string }) {
         </div>
       )}
 
-      {!loading && !searchError && normalizeSearchQuery(term) && profiles.length === 0 && (
+      {!loading && !searchError && normalizeSearchQuery(term) && visibleProfiles.length === 0 && (
         <div className="card rounded-2xl py-3">
           <EmptyState className="py-4" />
           <p className="text-center text-xs text-zinc-500">جرّب اسماً آخر أو اسم مستخدم بدون @</p>

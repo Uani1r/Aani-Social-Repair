@@ -25,6 +25,7 @@ import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import EmptyState from '@/components/EmptyState';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { subscribeBlockChanged } from '@/lib/blockState';
 import {
   LEGACY_NOTIFICATION_TYPE_FILTER,
   isLegacyMessageCallNotification,
@@ -508,6 +509,15 @@ export default function NotificationsModal({
   // استعادة سياق الاقتراحات عند الرجوع من ملف شخصي فُتح من بطاقة اقتراح.
   const restoreSuggestionsRef = useRef(false);
   const [restoreScrollTarget, setRestoreScrollTarget] = useState<number | null>(null);
+
+  // الحظر يزيل صاحب الحساب من الإشعارات والاقتراحات المحمّلة فوراً.
+  useEffect(() => subscribeBlockChanged(detail => {
+    if (detail.actorId && detail.actorId !== currentUserId) return;
+    if (!detail.blocked) return;
+    suggestionsSessionByUser.delete(currentUserId);
+    setItems(current => current.filter(item => item.actor_id !== detail.targetId));
+    setSuggestions(current => current.filter(row => row.id !== detail.targetId));
+  }), [currentUserId]);
 
   // استعادة جلسة الإشعارات عند الرجوع من وجهة داخلية فُتحت من إشعار.
   const notificationOffsetRef = useRef(0);

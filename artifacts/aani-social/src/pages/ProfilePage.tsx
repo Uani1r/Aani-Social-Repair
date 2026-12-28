@@ -1625,6 +1625,7 @@ export default function ProfilePage({
       ids.add(activeUserId);
       writeLocalBlockedUserIds(currentUserId, ids);
       setBlockRelationship('blocked');
+      setFollowState(activeUserId, { following: false, requestSent: false });
       notifyBlockChanged({ actorId: currentUserId, targetId: activeUserId, blocked: true });
       setShowProfileMenu(false);
       toast.success('تم حظر الحساب وإلغاء المتابعة.');
@@ -1647,6 +1648,7 @@ export default function ProfilePage({
       ids.delete(activeUserId);
       writeLocalBlockedUserIds(currentUserId, ids);
       setBlockRelationship('none');
+      setFollowState(activeUserId, { following: false, requestSent: false });
       notifyBlockChanged({ actorId: currentUserId, targetId: activeUserId, blocked: false });
       toast.success('تم إلغاء الحظر.');
       void profileLoaderRef.current?.();

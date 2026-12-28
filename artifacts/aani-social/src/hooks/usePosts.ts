@@ -32,6 +32,20 @@ const postsCacheGeneration = new Map<string, number>();
 const postsCacheFetchMark = new Map<string, { session: number; at: number }>();
 const REELS_CACHE_TTL_MS = 5 * 60 * 1000;
 
+// تنظيف ذاكرة المنشورات من الطرف المحظور فور أي حظر، حتى لو لم تكن شاشة
+// الرئيسية/الريلز/الملف مثبّتة وقت الحظر، فلا تعود منشوراته عند فتحها لاحقاً.
+if (typeof window !== 'undefined') {
+  window.addEventListener(BLOCK_CHANGED_EVENT, (event) => {
+    const detail = (event as CustomEvent<BlockChangedDetail>).detail;
+    const targetId = detail?.targetId;
+    if (!targetId || !detail?.blocked) return;
+    postsCache.forEach((cached, key) => {
+      const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+      if (next.length !== cached.length) postsCache.set(key, next);
+    });
+  });
+}
+
 interface RepostRow {
   post_id: string;
   user_id: string;
