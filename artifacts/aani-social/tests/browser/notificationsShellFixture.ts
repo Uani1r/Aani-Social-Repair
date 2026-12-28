@@ -118,13 +118,80 @@ export function buildNotificationRows(): Array<Record<string, unknown>> {
   }));
 }
 
+/**
+ * أربعة إشعارات وجهاتها الداخلية: ريلز، قصة، محادثة، مكالمة. تواريخها أحدث من
+ * صفوف القائمة الأساسية فتظهر أولاً (البطاقات 0..3) في تبويب «الكل»، والبطاقتان
+ * 0 و1 في تبويب «الإعجابات». إشعارا المحادثة والمكالمة من النوعين القديمين
+ * اللذين تُخفيهما القائمة العامة عمداً، ويفعّل الهارنس إظهارهما للاختبار وحده.
+ */
+export function buildDestinationNotificationRows(): Array<Record<string, unknown>> {
+  const baseTime = Date.UTC(2026, 11, 27, 12, 0, 0);
+  const actor = (position: number) => NOTIFICATION_ACTORS[position % NOTIFICATION_ACTORS.length].id;
+  const row = (
+    id: string,
+    position: number,
+    fields: Record<string, unknown>,
+  ): Record<string, unknown> => ({
+    id,
+    user_id: CURRENT_USER_ID,
+    content: 'إشعار وجهة تجريبي',
+    type: 'like',
+    is_read: false,
+    created_at: new Date(baseTime + (4 - position) * 60_000).toISOString(),
+    content_kind: null,
+    metadata: null,
+    reference_id: null,
+    entity_id: null,
+    actor_id: actor(position),
+    comment_id: null,
+    post_id: null,
+    ...fields,
+  });
+  return [
+    row('dest-reel', 0, {
+      type: 'like',
+      content: 'أعجب بمنشورك',
+      reference_id: 'post-reel-1',
+      post_id: 'post-reel-1',
+      actor_id: actor(0),
+    }),
+    row('dest-story', 1, {
+      type: 'like',
+      content: 'أعجب بقصتك',
+      reference_id: 'story-dest-1',
+      metadata: {
+        kind: 'story_like',
+        story_id: 'story-dest-1',
+        story_owner_id: actor(1),
+      },
+      actor_id: actor(1),
+    }),
+    row('dest-message', 2, {
+      type: 'message',
+      content: 'رسالة جديدة',
+      actor_id: actor(2),
+    }),
+    row('dest-call', 3, {
+      type: 'call',
+      content: 'اتصل بك',
+      reference_id: 'call-dest-1',
+      actor_id: actor(3),
+    }),
+  ];
+}
+
 export function buildNotificationsShellFixture(options: {
   firstAvatar?: SuggestionAvatarMode;
   secondAvatar?: SuggestionAvatarMode;
+  destinations?: boolean;
 } = {}) {
   return {
     rows: buildSuggestionRows(options),
-    notifications: buildNotificationRows(),
+    notifications: options.destinations
+      ? [...buildDestinationNotificationRows(), ...buildNotificationRows()]
+      : buildNotificationRows(),
+    notificationsIncludeLegacyTypes: options.destinations === true,
+    posts: options.destinations ? [{ id: 'post-reel-1', type: 'reel' }] : undefined,
     profiles: [
       {
         id: CURRENT_USER_ID,
@@ -140,8 +207,11 @@ export function buildNotificationsShellFixture(options: {
   };
 }
 
-export async function installNotificationsShellFixture(page: Page): Promise<void> {
-  await installSuggestionsShellFixture(page, buildNotificationsShellFixture());
+export async function installNotificationsShellFixture(
+  page: Page,
+  options: { destinations?: boolean } = {},
+): Promise<void> {
+  await installSuggestionsShellFixture(page, buildNotificationsShellFixture(options));
 }
 
 export function notificationCards(page: Page): Locator {

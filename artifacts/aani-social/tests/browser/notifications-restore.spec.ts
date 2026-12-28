@@ -369,3 +369,152 @@ test('fixture الإشعارات يحمل 26 صفاً موزعة على الأق
   expect(types.has('comment')).toBe(true);
   expect(types.has('follow')).toBe(true);
 });
+
+// ---------------------------------------------------------------------------
+// الوجهات الأربع الإضافية: الريلز، القصة، المحادثة، المكالمة.
+// تستخدم fixture موسّعاً (30 صفاً) فيه بطاقات الوجهات الأربع أولاً (0..3)،
+// ويفعّل الهارنس إظهار إشعاري المحادثة والمكالمة القديمين للاختبار وحده.
+// ---------------------------------------------------------------------------
+
+// 16. الريلز: فتح بطاقة الريلز (تبويب الإعجابات) ثم الرجوع.
+test('الريلز: الرجوع من مشغّل الريلز يعيد قسم الإعجابات والقائمة والتمرير', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installNotificationsShellFixture(page, { destinations: true });
+  await openNotifications(page);
+  await selectNotificationsTab(page, LIKES_TAB);
+  await settleNotificationsList(page);
+  await scrollNotificationsTo(page, 90);
+  const snapshot = await notificationsSnapshot(page, LIKES_TAB);
+  expect(snapshot.texts.length).toBeGreaterThan(0);
+
+  // البطاقة الأولى في تبويب الإعجابات هي إعجاب منشور ريلز.
+  await openNotificationCard(page, 0);
+  await expect.poll(() => currentRoute(page)).toBe('/reels?openReel=post-reel-1');
+  await expect(page.getByTestId('reels-route')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await goBackAndExpectNotificationsRestored(page, snapshot);
+  await expect(page.getByTestId('reels-route')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+// 17. القصة: فتح بطاقة إشعار القصة (تبويب الإعجابات) ثم الرجوع.
+test('القصة: الرجوع من القصة يعيد قسم الإعجابات والقائمة والتمرير', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installNotificationsShellFixture(page, { destinations: true });
+  await openNotifications(page);
+  await selectNotificationsTab(page, LIKES_TAB);
+  await settleNotificationsList(page);
+  await scrollNotificationsTo(page, 90);
+  const snapshot = await notificationsSnapshot(page, LIKES_TAB);
+  expect(snapshot.texts.length).toBeGreaterThan(0);
+
+  // البطاقة الثانية في تبويب الإعجابات هي إعجاب قصة.
+  await openNotificationCard(page, 1);
+  await expect.poll(() => currentRoute(page)).toBe('/feed');
+  await expect(page.getByTestId('feed-route')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await goBackAndExpectNotificationsRestored(page, snapshot);
+  await expect(page.getByTestId('feed-route')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+// 18. المحادثة: فتح بطاقة إشعار المحادثة (تبويب الكل) ثم الرجوع.
+test('المحادثة: الرجوع من المحادثة يعيد قسم الكل والقائمة والترتيب والتمرير', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installNotificationsShellFixture(page, { destinations: true });
+  await openNotifications(page);
+  await selectNotificationsTab(page, ALL_TAB);
+  await scrollNotificationsTo(page, 300);
+  const snapshot = await notificationsSnapshot(page, ALL_TAB);
+  expect(snapshot.texts.length).toBe(20);
+  expect(snapshot.scrollTop).toBe(300);
+
+  // البطاقة الثالثة هي إشعار المحادثة القديم (نوع message).
+  await openNotificationCard(page, 2);
+  await expect.poll(() => currentRoute(page)).toBe('/messages/c0000000-0000-4000-8000-000000000013');
+  await expect(page.getByTestId('messages-route')).toBeVisible();
+  await expect(page.getByTestId('messages-path')).toContainText('/messages/');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await goBackAndExpectNotificationsRestored(page, snapshot);
+  await expect(page.getByTestId('messages-route')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+// 19. المكالمة: فتح بطاقة إشعار المكالمة (تبويب الكل) ثم الرجوع.
+test('المكالمة: الرجوع من وجهة المكالمة يعيد قسم الكل والقائمة والترتيب والتمرير', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installNotificationsShellFixture(page, { destinations: true });
+  await openNotifications(page);
+  await selectNotificationsTab(page, ALL_TAB);
+  await scrollNotificationsTo(page, 300);
+  const snapshot = await notificationsSnapshot(page, ALL_TAB);
+  expect(snapshot.texts.length).toBe(20);
+  expect(snapshot.scrollTop).toBe(300);
+
+  // البطاقة الرابعة هي إشعار المكالمة القديم (نوع call).
+  await openNotificationCard(page, 3);
+  await expect.poll(() => currentRoute(page)).toBe('/messages/c0000000-0000-4000-8000-000000000014');
+  await expect(page.getByTestId('messages-route')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await goBackAndExpectNotificationsRestored(page, snapshot);
+  await expect(page.getByTestId('messages-route')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+// 20. ربط نية الاستعادة بمعرّف المستخدم: حدث بحساب آخر لا يفتح الإشعارات.
+test('نية استعادة بحساب آخر لا تفتح الإشعارات، والرجوع الحقيقي يفتحها على جلستها', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installNotificationsShellFixture(page);
+  await openNotifications(page);
+  await selectNotificationsTab(page, ALL_TAB);
+  await scrollNotificationsTo(page, 240);
+  const snapshot = await notificationsSnapshot(page, ALL_TAB);
+
+  await openNotificationActorProfile(page, 4);
+  await expect.poll(() => currentRoute(page)).toContain('/profile/c0000000-');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // حدث استعادة منسوب إلى حساب آخر: يجب أن يتجاهله Shell.
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('aani:restore-overlay', {
+      detail: { type: 'notifications', userId: 'a0000000-0000-4000-8000-000000000099' },
+    }));
+  });
+  await page.waitForTimeout(250);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('profile-route')).toBeVisible();
+
+  // الرجوع الحقيقي يحمل معرّف الحساب الصحيح في حالة المدخل فيستعيد الجلسة.
+  await goBackAndExpectNotificationsRestored(page, snapshot);
+  expect(pageErrors).toEqual([]);
+});
+
+// 21. الجلسة الأحدث تفوز: التنقل الثاني بعد الاستعادة يحفظ قسمه وتمريره الجديدين.
+test('بعد الاستعادة، تنقّل جديد يحفظ الجلسة الأحدث ولا تعود جلسة قديمة', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installNotificationsShellFixture(page);
+  await openNotifications(page);
+  await selectNotificationsTab(page, ALL_TAB);
+  await scrollNotificationsTo(page, 240);
+  const first = await notificationsSnapshot(page, ALL_TAB);
+
+  await openNotificationActorProfile(page, 4);
+  await expect.poll(() => currentRoute(page)).toContain('/profile/c0000000-');
+  await goBackAndExpectNotificationsRestored(page, first);
+
+  // جلسة ثانية مختلفة القسم والتمرير.
+  await selectNotificationsTab(page, FOLLOWS_TAB);
+  await settleNotificationsList(page);
+  const second = await notificationsSnapshot(page, FOLLOWS_TAB);
+  expect(second.tab).toBe(FOLLOWS_TAB);
+
+  await openNotificationActorProfile(page, 0);
+  await expect.poll(() => currentRoute(page)).toContain('/profile/c0000000-');
+  await goBackAndExpectNotificationsRestored(page, second);
+  await expect(page.getByRole('tab', { name: ALL_TAB })).toHaveAttribute('aria-selected', 'false');
+  expect(pageErrors).toEqual([]);
+});

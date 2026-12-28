@@ -348,6 +348,12 @@ type SuggestionsShellFixture = {
   rows?: AnyRecord[];
   notifications?: AnyRecord[];
   profiles?: AnyRecord[];
+  posts?: AnyRecord[];
+  /**
+   * هارنس اختبار الإشعارات وحده: يُبقي إشعارات الرسائل/المكالمات القديمة التي
+   * تستبعدها القائمة العامة عمداً، لاختبار الرجوع من المحادثة والمكالمة.
+   */
+  notificationsIncludeLegacyTypes?: boolean;
 };
 
 function readSuggestionsShellFixture(): SuggestionsShellFixture | null {
@@ -365,7 +371,10 @@ function readSuggestionsShellFixture(): SuggestionsShellFixture | null {
  * الإنتاج ولا شبكة. يُسجَّل كل نطاق تطلبه قائمة الإشعارات (الاستعلام الذي يحمل
  * عمود content) في `window.__aaniNotificationsShellPages` للاختبار وحده.
  */
-function suggestionsShellNotificationsBuilder(rows: AnyRecord[]): AnyRecord {
+function suggestionsShellNotificationsBuilder(
+  rows: AnyRecord[],
+  options: { keepLegacyTypes?: boolean } = {},
+): AnyRecord {
   let filtered = [...rows];
   let ordered = [...filtered];
   const orders: { column: string; ascending: boolean }[] = [];
@@ -427,8 +436,12 @@ function suggestionsShellNotificationsBuilder(rows: AnyRecord[]): AnyRecord {
   };
   builder.not = (column: string, operator: string, value: unknown) => {
     if (operator !== 'in') return builder;
+    const raw = String(value ?? '');
+    // وضع هارنس الإشعارات: لا يستبعد أنواع الرسائل/المكالمات القديمة كي تُختبر
+    // وجهتا المحادثة والمكالمة كما يفعله PostgREST الحقيقي بلا استبعاد.
+    if (options.keepLegacyTypes && column === 'type' && raw.includes('"message"')) return builder;
     const excluded = new Set(
-      String(value ?? '').replace(/[()"]/g, '').split(',').map(item => item.trim()).filter(Boolean),
+      raw.replace(/[()"]/g, '').split(',').map(item => item.trim()).filter(Boolean),
     );
     syncFilter(filtered.filter(row => !excluded.has(String(row?.[column]))));
     return builder;
@@ -459,6 +472,31 @@ function suggestionsShellNotificationsBuilder(rows: AnyRecord[]): AnyRecord {
   builder.finally = (run: () => void) => Promise.resolve(resolveResult()).finally(run);
   builder.single = () => Promise.resolve({ data: (resolveList()[0] ?? null), error: null });
   builder.maybeSingle = () => builder.single();
+  return builder;
+}
+
+/**
+ * بنّاء جدول posts لهارنس الإشعارات وحده (`__aaniSuggestionsShellFixture.posts`):
+ * يكفي لاستعلام `select('type').eq('id', ...).maybeSingle()` الذي يحدد هل
+ * المنشور ريلز فتُفتح وجهة `/reels` بدل `/post`.
+ */
+function suggestionsShellPostsBuilder(rows: AnyRecord[]): AnyRecord {
+  let filtered = [...rows];
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) builder[method] = () => builder;
+  builder.select = () => builder;
+  builder.eq = (column: string, value: unknown) => {
+    filtered = filtered.filter(row => String(row?.[column]) === String(value));
+    return builder;
+  };
+  const result = (): StubResult => ({ data: filtered, error: null, count: filtered.length });
+  const single = () => Promise.resolve({ data: filtered[0] ?? null, error: null });
+  builder.single = single;
+  builder.maybeSingle = single;
+  builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+    Promise.resolve(result()).then(resolve, reject);
+  builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(result()).catch(reject);
+  builder.finally = (run: () => void) => Promise.resolve(result()).finally(run);
   return builder;
 }
 
@@ -1355,7 +1393,12 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       if (suggestionsShellFixture) {
         if (table === 'notifications') {
           const rows = suggestionsShellFixture.notifications ?? [];
-          return suggestionsShellNotificationsBuilder(rows);
+          return suggestionsShellNotificationsBuilder(rows, {
+            keepLegacyTypes: suggestionsShellFixture.notificationsIncludeLegacyTypes === true,
+          });
+        }
+        if (table === 'posts' && Array.isArray(suggestionsShellFixture.posts)) {
+          return suggestionsShellPostsBuilder(suggestionsShellFixture.posts);
         }
         if (table === 'profiles') {
           const rows = suggestionsShellFixture.profiles
