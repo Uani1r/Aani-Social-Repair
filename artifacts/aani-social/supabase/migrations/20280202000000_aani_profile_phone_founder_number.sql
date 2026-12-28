@@ -275,6 +275,8 @@ $$;
 revoke all on function public.aani_public_profile(uuid) from public, anon;
 grant execute on function public.aani_public_profile(uuid) to authenticated;
 
+notify pgrst, 'reload schema';
+
 -- ---------------------------------------------------------------------
 -- 6) RPC إدارية: قراءة/تغيير enabled
 -- ---------------------------------------------------------------------
