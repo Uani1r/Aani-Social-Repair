@@ -201,7 +201,7 @@ insert into public.post_impressions (event_id, user_id, post_id, surface, conten
 select gen_random_uuid(), '00000000-0000-4000-8000-0000000000ff', seen.post_id,
        'reels', 'video', gen_random_uuid(), now() - interval '10 minutes'
 from (
-  select post_id from public.posts
+  select id as post_id from public.posts
   where user_id in ('00000000-0000-4000-8000-0000000000aa', '00000000-0000-4000-8000-0000000000bb')
     and id <> '00000000-0000-4000-8000-000000000101'::uuid
 ) as seen;
