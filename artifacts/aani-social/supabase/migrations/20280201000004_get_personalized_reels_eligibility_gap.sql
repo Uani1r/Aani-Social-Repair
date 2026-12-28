@@ -1012,11 +1012,11 @@ begin
 
   v_definition := pg_get_functiondef(v_relevance);
   if position('follow_slice' in v_definition) = 0
-     or position('post.created_at >= now() - interval ''180 days''' in v_definition) = 0 then
+     or position('where post.created_at >= now() - interval ''180 days''' in v_definition) = 0 then
     raise exception 'نافذة follow_slice لم تصبح 180 يوماً.'
       using errcode = '42804';
   end if;
-  if position('post.created_at >= now() - interval ''30 days''' in v_definition) > 0 then
+  if position('where post.created_at >= now() - interval ''30 days''' in v_definition) > 0 then
     raise exception 'ما زالت نافذة متابعات القديمة (30 يوماً) موجودة.'
       using errcode = '42804';
   end if;
