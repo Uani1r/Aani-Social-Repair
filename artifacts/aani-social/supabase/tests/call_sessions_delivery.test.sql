@@ -470,7 +470,7 @@ where blocker_id = 'b0000000-0000-0000-0000-00000000000b'
 
 -- Disabled message notifications for the recipient suppress the call event.
 update public.profiles
-set notification_settings = '{"messages":"false"}'::jsonb
+set notification_settings = '{"messages":false}'::jsonb
 where id = 'b0000000-0000-0000-0000-00000000000b';
 set local role authenticated;
 select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-00000000000a', true);
