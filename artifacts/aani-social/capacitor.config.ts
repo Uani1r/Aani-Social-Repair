@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.aani.social',
-  appName: 'Aani Social',
+  appName: 'آني | Ani',
   webDir: 'dist/public',
   server: {
     androidScheme: 'https',
