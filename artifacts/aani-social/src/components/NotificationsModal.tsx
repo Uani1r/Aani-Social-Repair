@@ -1042,9 +1042,9 @@ export default function NotificationsModal({
     const timer = window.setTimeout(() => {
       if (!pendingNotificationsRestore) return;
       if (pendingNotificationsRestoreTarget && window.location.pathname === pendingNotificationsRestoreTarget) return;
+      // تنقّل جديد لا رجوع يُلغي نية الاستعادة وحدها؛ الجلسة المحفوظة تُستهلك
+      // عند الاستعادة أو تُنسى عند الفتح اليدوي.
       clearPendingNotificationsRestore();
-      // تنقّل جديد لا رجوع: الجلسة المحفوظة قديمة فلا تُستعاد لاحقاً.
-      notificationsSessionByUser.delete(currentUserId);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [currentUserId, path]);
