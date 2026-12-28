@@ -80,7 +80,8 @@ test('الإعجابات ثم ملف شخصي ثم رجوع: يبقى قسم ا�
   const snapshot = await notificationsSnapshot(page, LIKES_TAB);
   expect(snapshot.texts.length).toBeGreaterThan(0);
 
-  await openNotificationActorProfile(page, 1);
+  // بطاقة ظاهرة كاملة في موضع التمرير المحفوظ حتى لا يغيّر النقرُ التمريرَ.
+  await openNotificationActorProfile(page, 4);
   await expect.poll(() => currentRoute(page)).toContain('/profile/c0000000-');
 
   await goBackAndExpectNotificationsRestored(page, snapshot);
