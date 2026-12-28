@@ -1,0 +1,128 @@
+name: Post rendering WebKit comparison
+
+# Focused comparison for the failing WebKit post-rendering spec on the PR SHA
+# and latest origin/main, using the exact same environment and settings.
+on:
+  push:
+    branches: [fix/bottom-nav-scroll-source]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  branch-post-rendering-webkit:
+    name: Post rendering WebKit on branch b74ff2b
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout exact branch SHA
+        uses: actions/checkout@v4
+        with:
+          ref: b74ff2bd920661cbc81e22f2e16c42eac23b027d
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps webkit
+
+      - name: Run post-rendering spec on branch b74ff2b
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=webkit --reporter=line > "$RUNNER_TEMP/post-rendering.log" 2>&1
+          rc=$?
+          echo "=== Branch b74ff2b post-rendering WebKit result: rc=$rc ==="
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 220) }
+            /^    Error:/ { print substr($0, 1, 220) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 180) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 220) }
+            /passed|failed|skipped/ { if (length($0) < 120) print }
+          ' "$RUNNER_TEMP/post-rendering.log" | tail -n 120
+          exit $rc
+
+  main-post-rendering-webkit:
+    name: Post rendering WebKit on latest origin/main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout latest origin/main
+        uses: actions/checkout@v4
+        with:
+          ref: 35bbb89e0ae76c54825907c361d95cd33fb65835
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps webkit
+
+      - name: Run post-rendering spec on latest origin/main
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/post-rendering.spec.ts --project=webkit --reporter=line > "$RUNNER_TEMP/post-rendering.log" 2>&1
+          rc=$?
+          echo "=== origin/main 35bbb89 post-rendering WebKit result: rc=$rc ==="
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 220) }
+            /^    Error:/ { print substr($0, 1, 220) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 180) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 220) }
+            /passed|failed|skipped/ { if (length($0) < 120) print }
+          ' "$RUNNER_TEMP/post-rendering.log" | tail -n 120
+          exit $rc
