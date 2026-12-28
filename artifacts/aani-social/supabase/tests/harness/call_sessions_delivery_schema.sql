@@ -63,6 +63,15 @@ create table if not exists public.notification_outbox (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.device_tokens (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  platform text not null check (platform in ('web', 'android', 'ios')),
+  provider text not null default 'fcm' check (provider in ('fcm', 'apns', 'pushkit')),
+  token text not null,
+  revoked_at timestamptz
+);
+
 create table if not exists public.notification_outbox_deliveries (
   id uuid primary key default gen_random_uuid(),
   outbox_id uuid not null references public.notification_outbox (id) on delete cascade,
@@ -76,15 +85,6 @@ create table if not exists public.notification_outbox_deliveries (
   updated_at timestamptz not null default now(),
   sent_at timestamptz,
   constraint notification_outbox_deliveries_pair_key unique (outbox_id, device_token_id)
-);
-
-create table if not exists public.device_tokens (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.profiles (id) on delete cascade,
-  platform text not null check (platform in ('web', 'android', 'ios')),
-  provider text not null default 'fcm' check (provider in ('fcm', 'apns', 'pushkit')),
-  token text not null,
-  revoked_at timestamptz
 );
 
 create table if not exists public.messages (
