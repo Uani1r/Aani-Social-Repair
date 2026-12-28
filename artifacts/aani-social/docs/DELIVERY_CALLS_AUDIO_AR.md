@@ -323,5 +323,5 @@ CI: `.github/workflows/ci.yml` (تشغيل `test:call-delivery` واختبار A
 ### 2) اختبارات Keychain الفعلية
 - أُضيف Swift Package في `ios/Package.swift` يختبر المصدر نفسه `NativeAuthSession.swift` مع `FakeNativeKeychain` يحاكي أخطاء `Security Framework` (`deleteFailure` و`addFailure`) عبر `ios/AppAuthTests/NativeAuthSessionTests.swift`.
 - التغطية: نجاح تسجيل الخروج وحذف الرمز، تسجيل الخروج بـ`nil`/فراغ/مسافات، فشل `SecItemDelete` مع بقاء الرمز القديم، فشل `SecItemAdd`، تبديل A→B مع فشل الحذف أو الإضافة، عدم بقاء إجراء أو طابور من A، إبقاء إعدادات Supabase العامة، وتحديث الجلسة لنفس الحساب دون مسح الإجراءات.
-- الاختبارات تُشغَّل في CI عبر `.github/workflows/ios-keychain-session.yml` بالأمر `swift test --package-path artifacts/aani-social/ios`.
+- الاختبارات تُشغَّل في CI ضمن مهمة `iOS Keychain session unit tests` في `.github/workflows/ci.yml` بالأمر `swift test --package-path artifacts/aani-social/ios`.
 - أُضيف `NativeAuthSession.swift` إلى مصادر هدف التطبيق في `App.xcodeproj/project.pbxproj`. اختبارات `nativeAppPermissions.test.ts` السابقة بقيت كحارس مصدري مكمّل، وليست بديلاً عن اختبارات Swift الفعلية.

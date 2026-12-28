@@ -127,6 +127,20 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk \
             "${MANIFEST:-}"
 
+  # اختبارات منطق جلسة iOS الفعلية مع طبقة Keychain محاكية لأخطاء Security
+  # Framework. لا تستخدم جهازاً ولا أسراراً؛ تشغّل المصدر نفسه الداخل في Xcode.
+  ios-keychain-session-tests:
+    name: iOS Keychain session unit tests
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Swift tests for NativeAuthSession
+        run: swift test --package-path artifacts/aani-social/ios
+
   typecheck-and-build:
     name: Typecheck and build
     runs-on: ubuntu-latest
@@ -5872,6 +5886,14 @@ jobs:
             echo "dropped packages.microsoft.com from $file"
           done
 
+      - name: Run the suggestion card and restore unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/userSuggestions.test.ts
+
+      - name: Run the default avatar unification unit tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec tsx --test ./src/lib/defaultAvatarUnification.test.ts ./src/lib/avatarRuntime.test.ts ./src/lib/avatarComponents.test.ts
+
       - name: Install Chromium and WebKit
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
@@ -5883,11 +5905,3 @@ jobs:
       - name: Run the suggestions restore browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/suggestions-restore.spec.ts --config=playwright.suggestions-restore.config.ts --project=chromium --project=webkit
-
-      - name: Run the suggestion card and restore unit tests
-        working-directory: artifacts/aani-social
-        run: pnpm exec tsx --test ./src/lib/userSuggestions.test.ts
-
-      - name: Run the default avatar unification unit tests
-        working-directory: artifacts/aani-social
-        run: pnpm exec tsx --test ./src/lib/defaultAvatarUnification.test.ts ./src/lib/avatarRuntime.test.ts

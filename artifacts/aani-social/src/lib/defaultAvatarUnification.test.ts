@@ -46,8 +46,12 @@ test('10 نسخ من DefaultAvatar: جميع مراجع url(#...) تشير إل�
   for (const ref of refs) {
     assert.ok(idSet.has(ref), `مرجع غير موجود: ${ref}`);
   }
-  // لا مراجع مكررة مفقودة: عدد مراجع url(#...) يساوي عدد ظهورها (فريدة بطبعها).
-  assert.equal(new Set(refs).size, refs.length === 0 ? 0 : new Set(refs).size);
+  // كل مرجع url(#...) يجب أن يعود إلى معرف موجود.
+  for (const ref of refs) {
+    assert.ok(idSet.has(ref), `مرجع غير موجود: ${ref}`);
+  }
+  // معرفات clipPath فريدة across copies.
+  assert.equal(new Set(ids).size, ids.length);
 });
 
 test('ProfileAvatar: غياب الصورة يعرض DefaultAvatar', () => {
