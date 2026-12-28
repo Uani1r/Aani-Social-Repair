@@ -644,11 +644,12 @@ export default function Shell({
       // document وwindow للمتصفحات التي تُطلق تمرير المستند عليهما؛ والحدث
       // نفسه يُعالج مرة واحدة عبر handledEvents.
       const rootScroller = document.getElementById('root');
+      const documentScroller = document.scrollingElement instanceof HTMLElement
+        ? document.scrollingElement
+        : document.documentElement;
       const pageScroller = rootScroller instanceof HTMLElement
         ? rootScroller
-        : document.scrollingElement instanceof HTMLElement
-          ? document.scrollingElement
-          : document.documentElement;
+        : documentScroller;
       const lastScrollTop = { value: readElementScrollTop(pageScroller) };
       const handledEvents = new WeakSet<Event>();
       const isPageScrollTarget = (target: EventTarget | null) => (
@@ -664,7 +665,13 @@ export default function Shell({
         handledEvents.add(event);
         // الموضع يُقرأ من مصدر تمرير الصفحة نفسه دائماً، لا من event.target،
         // فلا يعطي عنصر غلاف داخلي scrollTop = 0 ويُبقي الشريط ظاهراً.
-        applyScrollPosition(readElementScrollTop(pageScroller), lastScrollTop);
+        if (event.target === pageScroller) {
+          applyScrollPosition(readElementScrollTop(pageScroller), lastScrollTop);
+          return;
+        }
+        // حدث تمرير المستند (document/window) حيث لا يكون #root هو الحاوية
+        // العاملة: نقرأ عنصر تمرير المستند نفسه بدل ترك الشريط بلا مصدر.
+        applyScrollPosition(readElementScrollTop(documentScroller), lastScrollTop);
       };
       pageScroller.addEventListener('scroll', onScroll, { passive: true });
       // WebKit قد يُطلق تمرير المستند على document نفسه (حدث لا يتصاعد إلى

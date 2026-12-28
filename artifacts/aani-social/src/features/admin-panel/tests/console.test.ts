@@ -899,8 +899,13 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   assert.match(source, /const rootScroller = document\.getElementById\('root'\);/);
   assert.match(
     source,
-    /const pageScroller = rootScroller instanceof HTMLElement\s*\n\s*\? rootScroller\s*\n\s*: document\.scrollingElement instanceof HTMLElement\s*\n\s*\? document\.scrollingElement\s*\n\s*: document\.documentElement;/,
-    'اختيار #root مصدر تمرير رئيسياً ثم scrollingElement ثم documentElement كاحتياط',
+    /const documentScroller = document\.scrollingElement instanceof HTMLElement\s*\n\s*\? document\.scrollingElement\s*\n\s*: document\.documentElement;/,
+    'عنصر تمرير المستند احتياط فقط',
+  );
+  assert.match(
+    source,
+    /const pageScroller = rootScroller instanceof HTMLElement\s*\n\s*\? rootScroller\s*\n\s*: documentScroller;/,
+    'اختيار #root مصدر تمرير رئيسياً مع سقوط إلى عنصر تمرير المستند',
   );
   assert.match(source, /const lastScrollTop = \{ value: readElementScrollTop\(pageScroller\) \};/);
   assert.match(source, /const handledEvents = new WeakSet<Event>\(\);/);
@@ -913,6 +918,11 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
     'التهيئة والقراءة داخل onScroll من مصدر التمرير نفسه',
   );
   assert.match(source, /applyScrollPosition\(readElementScrollTop\(pageScroller\), lastScrollTop\);/);
+  assert.match(
+    source,
+    /applyScrollPosition\(readElementScrollTop\(documentScroller\), lastScrollTop\);/,
+    'حدث تمرير المستند يُقرأ من عنصر تمرير المستند نفسه',
+  );
   assert.match(
     source,
     /pageScroller\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/,
