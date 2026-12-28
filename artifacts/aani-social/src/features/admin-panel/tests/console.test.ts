@@ -881,15 +881,33 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   // الشريط السفلي لا يُعرض في اللوحة، ومساحة الحجز تصبح صفراً.
   assert.match(source, /!isMessageThread && !isAdminConsole/);
   assert.match(source, /isMessageThread \|\| isAdminConsole \? 0/);
-  // منطق الإخفاء/الإظهار حسب التمرير: عتبة 8px، ومنطقة أعلى 40px، ومستمع window
-  // سلبي واحد يُزال عند إزالة المكوّن، وآخر موضع يبدأ من موضع التمرير الحالي.
+  // منطق الإخفاء/الإظهار حسب التمرير: عتبة 8px، ومنطقة أعلى 40px. المصدر
+  // يتبع المسار: المستند في الرئيسية عبر قراءة موثوقة تشمل scrollingElement،
+  // وحاوية صفحة /reels المحددة بعلامتها وحدها. مستمع سلبي واحد يُزال قبل
+  // الربط بمصدر جديد أو عند إزالة المكوّن، وآخر موضع يُهيَّأ من المصدر الجديد.
   assert.match(source, /const \[bottomNavHidden, setBottomNavHidden\] = useState\(false\)/);
   assert.match(source, /const SCROLL_THRESHOLD = 8;/);
   assert.match(source, /const TOP_OFFSET = 40;/);
-  assert.match(source, /let lastScrollTop = window\.scrollY;/);
-  assert.match(source, /const currentScrollTop = window\.scrollY;/);
-  assert.match(source, /window\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/);
-  assert.match(source, /return \(\) => window\.removeEventListener\('scroll', onScroll\);/);
+  assert.match(source, /const REELS_PAGE_SCROLLER_SELECTOR = '\.reels-container\[data-reels-page-scroller="true"\]';/);
+  assert.match(source, /let scrollSource: HTMLElement \| Window \| null = path === '\/reels'/);
+  assert.match(source, /let lastScrollTop = readScrollTop\(\);/);
+  assert.match(source, /const currentScrollTop = readScrollTop\(\);/);
+  assert.match(source, /const scrollTarget: EventTarget = source;/);
+  assert.match(source, /scrollTarget\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/);
+  assert.match(source, /removeListener = \(\) => scrollTarget\.removeEventListener\('scroll', onScroll\);/);
+  assert.match(source, /observer = new MutationObserver/);
+  assert.match(source, /\}, \[path\]\);/);
+  assert.match(source, /readElementScrollTop\(source\)/);
+  assert.match(source, /readPageScrollTop\(\)/);
+  const reelsSource = readFileSync(
+    new URL('../../../pages/ReelsPage.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    reelsSource,
+    /className="reels-container"\s+data-reels-page-scroller="true"/,
+    'حاوية صفحة /reels تحمل علامة مصدر التمرير الخاصة بها',
+  );
   assert.equal(source.includes('BottomNavDirectionMachine'), false, 'لا آلة اتجاه للشريط السفلي');
   assert.match(
     source,

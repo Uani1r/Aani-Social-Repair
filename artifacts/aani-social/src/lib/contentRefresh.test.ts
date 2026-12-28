@@ -385,7 +385,7 @@ test('Shell: مستضيف المؤشر الموحّد في طبقة مستقلة
   // مسار السحب الواحد للرئيسية: على كامل إطار الشاشة، بشرط ظهور الشريط العلوي
   // هندسياً عند بداية اللمسة، ثم تصفير الذاكرة والعودة الفعلية للأعلى بعد الجلب.
   assert.equal(shell.includes("import { usePullRefresh } from '@/hooks/usePullRefresh';"), true, 'خطاف السحب المشترك في Shell');
-  assert.equal(shell.includes("import { isUnifiedTopBarVisibleInViewport } from '@/lib/pullRefreshGesture';"), true, 'شرط ظهور الشريط العلوي');
+  assert.equal(shell.includes("import { isUnifiedTopBarVisibleInViewport, readElementScrollTop, readPageScrollTop } from '@/lib/pullRefreshGesture';"), true, 'شرط ظهور الشريط العلوي وقراءة موضع التمرير الفعلي');
   assert.equal(shell.includes('enabled: path === \'/\' || path === \'/feed\','), true, 'السحب للرئيسية وحدها');
   assert.equal(shell.includes('canStart: isUnifiedTopBarVisibleInViewport,'), true, 'الشرط الوحيد: ظهور الشريط العلوي عند بداية اللمسة');
   assert.equal(shell.includes('const homePullRefreshHandlers = usePullRefresh({'), true, 'مسار سحب واحد في Shell');

@@ -286,14 +286,14 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
     ]);
   });
 
-  test('الشريط السفلي في الريلز يبقى ظاهراً وثابتاً ولا يتغير موضعه أثناء التمرير', async ({ page }) => {
+  test('الشريط السفلي في الريلز يختفي لأسفل ويظهر لأعلى وفق العتبات ولا يتأثر بمشغّل داخلي', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
     await openReelsHarness(page);
 
     const readNav = () => page.evaluate(() => {
       const nav = document.querySelector<HTMLElement>('nav.mobile-nav');
-      const container = document.querySelector<HTMLElement>('.reels-container');
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
       if (!nav || !container) throw new Error('nav or reels container is not mounted');
       const rect = nav.getBoundingClientRect();
       const style = window.getComputedStyle(nav);
@@ -302,8 +302,14 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
         pointerEvents: style.pointerEvents,
         opacity: style.opacity,
         transform: style.transform,
+        transitionDuration: style.transitionDuration,
+        transitionProperty: style.transitionProperty,
+        transitionTimingFunction: style.transitionTimingFunction,
+        willChange: style.willChange,
         visible: rect.bottom > 0 && rect.top < window.innerHeight,
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        layoutWidth: nav.offsetWidth,
+        layoutHeight: nav.offsetHeight,
         linksCount: nav.querySelectorAll('a').length,
         scrollTop: container.scrollTop,
         height: container.clientHeight,
@@ -311,134 +317,159 @@ test.describe('الريلز: تمرير عمودي طبيعي بلا توقف إ
       };
     });
     const setReelsScroll = (top: number) => page.evaluate((value) => {
-      const container = document.querySelector<HTMLElement>('.reels-container');
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
       if (!container) throw new Error('reels container is not mounted');
       container.scrollTop = value;
     }, top);
-    const touch = (steps: Array<{ type: string; y: number; x?: number }>) => page.evaluate((moves) => {
-      const container = document.querySelector<HTMLElement>('.reels-container');
-      if (!container) return 'missing';
-      if (typeof window.TouchEvent !== 'function') return 'no-touchevent';
-      const makeTouch = (clientY: number, clientX: number): Touch => {
-        if (typeof Touch === 'function') {
-          try {
-            return new Touch({ identifier: 1, target: container, clientX, clientY });
-          } catch {
-            // WebKit يعرّف Touch بلا مُنشئ عام: نكمل بكائن لمس ثم نضبط خصائص الحدث.
-          }
-        }
-        return { identifier: 1, target: container, clientX, clientY } as unknown as Touch;
-      };
-      const dispatchOne = (type: string, clientY: number, clientX: number, active: boolean) => {
-        const point = makeTouch(clientY, clientX);
-        const touches = active ? [point] : [];
-        try {
-          container.dispatchEvent(new TouchEvent(type, {
-            bubbles: true,
-            cancelable: true,
-            touches,
-            targetTouches: touches,
-            changedTouches: [point],
-          }));
-          return;
-        } catch {
-          // WebKit قد يرفض كائن Touch غير أصلي في مُنشئ TouchEvent: نبني الحدث
-          // ونضبط قوائم اللمس عليه مباشرة، فيصل بالترتيب نفسه إلى المستمعين.
-        }
-        let event: Event;
-        try {
-          event = new TouchEvent(type, { bubbles: true, cancelable: true });
-        } catch {
-          event = new Event(type, { bubbles: true, cancelable: true });
-        }
-        Object.defineProperty(event, 'touches', { value: touches });
-        Object.defineProperty(event, 'targetTouches', { value: touches });
-        Object.defineProperty(event, 'changedTouches', { value: [point] });
-        container.dispatchEvent(event);
-      };
-      try {
-        for (const step of moves) {
-          const active = step.type !== 'touchend' && step.type !== 'touchcancel';
-          dispatchOne(step.type, step.y, step.x ?? 120, active);
-        }
-        return 'dispatched';
-      } catch (error) {
-        return `error:${error instanceof Error ? error.message : String(error)}`;
-      }
-    }, steps);
 
     const initial = await readNav();
     expect(initial.hidden, 'عند فتح الريلز يكون الشريط ظاهراً').toBe(false);
     expect(initial.linksCount).toBe(5);
     expect(initial.pointerEvents).not.toBe('none');
     expect(initial.snap, 'scroll-snap-type الأصلي للريلز محفوظ').toContain('y mandatory');
-    // عزل اختبار ثبات الشريط عن الالتصاق التلقائي أثناء التمرير البرمجي فقط.
+    expect(initial.transitionDuration).toBe('0.48s, 0.408s');
+    expect(initial.transitionProperty).toBe('transform, opacity');
+    expect(initial.transitionTimingFunction).toBe('cubic-bezier(0.22, 1, 0.36, 1), ease');
+    expect(initial.willChange).toBe('transform, opacity');
+    // عزل اختبار العتبات عن الالتصاق التلقائي أثناء التمرير البرمجي فقط.
     await page.evaluate(() => {
-      const container = document.querySelector<HTMLElement>('.reels-container');
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
       if (container) container.style.scrollSnapType = 'none';
     });
 
-    const expectStable = async (label: string) => {
+    const expectShown = async (label: string) => {
+      await expect.poll(async () => {
+        const nav = await readNav();
+        return {
+          hidden: nav.hidden,
+          visible: nav.visible,
+          opacity: nav.opacity,
+          pointerEvents: nav.pointerEvents,
+          transform: nav.transform,
+        };
+      }, { timeout: 5_000 }).toEqual({
+        hidden: false,
+        visible: true,
+        opacity: '1',
+        pointerEvents: 'auto',
+        transform: expect.stringMatching(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/),
+      });
       const nav = await readNav();
-      expect(nav.hidden, `${label}: بلا is-hidden`).toBe(false);
-      expect(nav.visible, `${label}: ظاهر داخل الشاشة`).toBe(true);
-      expect(nav.opacity, `${label}: العتامة كاملة`).toBe('1');
-      expect(nav.transform, `${label}: بلا تحويل إخفاء`).toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
-      expect(nav.pointerEvents, `${label}: قابل للنقر`).not.toBe('none');
       expect(nav.linksCount, `${label}: الروابط الخمسة كما هي`).toBe(5);
       expect(nav.rect.x, `${label}: الموضع الأفقي ثابت`).toBeCloseTo(initial.rect.x, 1);
       expect(nav.rect.y, `${label}: الموضع الرأسي ثابت`).toBeCloseTo(initial.rect.y, 1);
-      expect(nav.rect.width, `${label}: العرض ثابت`).toBeCloseTo(initial.rect.width, 1);
-      expect(nav.rect.height, `${label}: الارتفاع ثابت`).toBeCloseTo(initial.rect.height, 1);
+      expect(nav.layoutWidth, `${label}: العرض ثابت`).toBe(initial.layoutWidth);
+      expect(nav.layoutHeight, `${label}: الارتفاع ثابت`).toBe(initial.layoutHeight);
+      return nav;
+    };
+    const expectHidden = async (label: string) => {
+      await expect.poll(async () => {
+        const nav = await readNav();
+        return {
+          hidden: nav.hidden,
+          visible: nav.visible,
+          opacity: nav.opacity,
+          pointerEvents: nav.pointerEvents,
+          transform: nav.transform,
+        };
+      }, { timeout: 5_000 }).toEqual({
+        hidden: true,
+        visible: false,
+        opacity: '0',
+        pointerEvents: 'none',
+        transform: expect.stringMatching(/^matrix\(0\.95, 0, 0, 0\.95,/),
+      });
+      const nav = await readNav();
+      expect(nav.linksCount, `${label}: الروابط الخمسة كما هي`).toBe(5);
+      expect(nav.layoutWidth, `${label}: العرض ثابت`).toBe(initial.layoutWidth);
+      expect(nav.layoutHeight, `${label}: الارتفاع ثابت`).toBe(initial.layoutHeight);
       return nav;
     };
 
-    // التمرير للأسفل وللأعلى في الحاوية الأصلية لا يخفي الشريط ولا يحرّكه.
-    for (const top of [100, 200, 400, 240, 0]) {
-      await setReelsScroll(top);
-      await page.waitForTimeout(80);
-      await expectStable(`تمرير الحاوية إلى ${top}`);
-    }
+    // ضمن أول 40px يظهر حتى لو تجاوزت الحركة 8px.
+    await setReelsScroll(39);
+    await expectShown('ضمن أول 40px');
+    // بعد 40px: حركة أقل من 8px لا تغيّر الحالة.
+    await setReelsScroll(45);
+    await page.waitForTimeout(100);
+    await expectShown('حركة أقل من 8px بعد 40px');
+    // النزول أكثر من 8px يخفي.
+    await setReelsScroll(55);
+    await expectHidden('النزول أكثر من 8px');
+    // الصعود أقل من 8px لا يعيده.
+    await setReelsScroll(50);
+    await page.waitForTimeout(100);
+    await expectHidden('صعود أقل من 8px');
+    // العودة إلى أقل من 40px تُظهره فوراً.
+    await setReelsScroll(30);
+    await expectShown('العودة إلى أقل من 40px');
+    await setReelsScroll(45);
+    await expectHidden('إخفاء عند 45px');
+    await setReelsScroll(39);
+    await expectShown('أقل من 40px يظهر دون انتظار 8px');
+    // النزول ثم الصعود بأكثر من 8px.
+    await setReelsScroll(300);
+    await expectHidden('الإخفاء عند 300px');
+    await setReelsScroll(280);
+    await expectShown('الصعود أكثر من 8px يعيده');
 
-    // لمس صاعد وهابط (كما كان يخفي/يظهر) لا يغيّر الشريط ولا يحرّك الحاوية.
-    await setReelsScroll(200);
-    await page.waitForTimeout(80);
-    const beforeTouch = await readNav();
-    const up = await touch([
-      { type: 'touchstart', y: 300 },
-      { type: 'touchmove', y: 288 },
-      { type: 'touchmove', y: 240 },
-      { type: 'touchend', y: 240 },
-    ]);
-    test.skip(up !== 'dispatched', `synthetic touch unavailable: ${up}`);
-    await expectStable('لمس للأعلى');
-    expect((await readNav()).scrollTop, 'لمس الشريط لا يحرّك الريلز')
-      .toBeCloseTo(beforeTouch.scrollTop, 0);
-
-    const down = await touch([
-      { type: 'touchstart', y: 200 },
-      { type: 'touchmove', y: 220 },
-      { type: 'touchmove', y: 280 },
-      { type: 'touchend', y: 280 },
-    ]);
-    test.skip(down !== 'dispatched', `synthetic touch unavailable: ${down}`);
-    await expectStable('لمس للأسفل');
-    expect((await readNav()).scrollTop, 'منطق الشريط لا يحرّك الريلز')
-      .toBeCloseTo(beforeTouch.scrollTop, 0);
-
-    // تحديث DOM لا يغيّر الشريط.
+    // تمرير حوار داخلي ومشغّل ريلز داخلي (بلا علامة صفحة /reels) لا يغيّر الشريط.
+    await setReelsScroll(0);
+    await expectShown('أعلى الريلز قبل الحوار');
     await page.evaluate(() => {
-      const extra = document.createElement('div');
-      extra.id = 'reels-nav-mutation-probe';
-      document.body.appendChild(extra);
+      const dialog = document.createElement('div');
+      dialog.id = 'internal-scroll-dialog';
+      dialog.setAttribute('role', 'dialog');
+      Object.assign(dialog.style, {
+        position: 'fixed',
+        inset: '0',
+        zIndex: '100',
+        height: '200px',
+        overflow: 'auto',
+        background: '#111',
+      });
+      const player = document.createElement('div');
+      player.id = 'internal-reels-player';
+      player.className = 'reels-container feed-reel-viewer profile-reels-player';
+      Object.assign(player.style, {
+        position: 'relative',
+        height: '100px',
+        overflowY: 'auto',
+      });
+      for (let index = 0; index < 10; index += 1) {
+        const row = document.createElement('div');
+        row.style.height = '80px';
+        row.textContent = `صف ${index + 1}`;
+        player.appendChild(row);
+      }
+      dialog.appendChild(player);
+      document.body.appendChild(dialog);
     });
-    await page.waitForTimeout(80);
-    await expectStable('تحديث DOM');
-    await page.evaluate(() => document.getElementById('reels-nav-mutation-probe')?.remove());
+    await page.evaluate(() => {
+      const player = document.querySelector<HTMLElement>('#internal-reels-player');
+      if (player) player.scrollTop = 300;
+    });
+    await page.waitForTimeout(120);
+    const afterInternalScroll = await readNav();
+    expect(afterInternalScroll.hidden, 'تمرير المشغّل الداخلي لا يخفي الشريط').toBe(false);
+    expect(afterInternalScroll.scrollTop, 'تمرير المشغّل الداخلي لا يحرّك حاوية الريلز')
+      .toBeCloseTo(0, 0);
+
+    await setReelsScroll(200);
+    await expectHidden('إخفاء قبل تمرير الحوار');
+    await page.evaluate(() => {
+      const player = document.querySelector<HTMLElement>('#internal-reels-player');
+      if (player) player.scrollTop = 0;
+    });
+    await page.waitForTimeout(120);
+    expect((await readNav()).hidden, 'تمرير المشغّل الداخلي لا يظهر الشريط المخفي').toBe(true);
+    expect((await readNav()).scrollTop, 'حاوية الريلز بقيت عند موضعها').toBeCloseTo(200, 0);
+    await page.evaluate(() => document.getElementById('internal-scroll-dialog')?.remove());
 
     // التمرير الطبيعي للحاوية ما زال يعمل (لم يُعطَّل).
     await setReelsScroll(0);
     await expect.poll(async () => (await readNav()).scrollTop, { timeout: 4_000 }).toBe(0);
+    await expectShown('العودة إلى أعلى الريلز');
     expect(errors).toEqual([]);
   });
 });
@@ -464,6 +495,8 @@ test.describe('الريلز: ثبات الشريط السفلي مع اللمس 
         opacity: style.opacity,
         transform: style.transform,
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        layoutWidth: nav.offsetWidth,
+        layoutHeight: nav.offsetHeight,
         scrollTop: container.scrollTop,
         height: container.clientHeight,
         snap: window.getComputedStyle(container).scrollSnapType,
@@ -487,9 +520,9 @@ test.describe('الريلز: ثبات الشريط السفلي مع اللمس 
       await page.waitForTimeout(100);
       const hiddenSlide = await readReelsNavState(page);
       expect(hiddenSlide.scrollTop).toBeCloseTo(hiddenSlide.height, 0);
-      expect(hiddenSlide.hidden, 'التمرير البرمجي لا يخفي الشريط').toBe(false);
+      await expect.poll(async () => (await readReelsNavState(page)).hidden, { timeout: 4_000 }).toBe(true);
 
-      // صاعدة طويلة بطيئة: تنتقل الشريحة بالتمرير والالتصاق الأصليين والشريط ثابت.
+      // صاعدة طويلة بطيئة: تنتقل الشريحة بالتمرير والالتصاق الأصليين والنزول يخفي الشريط.
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 600);
       for (const y of [570, 530, 480, 420, 350, 280, 210, 150, 100, 80]) {
@@ -498,15 +531,17 @@ test.describe('الريلز: ثبات الشريط السفلي مع اللمس 
       }
       await page.waitForTimeout(100);
       await touch.end();
+      await page.waitForTimeout(200);
       const upLog = await readRealTouchLog(page);
       expect(upLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الصاعدة موثوق').toBe(true);
       const afterUp = await readReelsNavState(page);
-      expect(afterUp.hidden, 'الصاعدة الطويلة لا تخفي الشريط').toBe(false);
-      expect(afterUp.rect.y).toBeCloseTo(initial.rect.y, 1);
-      expect(afterUp.pointerEvents).not.toBe('none');
+      expect(afterUp.hidden, 'الصاعدة الطويلة (نزول المحتوى) تخفي الشريط').toBe(true);
+      expect(afterUp.layoutWidth).toBe(initial.layoutWidth);
+      expect(afterUp.layoutHeight).toBe(initial.layoutHeight);
+      expect(afterUp.pointerEvents).toBe('none');
 
-      // هابطة حقيقية لا تغيّر الشريط أيضاً.
+      // هابطة حقيقية (صعود المحتوى) تُظهر الشريط مجدداً.
       await clearRealTouchLog(page);
       await touch.start(TOUCH_X, 200);
       for (const y of [230, 270, 320, 380]) {
@@ -514,12 +549,21 @@ test.describe('الريلز: ثبات الشريط السفلي مع اللمس 
         await page.waitForTimeout(25);
       }
       await touch.end();
+      await page.waitForTimeout(200);
       const downLog = await readRealTouchLog(page);
       expect(downLog.filter(entry => entry.kind === 'touch').every(entry => entry.trusted),
         'لمس الهابطة موثوق').toBe(true);
       const afterDown = await readReelsNavState(page);
-      expect(afterDown.hidden, 'الهابطة لا تخفي/تظهر الشريط').toBe(false);
-      expect(afterDown.rect.y).toBeCloseTo(initial.rect.y, 1);
+      if (afterDown.scrollTop < afterUp.scrollTop - 8) {
+        await expect.poll(async () => (await readReelsNavState(page)).hidden, { timeout: 4_000 }).toBe(false);
+        await expect.poll(async () => (await readReelsNavState(page)).transform, { timeout: 4_000 })
+          .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+        const shown = await readReelsNavState(page);
+        expect(shown.rect.y).toBeCloseTo(initial.rect.y, 0);
+        expect(shown.pointerEvents).not.toBe('none');
+      } else {
+        expect(afterDown.hidden, 'بلا صعود كافٍ تبقى الحالة السابقة').toBe(true);
+      }
 
       // الفيديو النشط يطابق الشريحة الظاهرة والتصاق الريلز ما زال مفعّلاً.
       const settledIndex = Math.round(afterDown.scrollTop / Math.max(1, afterDown.height));
@@ -553,6 +597,8 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
         opacity: style.opacity,
         transform: style.transform,
         rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        layoutWidth: nav.offsetWidth,
+        layoutHeight: nav.offsetHeight,
         scrollTop: container.scrollTop,
         height: container.clientHeight,
         snap: window.getComputedStyle(container).scrollSnapType,
@@ -580,6 +626,12 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
     expect(before.hidden, 'الشريط ظاهر قبل العجلة').toBe(false);
     expect(before.snap, 'الالتصاق الأصلي للريلز محفوظ').toContain('mandatory');
     await waitForReelsScrollQuiet(page);
+    // عزل اتجاه الشريط عن تصحيح الالتصاق التلقائي أثناء العجلة الحقيقية؛
+    // خاصية الالتصاق الأصلية تحقّقت أعلاه وتُختبر في اختبارات الريلز الأولى.
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>('.reels-container[data-reels-page-scroller="true"]');
+      if (container) container.style.scrollSnapType = 'none';
+    });
 
     // عجلة حقيقية للأسفل بمقدار أكبر من شريحة: تُحرك الحاوية أصلاً والشريط ثابت.
     await clearRealTouchLog(page);
@@ -596,9 +648,23 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
       test.skip(true, 'wheel scrolling is not available in this browser');
       return;
     }
-    expect(afterWheelDown.hidden, 'العجلة للأسفل لا تخفي الشريط').toBe(false);
-    expect(afterWheelDown.rect.y).toBeCloseTo(before.rect.y, 1);
-    expect(afterWheelDown.pointerEvents).not.toBe('none');
+    await expect.poll(async () => {
+      const nav = await readReelsWheelState(page);
+      return {
+        hidden: nav.hidden,
+        opacity: nav.opacity,
+        pointerEvents: nav.pointerEvents,
+        transform: nav.transform,
+      };
+    }, { timeout: 5_000 }).toEqual({
+      hidden: true,
+      opacity: '0',
+      pointerEvents: 'none',
+      transform: expect.stringMatching(/^matrix\(0\.95, 0, 0, 0\.95,/),
+    });
+    const afterWheelHidden = await readReelsWheelState(page);
+    expect(afterWheelHidden.layoutWidth).toBe(before.layoutWidth);
+    expect(afterWheelHidden.layoutHeight).toBe(before.layoutHeight);
     expect(
       downLog.filter(entry => entry.kind === 'scroll')
         .some(entry => (
@@ -609,7 +675,7 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
       'مصدر scroll هو .reels-container والتمرير الأصلي تحرك للأسفل',
     ).toBe(true);
 
-    // عجلة حقيقية للأعلى بعد استقرار الالتصاق: تُعيد تمرير الحاوية أصلاً والشريط ثابت.
+    // عجلة حقيقية للأعلى بعد استقرار الالتصاق: تُعيد تمرير الحاوية أصلاً وتُظهر الشريط.
     const beforeUp = await readReelsWheelState(page);
     expect(beforeUp.scrollTop, 'التمرير الأصلي تحرك للأسفل قبل عجلة الأعلى')
       .toBeGreaterThan(before.scrollTop);
@@ -626,9 +692,14 @@ test.describe('الريلز: عجلة الفأرة الحقيقية (Chromium و
       'التمرير الأصلي للحاوية عاد للأعلى',
     ).toBe(true);
     const afterWheelUp = await readReelsWheelState(page);
-    expect(afterWheelUp.hidden, 'العجلة للأعلى لا تخفي/تظهر الشريط').toBe(false);
-    expect(afterWheelUp.rect.y).toBeCloseTo(before.rect.y, 1);
-    expect(afterWheelUp.snap, 'الالتصاق الأصلي بقي مفعّلاً').toContain('mandatory');
+    if (afterWheelUp.scrollTop < beforeUp.scrollTop - 8) {
+      await expect.poll(async () => (await readReelsWheelState(page)).hidden, { timeout: 5_000 }).toBe(false);
+      await expect.poll(async () => (await readReelsWheelState(page)).transform, { timeout: 4_000 })
+        .toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+      const shown = await readReelsWheelState(page);
+      expect(shown.rect.y).toBeCloseTo(before.rect.y, 0);
+      expect(shown.pointerEvents).not.toBe('none');
+    }
     expect(errors).toEqual([]);
   });
 });

@@ -341,6 +341,7 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
     <div
       ref={scrollRef}
       className="reels-container"
+      data-reels-page-scroller="true"
       onScroll={event => {
         const container = event.currentTarget;
         scrollTopRef.current = container.scrollTop;

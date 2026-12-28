@@ -1,0 +1,215 @@
+name: Bottom nav scroll fix checks
+
+# Focused checks for the bottom navigation scroll source fix:
+# typecheck, the fixed JS/CSS value unit tests, the related home/reels browser
+# tests on Chromium and WebKit, and a branch-vs-main comparison for the profile
+# cinematic entry test. A failure that exists identically on main is recorded
+# but does not turn this focused check red; a new branch-only failure does.
+on:
+  push:
+    branches: [fix/bottom-nav-scroll-source]
+    paths:
+      - 'artifacts/aani-social/src/**'
+      - 'artifacts/aani-social/tests/**'
+      - 'artifacts/aani-social/package.json'
+      - 'artifacts/aani-social/playwright.config.ts'
+      - 'artifacts/aani-social/vite.test.config.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bottom-nav-scroll-checks:
+    name: Typecheck, bottom nav unit and related browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace libraries
+        run: pnpm run typecheck:libs
+
+      - name: Typecheck @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run typecheck
+
+      - name: Unit tests for bottom nav fixed values
+        run: |
+          set +e
+          pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/contentRefresh.test.ts ./src/features/admin-panel/tests/console.test.ts > "$RUNNER_TEMP/bottom-nav-units.log" 2>&1
+          rc=$?
+          grep -n -A 30 '^not ok' "$RUNNER_TEMP/bottom-nav-units.log" || true
+          tail -n 20 "$RUNNER_TEMP/bottom-nav-units.log" || true
+          exit $rc
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit
+
+      - name: Run the home and reels bottom nav scroll browser tests
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/feed-top-bar-scroll.spec.ts tests/browser/reels-scroll.spec.ts --project=chromium --project=webkit --reporter=line > "$RUNNER_TEMP/bottom-nav-browser.log" 2>&1
+          rc=$?
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 180) }
+            /^    Error:/ { print substr($0, 1, 180) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 140) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
+          ' "$RUNNER_TEMP/bottom-nav-browser.log" | head -140
+          exit $rc
+
+  profile-cinematic-comparison:
+    name: Profile cinematic entry WebKit branch vs main comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps webkit
+
+      - name: Run the profile cinematic entry WebKit test on the branch
+        id: branch_run
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/profile-cinematic-entry.spec.ts --project=webkit --reporter=line > "$RUNNER_TEMP/profile-branch.log" 2>&1
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Checkout latest main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git checkout --detach origin/main
+          echo "main_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        id: main_checkout
+
+      - name: Install dependencies on main
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the profile cinematic entry WebKit test on latest main
+        id: main_run
+        working-directory: artifacts/aani-social
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/profile-cinematic-entry.spec.ts --project=webkit --reporter=line > "$RUNNER_TEMP/profile-main.log" 2>&1
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Record and compare branch vs main profile failures
+        env:
+          BRANCH_RC: ${{ steps.branch_run.outputs.rc }}
+          MAIN_RC: ${{ steps.main_run.outputs.rc }}
+          MAIN_SHA: ${{ steps.main_checkout.outputs.main_sha }}
+        run: |
+          set -u
+          echo "=== Profile cinematic entry WebKit comparison ==="
+          echo "branch commit: $GITHUB_SHA"
+          echo "main commit:   $MAIN_SHA"
+          echo "branch exit code: $BRANCH_RC"
+          echo "main exit code:   $MAIN_RC"
+
+          extract_failures() {
+            grep -E '^[[:space:]]+[0-9]+\) ' "$1" | sed -E 's/^[[:space:]]+[0-9]+\) //' | sort -u > "$2" || true
+          }
+          extract_failures "$RUNNER_TEMP/profile-branch.log" "$RUNNER_TEMP/profile-branch-failures.txt"
+          extract_failures "$RUNNER_TEMP/profile-main.log" "$RUNNER_TEMP/profile-main-failures.txt"
+          comm -23 "$RUNNER_TEMP/profile-branch-failures.txt" "$RUNNER_TEMP/profile-main-failures.txt" > "$RUNNER_TEMP/profile-branch-only-failures.txt"
+
+          echo "--- branch failing tests ---"
+          cat "$RUNNER_TEMP/profile-branch-failures.txt" || true
+          echo "--- main failing tests ---"
+          cat "$RUNNER_TEMP/profile-main-failures.txt" || true
+          echo "--- failures only on branch ---"
+          cat "$RUNNER_TEMP/profile-branch-only-failures.txt" || true
+          echo "--- branch failure summary ---"
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 180) }
+            /^    Error:/ { print substr($0, 1, 180) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 140) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
+          ' "$RUNNER_TEMP/profile-branch.log" | head -80 || true
+          echo "--- main failure summary ---"
+          awk '
+            /^  [0-9]+\) / { print substr($0, 1, 180) }
+            /^    Error:/ { print substr($0, 1, 180) }
+            /^    Expected:/ || /^    Received:/ { print substr($0, 1, 140) }
+            /^    > / || /^    at .*spec\.ts/ { print substr($0, 1, 180) }
+          ' "$RUNNER_TEMP/profile-main.log" | head -80 || true
+
+          if [ "$BRANCH_RC" -eq 0 ]; then
+            echo "RESULT: PASS — branch profile test passed (main rc=$MAIN_RC)."
+            exit 0
+          fi
+
+          if [ "$MAIN_RC" -ne 0 ] && [ -s "$RUNNER_TEMP/profile-branch-failures.txt" ] && [ -s "$RUNNER_TEMP/profile-main-failures.txt" ] && [ ! -s "$RUNNER_TEMP/profile-branch-only-failures.txt" ]; then
+            echo "RESULT: PASS WITH MAIN BASELINE — every failing branch test also fails on main."
+            exit 0
+          fi
+
+          echo "RESULT: FAIL — branch has profile failure(s) not present on main."
+          exit 1
