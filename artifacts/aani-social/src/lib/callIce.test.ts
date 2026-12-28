@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import {
   canStoreIceCandidateForStatus,
+  createIceCandidateStore,
   iceCandidateKey,
   isValidIceCandidate,
+  parseIceAddStatus,
   parseStoredIceCandidates,
   shouldApplyIceCandidateNow,
 } from './callIce';
@@ -77,4 +79,71 @@ test('مرشحات مكالمة منتهية لا تُحفظ، والمكالم�
   assert.equal(canStoreIceCandidateForStatus('declined', 'audio'), false);
   assert.equal(canStoreIceCandidateForStatus('ended', 'audio'), false);
   assert.equal(canStoreIceCandidateForStatus('ringing', 'voice'), false);
+});
+
+test('نتيجة RPC صريحة: inserted/duplicate/inactive/unauthorized لا boolean غامض', () => {
+  assert.equal(parseIceAddStatus('inserted'), 'inserted');
+  assert.equal(parseIceAddStatus('duplicate'), 'duplicate');
+  assert.equal(parseIceAddStatus('inactive'), 'inactive');
+  assert.equal(parseIceAddStatus('unauthorized'), 'unauthorized');
+  assert.equal(parseIceAddStatus('???'), 'invalid');
+  assert.equal(parseIceAddStatus(null), 'invalid');
+});
+
+test('حفظ ICE: قبل جهوزية الجلسة يُحجز، ثم flush ينتظر الخادم ولا يحذف عند الفشل', async () => {
+  const calls: Array<{ callId: string; text: string; renegotiate: boolean }> = [];
+  let fail = true;
+  const store = createIceCandidateStore(async (callId, candidate, renegotiate) => {
+    calls.push({ callId, text: candidate.candidate!, renegotiate });
+    if (fail) throw new Error('network');
+    return 'inserted';
+  });
+  const c1 = { candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 };
+  const c2 = { candidate: 'candidate:2', sdpMid: '0', sdpMLineIndex: 0 };
+
+  // قبل حفظ الجلسة: لا نداء خادم، والمرشح محجوز لا محفوظ.
+  assert.equal(await store.persist(CALL, c1, false, false), 'queued');
+  assert.equal(await store.persist(CALL, c2, true, false), 'queued');
+  assert.equal(calls.length, 0);
+  assert.equal(store.pendingCount(CALL), 2);
+
+  // flush يفشل: يبقى المرشح في الطابور ولا يُعلن الحفظ.
+  assert.equal(await store.flush(CALL), false);
+  assert.equal(store.pendingCount(CALL), 2);
+  assert.equal(calls[0].text, 'candidate:1');
+  assert.equal(calls[0].renegotiate, false);
+
+  // إعادة المحاولة تحفظ كل مرشح مرة واحدة وتفرغ الطابور.
+  fail = false;
+  assert.equal(await store.flush(CALL), true);
+  assert.equal(store.pendingCount(CALL), 0);
+  assert.deepEqual(calls.slice(1).map(call => [call.text, call.renegotiate]), [
+    ['candidate:1', false],
+    ['candidate:2', true],
+  ]);
+  // المرشح المكرر لا يُحفظ مرتين.
+  assert.equal(await store.persist(CALL, c1, false, true), 'inserted');
+  assert.equal(await store.persist(CALL, c1, false, false), 'queued');
+  assert.equal(store.pendingCount(CALL), 1);
+});
+
+test('طابور ICE مفصول لكل مكالمة ولا يدخل مرشح مكالمة سابقة في مكالمة جديدة', async () => {
+  const saved: string[] = [];
+  const store = createIceCandidateStore(async (callId, candidate) => {
+    saved.push(`${callId}:${candidate.candidate}`);
+    return 'duplicate';
+  });
+  const oldCandidate = { candidate: 'candidate:old' };
+  const newCandidate = { candidate: 'candidate:new' };
+  assert.equal(await store.persist('call-old', oldCandidate, false, false), 'queued');
+  assert.equal(await store.persist('call-new', newCandidate, false, false), 'queued');
+  store.discard('call-old');
+  assert.equal(await store.flush('call-new'), true);
+  assert.deepEqual(saved, ['call-new:candidate:new']);
+  assert.equal(store.hasPending('call-old'), false);
+  // duplicate و inactive يُعتبران منتهيين فلا يبقيان في الطابور.
+  const done = createIceCandidateStore(async () => 'inactive');
+  assert.equal(await done.persist('call-x', oldCandidate, false, false), 'queued');
+  assert.equal(await done.flush('call-x'), true);
+  assert.equal(done.pendingCount('call-x'), 0);
 });

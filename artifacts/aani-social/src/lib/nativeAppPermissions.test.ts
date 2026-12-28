@@ -98,3 +98,49 @@ test('WebChromeClient: يبقى وريث BridgeWebChromeClient فلا ينكسر
   assert.match(capacitorConfig, /androidScheme:\s*'https'/);
   assert.match(chromeClient, /TRUSTED_HOST\s*=\s*"localhost"/);
 });
+
+test('مكالمات أصلية: خدمات FCM والمكالمة وأذونات Android الحديثة', () => {
+  for (const permission of ['USE_FULL_SCREEN_INTENT', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_PHONE_CALL']) {
+    assert.equal(usesPermission(permission), true, `إذن ناقص في البيان: ${permission}`);
+  }
+  assert.match(manifest, /tools:node="remove"/, 'إزالة خدمة Capacitor FCM لمنع خدمتين متنافستين');
+  assert.match(manifest, /AaniMessagingService[\s\S]*?com\.google\.firebase\.MESSAGING_EVENT/);
+  assert.match(manifest, /AaniCallService[\s\S]*?android:foregroundServiceType="phoneCall"/);
+});
+
+test('تخزين الجلسة الأصلية آمن: Android Keystore وiOS Keychain', () => {
+  const androidSupabase = readFile('android/app/src/main/java/com/aani/social/AaniSupabase.java');
+  assert.match(androidSupabase, /AndroidKeyStore/);
+  assert.match(androidSupabase, /AES\/GCM\/NoPadding/);
+  assert.match(androidSupabase, /queuePendingAction/);
+  const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
+  assert.match(iosSupabase, /kSecClassGenericPassword/);
+  assert.match(iosSupabase, /SecItemAdd/);
+  assert.match(iosSupabase, /consumePersistedAction/);
+});
+
+test('أصلية: CallKit ينتظر تأكيد React، وAudio Focus يُحرَّر بالمستمع الصحيح', () => {
+  const manager = readFile('ios/App/App/NativeCallManager.swift');
+  assert.match(manager, /pendingAnswerActions/);
+  assert.match(manager, /resolveAnswer\(callId/);
+  assert.match(readFile('ios/App/App/NativeCallPlugin.swift'), /resolveCallAnswer/);
+  const audio = readFile('android/app/src/main/java/com/aani/social/CallAudioPlugin.java');
+  assert.match(audio, /legacyFocusListener/);
+  assert.match(audio, /abandonAudioFocus\(legacyFocusListener\)/);
+  assert.match(audio, /abandonAudioFocusRequest\(focusRequest\)/);
+  assert.doesNotMatch(audio, /abandonAudioFocus\(null\)/);
+});
+
+test('iOS: PushKit وNotification Service Extension وإعداد APNs الصريح', () => {
+  const entitlements = readFile('ios/App/App/App.entitlements');
+  assert.match(entitlements, /aps-environment/);
+  const extensionPlist = readFile('ios/App/NotificationService/Info.plist');
+  assert.match(extensionPlist, /NSExtensionPointIdentifier[\s\S]*?com\.apple\.usernotifications\.service/);
+  const apns = readFile('supabase/functions/_shared/apnsPush.ts');
+  assert.match(apns, /APNS_ENVIRONMENT/);
+  assert.match(apns, /apns_invalid_environment/);
+  assert.match(apns, /AbortController/);
+  const nse = readFile('ios/App/NotificationService/NotificationService.swift');
+  assert.match(nse, /serviceExtensionTimeWillExpire/);
+  assert.match(nse, /guard !self\.finished else \{ return \}/);
+});

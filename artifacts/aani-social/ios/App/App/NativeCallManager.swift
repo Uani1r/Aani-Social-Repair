@@ -34,6 +34,8 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
     private var callsByUuid: [UUID: ActiveCall] = [:]
     private var answered: Set<UUID> = []
     private var expiryTimers: [UUID: DispatchWorkItem] = [:]
+    private var pendingAnswerActions: [String: CXAnswerCallAction] = [:]
+    private var pendingAnswerTimers: [String: DispatchWorkItem] = [:]
 
     private override init() {
         let configuration = CXProviderConfiguration(localizedName: "آني")
@@ -134,7 +136,7 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
         let timer = DispatchWorkItem { [weak self] in
             guard let self = self, let call = self.callsByUuid[uuid], !self.answered.contains(uuid) else { return }
             self.provider.reportCall(with: uuid, endedAt: Date(), reason: .unanswered)
-            NativeSupabase.endCall(callId: call.callId, reason: "no-answer")
+            NativeSupabase.endCall(callId: call.callId, reason: "no-answer", callerId: call.callerId)
             NativeCallPlugin.deliverAction(["action": "end", "callId": call.callId, "callerId": call.callerId])
             self.cleanup(uuid: uuid)
         }
@@ -148,6 +150,9 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
         answered.remove(uuid)
         if let call = callsByUuid.removeValue(forKey: uuid) {
             callsByCallId.removeValue(forKey: call.callId)
+            pendingAnswerTimers[call.callId]?.cancel()
+            pendingAnswerTimers.removeValue(forKey: call.callId)
+            pendingAnswerActions.removeValue(forKey: call.callId)
         }
     }
 
@@ -165,6 +170,10 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
     func providerDidReset(_ provider: CXProvider) {
         expiryTimers.values.forEach { $0.cancel() }
         expiryTimers.removeAll()
+        pendingAnswerTimers.values.forEach { $0.cancel() }
+        pendingAnswerTimers.removeAll()
+        pendingAnswerActions.values.forEach { $0.fail() }
+        pendingAnswerActions.removeAll()
         callsByCallId.removeAll()
         callsByUuid.removeAll()
         answered.removeAll()
@@ -176,12 +185,22 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
             action.fail()
             return
         }
-        answered.insert(action.callUUID)
-        expiryTimers[action.callUUID]?.cancel()
-        expiryTimers.removeValue(forKey: action.callUUID)
-        activateAudio()
-        action.fulfill()
-        // القبول في واجهة النظام يجعل React يقبل الجلسة على الخادم ويرسل الإجابة.
+        // لا يُعلن CallKit القبول قبل أن يؤكد React قبول الجلسة على الخادم ونجاح
+        // الاتصال. إن لم يصل التأكيد خلال المهلة يُفشل الإجراء وتنتهي الواجهة
+        // والوسائط معاً بدل ترك مكالمة «مقبولة» بلا اتصال.
+        pendingAnswerActions[call.callId] = action
+        pendingAnswerTimers[call.callId]?.cancel()
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self = self, self.pendingAnswerActions[call.callId] != nil else { return }
+            self.rejectAnswer(callId: call.callId, endReason: .failed)
+            NativeCallPlugin.deliverAction([
+                "action": "end",
+                "callId": call.callId,
+                "callerId": call.callerId,
+            ])
+        }
+        pendingAnswerTimers[call.callId] = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: timeout)
         NativeCallPlugin.deliverAction([
             "action": "accept",
             "callId": call.callId,
@@ -189,17 +208,58 @@ final class NativeCallManager: NSObject, PKPushRegistryDelegate, CXProviderDeleg
         ])
     }
 
+    /** React يؤكد نجاح القبول على الخادم والاتصال (accepted=true) أو فشله. */
+    func resolveAnswer(callId: String, accepted: Bool) {
+        DispatchQueue.main.async {
+            guard !callId.isEmpty, let action = self.pendingAnswerActions[callId],
+                  let call = self.callsByCallId[callId] else { return }
+            self.pendingAnswerTimers[callId]?.cancel()
+            self.pendingAnswerTimers.removeValue(forKey: callId)
+            self.pendingAnswerActions.removeValue(forKey: callId)
+            if accepted {
+                self.answered.insert(call.uuid)
+                self.expiryTimers[call.uuid]?.cancel()
+                self.expiryTimers.removeValue(forKey: call.uuid)
+                self.activateAudio()
+                action.fulfill()
+            } else {
+                action.fail()
+                self.provider.reportCall(with: call.uuid, endedAt: Date(), reason: .failed)
+                self.cleanup(uuid: call.uuid)
+                if self.callsByUuid.isEmpty { self.deactivateAudio() }
+            }
+        }
+    }
+
+    private func rejectAnswer(callId: String, endReason: CXCallEndedReason) {
+        guard let action = pendingAnswerActions[callId], let call = callsByCallId[callId] else { return }
+        pendingAnswerTimers[callId]?.cancel()
+        pendingAnswerTimers.removeValue(forKey: callId)
+        pendingAnswerActions.removeValue(forKey: callId)
+        action.fail()
+        provider.reportCall(with: call.uuid, endedAt: Date(), reason: endReason)
+        NativeSupabase.endCall(callId: callId, reason: "ended", callerId: call.callerId)
+        cleanup(uuid: call.uuid)
+        if callsByUuid.isEmpty { deactivateAudio() }
+    }
+
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         if let call = callsByUuid[action.callUUID] {
+            if let pendingAnswer = pendingAnswerActions[call.callId] {
+                pendingAnswerTimers[call.callId]?.cancel()
+                pendingAnswerTimers.removeValue(forKey: call.callId)
+                pendingAnswerActions.removeValue(forKey: call.callId)
+                pendingAnswer.fail()
+            }
             if answered.contains(action.callUUID) {
-                NativeSupabase.endCall(callId: call.callId, reason: "ended")
+                NativeSupabase.endCall(callId: call.callId, reason: "ended", callerId: call.callerId)
                 NativeCallPlugin.deliverAction([
                     "action": "end",
                     "callId": call.callId,
                     "callerId": call.callerId,
                 ])
             } else {
-                NativeSupabase.declineCall(callId: call.callId)
+                NativeSupabase.declineCall(callId: call.callId, callerId: call.callerId)
                 NativeCallPlugin.deliverAction([
                     "action": "decline",
                     "callId": call.callId,

@@ -3,11 +3,19 @@ import CryptoKit
 import Foundation
 
 /**
- * Notification Service Extension لتأكيد تسليم الرسالة على iOS والتطبيق مغلق:
+ * Notification Service Extension لتأكيد استلام الإشعار على iOS والتطبيق مغلق:
  * تعمل عند وصول إشعار يحمل mutable-content = 1 (يرسله push-outbox في aps).
  * إذا كان الإشعار رسالة تحمل data.delivery_token فتحسب SHA-256 hex وترسلها
  * إلى aani_confirm_message_delivery بالمفتاح العام (بلا جلسة ولا سر خادم)، ثم
- * تسلّم الإشعار. المهلة محدودة (النظام يقصّ الامتداد بعد ~30 ثانية).
+ * تسلّم الإشعار.
+ *
+ * حد الدلالة: delivered_at هنا يعني «وصل الإشعار إلى امتداد الخدمة وأُرسل
+ * تأكيده»، وليس إثبات عرض مرئي على الشاشة ولا قراءة المستخدم (read_at يبقى
+ * مستقلاً). فشل الاتصال بـSupabase لا يمنع تسليم الإشعار الأصلي، وcontentHandler
+ * يُستدعى مرة واحدة دائماً سواء نجح الاتصال أو انتهت المهلة.
+ *
+ * المهلة محدودة (النظام يقصّ الامتداد بعد ~30 ثانية): 12 ثانية داخلية وطلب
+ * URLSession بمهلة 10 ثوانٍ.
  */
 class NotificationService: UNNotificationServiceExtension {
     private static let defaultUrl = "https://auqqqwfjxrxizlmeweka.supabase.co"

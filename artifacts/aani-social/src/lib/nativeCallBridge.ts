@@ -20,6 +20,7 @@ type NativeCallPlugin = {
   setAuthSession: (options: { accessToken?: string | null; supabaseUrl?: string; supabaseKey?: string }) => Promise<void>;
   getVoipToken: () => Promise<{ token?: string | null }>;
   endCall: (options: { callId?: string }) => Promise<void>;
+  resolveCallAnswer: (options: { callId: string; accepted: boolean }) => Promise<void>;
   addListener: (
     eventName: 'callAction' | 'voipToken' | 'incomingCallPresented',
     listener: (value: Record<string, unknown>) => void,
@@ -85,6 +86,16 @@ export async function endNativeCall(callId: string): Promise<void> {
     await NativeCall.endCall({ callId });
   } catch {
     /* الجسر غير متاح: لا يمنع الإنهاء */
+  }
+}
+
+/** إبلاغ CallKit نتيجة قبول الجلسة على الخادم والاتصال (نجاح/فشل). */
+export async function resolveNativeCallAnswer(callId: string, accepted: boolean): Promise<void> {
+  if (getNativePlatform() !== 'ios' || !callId) return;
+  try {
+    await NativeCall.resolveCallAnswer({ callId, accepted });
+  } catch {
+    /* الجسر غير متاح */
   }
 }
 

@@ -5,8 +5,8 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 
 import { supabase, supabasePublicKey, supabaseUrl } from '@/lib/supabase';
-import { useMediaUrl } from '@/lib/mediaAccess';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   makeCallPeerFromProfile,
@@ -25,6 +25,7 @@ import {
   type CallSessionRow,
 } from '@/lib/callSessions';
 import {
+  createIceCandidateStore,
   iceCandidateKey,
   isValidIceCandidate,
   parseStoredIceCandidates,
@@ -49,6 +50,7 @@ import {
   endNativeCall,
   getNativePlatform,
   readNativeVoipToken,
+  resolveNativeCallAnswer,
   syncNativeAuthSession,
   type NativeCallAction,
 } from '@/lib/nativeCallBridge';
@@ -301,12 +303,12 @@ function createCallId(): string {
   });
 }
 
-function CallAvatar({ peer, className = '' }: { peer: CallPeer; className?: string }) {
-  // صورة الطرف الآخر رابط ImageKit: تُوقَّع قبل العرض عند تفعيل التوقيع.
-  const avatarUrl = useMediaUrl(peer.avatarUrl ?? null);
+export function CallAvatar({ peer, className = '' }: { peer: CallPeer; className?: string }) {
+  // صورة الطرف الآخر: تُوقَّع وتنفّذ إعادة المحاولة/البديل الموحّد عبر
+  // ProfileAvatar، فلا تبقى صورة مكسورة عند غياب الرابط أو فشل تحميلها.
   return (
     <div className={`aani-call-avatar ${className}`.trim()} aria-label={peer.name}>
-      {avatarUrl ? <img src={avatarUrl} alt="" /> : <span>{peer.name.trim().charAt(0) || 'آ'}</span>}
+      <ProfileAvatar src={peer.avatarUrl ?? null} alt="" className="h-full w-full object-cover" />
     </div>
   );
 }
@@ -348,7 +350,18 @@ export default function CallManager({
   const earlyCandidatesRef = useRef(new Map<string, RTCIceCandidateInit[]>());
   const appliedCandidatesRef = useRef(new Map<string, Set<string>>());
   const sessionReadyCallIdRef = useRef<string | null>(null);
-  const pendingLocalCandidatesRef = useRef(new Map<string, Array<{ candidate: RTCIceCandidateInit; renegotiate: boolean }>>());
+  const iceStoreRef = useRef<ReturnType<typeof createIceCandidateStore> | null>(null);
+  if (!iceStoreRef.current) {
+    iceStoreRef.current = createIceCandidateStore(async (callId, candidate, renegotiate) => {
+      const { data, error } = await supabase.rpc('aani_add_call_ice_candidate', {
+        p_call_id: callId,
+        p_candidate: candidate,
+        p_renegotiate: renegotiate,
+      });
+      if (error) throw error;
+      return data;
+    });
+  }
   const nativePresentedCallIdRef = useRef<string | null>(null);
   const pendingAutoAcceptRef = useRef<string | null>(null);
   const renegotiatingCallRef = useRef<string | null>(null);
@@ -531,42 +544,18 @@ export default function CallManager({
    * المرشحات محلياً ثم تُرسل فور تأكيد وجود الصف، فلا يضيع مرشح بسبب سباق
    * إنشاء الجلسة. كل مرشح مرتبط بـcall_id ومن يُرسله، والمرسل هو من يضيفه.
    */
-  const persistIceCandidate = useCallback((
+  const persistIceCandidate = useCallback(async (
     callId: string,
     candidate: RTCIceCandidateInit,
     renegotiate: boolean,
   ) => {
-    if (!callId || !isValidIceCandidate(candidate)) return;
-    if (sessionReadyCallIdRef.current !== callId) {
-      const queued = pendingLocalCandidatesRef.current.get(callId) || [];
-      const key = iceCandidateKey(candidate);
-      if (queued.length < 128 && !queued.some(item => iceCandidateKey(item.candidate) === key)) {
-        pendingLocalCandidatesRef.current.set(callId, [...queued, { candidate, renegotiate }]);
-      }
-      return;
-    }
-    void supabase.rpc('aani_add_call_ice_candidate', {
-      p_call_id: callId,
-      p_candidate: candidate,
-      p_renegotiate: renegotiate,
-    }).then(result => {
-      if (result.error) console.warn('[calls] تعذر حفظ مرشح اتصال على الخادم:', result.error.code || result.error.message);
-    }, error => {
-      console.warn('[calls] تعذر حفظ مرشح اتصال على الخادم:', error);
-    });
+    if (!callId || !isValidIceCandidate(candidate)) return 'error' as const;
+    return iceStoreRef.current!.persist(callId, candidate, renegotiate, sessionReadyCallIdRef.current === callId);
   }, []);
 
-  const flushPendingLocalCandidates = useCallback((callId: string) => {
-    const queued = pendingLocalCandidatesRef.current.get(callId) || [];
-    pendingLocalCandidatesRef.current.delete(callId);
-    if (sessionReadyCallIdRef.current !== callId) return;
-    for (const item of queued) {
-      void supabase.rpc('aani_add_call_ice_candidate', {
-        p_call_id: callId,
-        p_candidate: item.candidate,
-        p_renegotiate: item.renegotiate,
-      }).then(() => undefined, () => undefined);
-    }
+  const flushPendingLocalCandidates = useCallback(async (callId: string): Promise<boolean> => {
+    if (sessionReadyCallIdRef.current !== callId) return false;
+    return iceStoreRef.current!.flush(callId);
   }, []);
 
   const sendSignal = useCallback(async (signal: OutgoingCallSignal) => {
@@ -585,8 +574,13 @@ export default function CallManager({
         .then(() => undefined, () => undefined);
     } else if (signal.type === 'ice-candidate' && signal.candidate) {
       // حفظ الخادم للمرشح مسار موثوق مستقل عن Broadcast: يعيده المستلم عند
-      // القبول إذا كان تطبيقه مغلقاً وقت إرسال المرشحات.
-      persistIceCandidate(signal.callId, signal.candidate, signal.renegotiate === true);
+      // القبول إذا كان تطبيقه مغلقاً وقت إرسال المرشحات. لا يُرسل Broadcast
+      // قبل أن يؤكد الخادم الحفظ (أو يُحجز قبل جهوزية الجلسة).
+      const saved = await persistIceCandidate(signal.callId, signal.candidate, signal.renegotiate === true);
+      if (saved === 'error' || saved === 'unauthorized') {
+        throw new Error('تعذر حفظ مرشح الاتصال على الخادم.');
+      }
+      if (saved === 'queued' || saved === 'inactive') return;
     }
     const channel = await getOutboundChannel(signal.to);
     const result = await channel.send({
@@ -625,7 +619,7 @@ export default function CallManager({
     stream?.getTracks().forEach(track => track.stop());
     earlyCandidatesRef.current.delete(activeCall.callId);
     appliedCandidatesRef.current.delete(activeCall.callId);
-    pendingLocalCandidatesRef.current.delete(activeCall.callId);
+    iceStoreRef.current?.discard(activeCall.callId);
     if (sessionReadyCallIdRef.current === activeCall.callId) sessionReadyCallIdRef.current = null;
     if (nativePresentedCallIdRef.current === activeCall.callId) nativePresentedCallIdRef.current = null;
     if (pendingAutoAcceptRef.current === activeCall.callId) pendingAutoAcceptRef.current = null;
@@ -1435,7 +1429,10 @@ export default function CallManager({
           const created = await createCallSessionOnServer(callId, peer.id, mode, localDescription.toJSON());
           if (created) {
             sessionReadyCallIdRef.current = callId;
-            flushPendingLocalCandidates(callId);
+            // حفظ المرشحات المعلقة قبل إرسال العرض والإشعار؛ فشل الحفظ يفشل
+            // إعداد الاتصال صراحةً بدل الادعاء بأن الجلسة قابلة للاستعادة.
+            const flushed = await flushPendingLocalCandidates(callId);
+            if (!flushed) throw new Error('تعذر حفظ مرشحات الاتصال على الخادم.');
           }
           return created;
         },
@@ -1510,6 +1507,7 @@ export default function CallManager({
       acquiredStream?.getTracks().forEach(track => track.stop());
       if (localStreamRef.current === acquiredStream) localStreamRef.current = null;
       void releaseAudioRoute();
+      void resolveNativeCallAnswer(incomingCall.callId, false);
     };
     try {
       acquiredStream = await requestLocalMedia(incomingCall.mode);
@@ -1575,7 +1573,9 @@ export default function CallManager({
       // الخادم قبل المكالمة: المرشحات التي جمعها الطرف الآخر تُحفظ الآن لتنضم
       // إلى جولة الاتصال الجديدة.
       sessionReadyCallIdRef.current = incomingCall.callId;
-      flushPendingLocalCandidates(incomingCall.callId);
+      if (!(await flushPendingLocalCandidates(incomingCall.callId))) {
+        throw new Error('تعذر حفظ مرشحات الاتصال على الخادم.');
+      }
       const currentCall = callRef.current;
       if (currentCall?.callId === incomingCall.callId) {
         setActiveCall({ ...currentCall, phase: 'incoming', accepting: true, localStream: acquiredStream, offer: null });
@@ -1586,6 +1586,9 @@ export default function CallManager({
         to: incomingCall.peer.id,
         description: localDescription.toJSON(),
       });
+      // بعد نجاح الخادم وإرسال الإجابة: يُؤكَّد قبول CallKit فلا تبقى واجهة
+      // «مقبولة» بلا اتصال فعلي.
+      await resolveNativeCallAnswer(incomingCall.callId, true);
     } catch (error) {
       cleanupTransport();
       const permissionError = error instanceof Error && /NotAllowedError|PermissionDeniedError|SecurityError|Permission denied|MEDIA_ACCESS_UNAVAILABLE/i.test(`${error.name} ${error.message}`);

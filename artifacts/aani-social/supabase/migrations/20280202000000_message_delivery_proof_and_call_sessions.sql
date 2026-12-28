@@ -491,12 +491,13 @@ $$;
 revoke all on function public.aani_call_candidate_valid(jsonb) from public, anon, authenticated;
 
 -- حفظ مرشح ICE للمكالمة (المشارك وحده، والجلسة ما زالت ringing أو accepted).
--- المرشح المكرر من المرسل نفسه لا يُضاف مرة ثانية (يعيد false).
+-- النتيجة حالة صريحة: inserted أو duplicate أو inactive أو unauthorized، فلا
+-- يُفسَّر false على أنه نجاح أو فشل بلا تمييز.
 create or replace function public.aani_add_call_ice_candidate(
   p_call_id text,
   p_candidate jsonb,
   p_renegotiate boolean default false
-) returns boolean
+) returns text
 language plpgsql
 security definer
 set search_path = ''
@@ -522,10 +523,10 @@ begin
     raise exception 'aani_add_call_ice_candidate: call not found' using errcode = 'P0002';
   end if;
   if v_session.caller_id <> v_actor and v_session.recipient_id <> v_actor then
-    raise exception 'aani_add_call_ice_candidate: not a participant' using errcode = '42501';
+    return 'unauthorized';
   end if;
   if v_session.status not in ('ringing', 'accepted') then
-    return false;
+    return 'inactive';
   end if;
 
   insert into public.call_ice_candidates (call_id, sender_id, candidate, renegotiate)
@@ -533,7 +534,7 @@ begin
   on conflict do nothing;
   get diagnostics v_count = row_count;
 
-  return v_count > 0;
+  return case when v_count > 0 then 'inserted' else 'duplicate' end;
 end
 $$;
 

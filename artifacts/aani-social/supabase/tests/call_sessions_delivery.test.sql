@@ -331,20 +331,20 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-00000000000a', true);
 do $$
 declare
-  v_first boolean;
-  v_dup boolean;
+  v_first text;
+  v_dup text;
 begin
   perform public.aani_create_call_session(
     'call-sql-ice', 'b0000000-0000-0000-0000-00000000000b', 'audio', '{"type":"offer","sdp":"v=0 ice"}'::jsonb
   );
   v_first := public.aani_add_call_ice_candidate('call-sql-ice', '{"candidate":"candidate:1","sdpMid":"0","sdpMLineIndex":0}'::jsonb, false);
-  if not v_first then raise exception 'first candidate must be inserted'; end if;
+  if v_first <> 'inserted' then raise exception 'first candidate must be inserted, got %', v_first; end if;
   v_dup := public.aani_add_call_ice_candidate('call-sql-ice', '{"candidate":"candidate:1","sdpMid":"0","sdpMLineIndex":0}'::jsonb, false);
-  if v_dup then raise exception 'duplicate candidate must not be inserted twice'; end if;
+  if v_dup <> 'duplicate' then raise exception 'duplicate candidate must be duplicate, got %', v_dup; end if;
   perform public.aani_add_call_ice_candidate('call-sql-ice', '{"candidate":"candidate:2","sdpMid":"0","sdpMLineIndex":0}'::jsonb, false);
   -- Same text in a new renegotiation round is allowed.
   v_first := public.aani_add_call_ice_candidate('call-sql-ice', '{"candidate":"candidate:1","sdpMid":"0","sdpMLineIndex":0}'::jsonb, true);
-  if not v_first then raise exception 'renegotiation candidate with same text must be allowed'; end if;
+  if v_first <> 'inserted' then raise exception 'renegotiation candidate with same text must be allowed'; end if;
 end
 $$;
 reset role;
@@ -375,14 +375,10 @@ select set_config('request.jwt.claim.sub', 'c0000000-0000-0000-0000-00000000000c
 do $$
 declare
   v_code text;
+  v_status text;
 begin
-  begin
-    perform public.aani_add_call_ice_candidate('call-sql-ice', '{"candidate":"candidate:foreign"}'::jsonb, false);
-    raise exception 'outsider candidate must fail';
-  exception when insufficient_privilege then
-    v_code := SQLSTATE;
-  end;
-  if v_code <> '42501' then raise exception 'outsider add must be 42501, got %', v_code; end if;
+  v_status := public.aani_add_call_ice_candidate('call-sql-ice', '{"candidate":"candidate:foreign"}'::jsonb, false);
+  if v_status <> 'unauthorized' then raise exception 'outsider add must be unauthorized, got %', v_status; end if;
   begin
     perform 1 from public.aani_list_call_ice_candidates('call-sql-ice');
     raise exception 'outsider list must fail';
@@ -398,11 +394,11 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', 'b0000000-0000-0000-0000-00000000000b', true);
 do $$
 declare
-  v_late boolean;
+  v_late text;
 begin
   perform public.aani_decline_call_session('call-sql-ice');
   v_late := public.aani_add_call_ice_candidate('call-sql-ice', '{"candidate":"candidate:late"}'::jsonb, false);
-  if v_late then raise exception 'candidate on a declined call must be ignored'; end if;
+  if v_late <> 'inactive' then raise exception 'candidate on a declined call must be inactive, got %', v_late; end if;
 end
 $$;
 reset role;

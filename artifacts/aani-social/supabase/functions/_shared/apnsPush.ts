@@ -16,17 +16,42 @@ export type ApnsConfig = {
   privateKeyPem: string;
   bundleId: string;
   production: boolean;
+  environment: "sandbox" | "production";
 };
 
-export function readApnsConfig(env: (name: string) => string | undefined): ApnsConfig | null {
+export type ApnsConfigResolution =
+  | { config: ApnsConfig; error?: undefined }
+  | { config: null; error: "apns_unconfigured" | "apns_invalid_environment" };
+
+/**
+ * إعداد APNs صريح: عند وجود مفاتيح APNs يجب ضبط APNS_ENVIRONMENT بقيمة
+ * sandbox أو production فقط. لا تخمين لبيئة الرموز، فالخطأ هنا قابل لإعادة
+ * المحاولة ولا يلغي رموز الأجهزة.
+ */
+export function resolveApnsConfig(env: (name: string) => string | undefined): ApnsConfigResolution {
   const keyId = (env("APNS_KEY_ID") || "").trim();
   const teamId = (env("APNS_TEAM_ID") || "").trim();
   const privateKeyPem = (env("APNS_PRIVATE_KEY") || "").replace(/\\n/g, "\n").trim();
   const bundleId = (env("APNS_BUNDLE_ID") || "com.aani.social").trim();
-  if (!keyId || !teamId || !privateKeyPem || !bundleId) return null;
-  const envName = (env("APNS_ENVIRONMENT") || env("APNS_PRODUCTION") || "").trim().toLowerCase();
-  const production = envName === "production" || envName === "true" || envName === "1";
-  return { keyId, teamId, privateKeyPem, bundleId, production };
+  if (!keyId || !teamId || !privateKeyPem || !bundleId) return { config: null, error: "apns_unconfigured" };
+  const environment = (env("APNS_ENVIRONMENT") || "").trim().toLowerCase();
+  if (environment !== "sandbox" && environment !== "production") {
+    return { config: null, error: "apns_invalid_environment" };
+  }
+  return {
+    config: {
+      keyId,
+      teamId,
+      privateKeyPem,
+      bundleId,
+      environment,
+      production: environment === "production",
+    },
+  };
+}
+
+export function readApnsConfig(env: (name: string) => string | undefined): ApnsConfig | null {
+  return resolveApnsConfig(env).config;
 }
 
 function base64Url(bytes: Uint8Array): string {
@@ -167,7 +192,7 @@ export async function buildApnsRequest(
   const provider = (device.provider || "").toLowerCase();
   const voip = provider === "pushkit";
   const topic = voip ? `${config.bundleId}.voip` : config.bundleId;
-  const host = config.production ? "api.push.apple.com" : "api.sandbox.push.apple.com";
+  const host = config.environment === "production" || config.production ? "api.push.apple.com" : "api.sandbox.push.apple.com";
   const token = jwt || await createApnsJwt(config);
   return {
     url: `https://${host}/3/device/${encodeURIComponent(device.token)}`,
@@ -195,8 +220,14 @@ function classifyApnsResponse(status: number, body: string): SendOutcome {
       return "";
     }
   })();
-  if (status === 410 || reason === "Unregistered" || reason === "BadDeviceToken" || reason === "DeviceTokenNotForTopic") {
+  // 410 و Unregistered دليل قوي على أن الرمز لم يعد مسجلاً. أما BadDeviceToken
+  // وDeviceTokenNotForTopic فقد يكونان بسبب بيئة/موضوع غير مطابقين، فلا نلغي
+  // الرمز بهما بل نعيدهما فشلاً مؤقتاً كي لا تُفقد رموز صالحة.
+  if (status === 410 || reason === "Unregistered") {
     return { ok: false, status, invalidToken: true, error: reason.toLowerCase() || "unregistered" };
+  }
+  if (reason === "BadDeviceToken" || reason === "DeviceTokenNotForTopic") {
+    return { ok: false, status, retryable: true, error: reason.toLowerCase() };
   }
   if (status === 429 || status >= 500 || reason === "TooManyRequests") {
     return { ok: false, status, retryable: true, error: "transient" };
@@ -204,22 +235,35 @@ function classifyApnsResponse(status: number, body: string): SendOutcome {
   return { ok: false, status, error: reason.toLowerCase() || "rejected" };
 }
 
+const APNS_TIMEOUT_MS = 10_000;
+
 export async function sendApnsPush(
   config: ApnsConfig,
   device: DeviceTokenRow,
   payload: Record<string, unknown>,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = APNS_TIMEOUT_MS,
 ): Promise<SendOutcome> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const request = await buildApnsRequest(config, device, payload);
     const response = await fetchImpl(request.url, {
       method: "POST",
       headers: request.headers,
       body: request.body,
+      signal: controller.signal,
     });
     const body = await response.text().catch(() => "");
-    return classifyApnsResponse(response.status, body);
+    const outcome = classifyApnsResponse(response.status, body);
+    // لا يُسجَّل نجاح إن لم يرد APNs باستجابة ناجحة فعلاً.
+    if (!response || typeof response.status !== "number") {
+      return { ok: false, status: 0, retryable: true, error: "transport" };
+    }
+    return outcome;
   } catch {
     return { ok: false, status: 0, retryable: true, error: "transport" };
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -104,3 +104,115 @@ export function canStoreIceCandidateForStatus(status: string, mode: CallSessionM
   if (mode !== 'audio' && mode !== 'video') return false;
   return status === 'ringing' || status === 'accepted';
 }
+
+export type IceAddStatus = 'inserted' | 'duplicate' | 'inactive' | 'unauthorized' | 'invalid';
+
+/** تفسير نتيجة RPC aani_add_call_ice_candidate حالةً صريحة لا boolean غامض. */
+export function parseIceAddStatus(data: unknown): IceAddStatus {
+  if (data === true) return 'inserted';
+  if (data === false) return 'duplicate';
+  const text = typeof data === 'string' ? data.trim().toLowerCase() : '';
+  if (text === 'inserted' || text === 'duplicate' || text === 'inactive' || text === 'unauthorized') {
+    return text;
+  }
+  return 'invalid';
+}
+
+export type IcePersistResult = IceAddStatus | 'queued' | 'error';
+
+type IceQueueItem = { candidate: RTCIceCandidateInit; renegotiate: boolean };
+
+/**
+ * طابور حفظ مرشحات ICE على الخادم:
+ *   * قبل جهوزية جلسة المكالمة يُحجز المرشح محلياً (queued) ولا يُعتبر محفوظاً.
+ *   * لا يُحذف من الطابور إلا بعد أن يؤكد الخادم inserted/duplicate/inactive.
+ *   * فشل RPC يُبقي المرشح لإعادة المحاولة، والمكرر لا يُضاف مرتين.
+ *   * الطابور مفصول بـcall_id فلا تختلط مرشحات مكالمتين.
+ */
+export function createIceCandidateStore(
+  add: (callId: string, candidate: RTCIceCandidateInit, renegotiate: boolean) => Promise<unknown>,
+  maxPerCall = 128,
+) {
+  const pending = new Map<string, IceQueueItem[]>();
+  const inFlight = new Map<string, Promise<unknown>>();
+
+  function enqueue(callId: string, item: IceQueueItem): void {
+    const queued = pending.get(callId) || [];
+    const key = iceCandidateKey(item.candidate);
+    if (!key) return;
+    if (queued.length >= maxPerCall || queued.some(existing => iceCandidateKey(existing.candidate) === key)) return;
+    pending.set(callId, [...queued, item]);
+  }
+
+  async function save(callId: string, item: IceQueueItem): Promise<IceAddStatus | 'error'> {
+    try {
+      const status = parseIceAddStatus(await add(callId, item.candidate, item.renegotiate));
+      if (status === 'invalid') return 'error';
+      return status;
+    } catch {
+      return 'error';
+    }
+  }
+
+  return {
+    hasPending(callId: string): boolean {
+      return (pending.get(callId) || []).length > 0;
+    },
+    pendingCount(callId: string): number {
+      return (pending.get(callId) || []).length;
+    },
+    /** حفظ مرشح: يُنتظر رد الخادم إن كانت الجلسة جاهزة، وإلا يُحجز. */
+    async persist(
+      callId: string,
+      candidate: RTCIceCandidateInit,
+      renegotiate: boolean,
+      sessionReady: boolean,
+    ): Promise<IcePersistResult> {
+      if (!callId || !isValidIceCandidate(candidate)) return 'error';
+      const item = { candidate, renegotiate };
+      if (!sessionReady) {
+        enqueue(callId, item);
+        if (!pending.get(callId)?.some(existing => iceCandidateKey(existing.candidate) === iceCandidateKey(candidate))) {
+          return 'error';
+        }
+        return 'queued';
+      }
+      const status = await save(callId, item);
+      if (status === 'error') enqueue(callId, item);
+      return status;
+    },
+    /** إرسال المرشحات المحجوزة بالترتيب؛ يبقى الفاشل في الطابور لإعادة المحاولة. */
+    async flush(callId: string): Promise<boolean> {
+      const previous = inFlight.get(callId);
+      if (previous) await previous.catch(() => undefined);
+      const run = (async () => {
+        let allSaved = true;
+        while (true) {
+          const queued = pending.get(callId) || [];
+          if (queued.length === 0) break;
+          const item = queued[0];
+          const status = await save(callId, item);
+          if (status === 'error') {
+            allSaved = false;
+            break;
+          }
+          const latest = pending.get(callId) || [];
+          const key = iceCandidateKey(item.candidate);
+          const remaining = latest.filter(existing => iceCandidateKey(existing.candidate) !== key);
+          if (remaining.length === 0) pending.delete(callId);
+          else pending.set(callId, remaining);
+        }
+        return allSaved;
+      })();
+      inFlight.set(callId, run);
+      try {
+        return await run;
+      } finally {
+        if (inFlight.get(callId) === run) inFlight.delete(callId);
+      }
+    },
+    discard(callId: string): void {
+      pending.delete(callId);
+    },
+  };
+}

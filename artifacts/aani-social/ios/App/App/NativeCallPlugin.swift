@@ -15,6 +15,7 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "setAuthSession", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getVoipToken", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "endCall", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "resolveCallAnswer", returnType: CAPPluginReturnPromise),
     ]
 
     private static weak var sharedInstance: NativeCallPlugin?
@@ -31,14 +32,24 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func consumePendingAction(_ call: CAPPluginCall) {
         NativeCallPlugin.lock.lock()
-        let pending = NativeCallPlugin.pendingAction
+        var pending = NativeCallPlugin.pendingAction
         NativeCallPlugin.pendingAction = nil
         NativeCallPlugin.lock.unlock()
+        if pending == nil {
+            pending = NativeSupabase.consumePersistedAction()
+        }
         if let pending = pending {
             call.resolve(["action": pending])
         } else {
             call.resolve(["action": NSNull()])
         }
+    }
+
+    @objc func resolveCallAnswer(_ call: CAPPluginCall) {
+        let callId = call.getString("callId") ?? ""
+        let accepted = call.getBool("accepted") ?? false
+        NativeCallManager.shared.resolveAnswer(callId: callId, accepted: accepted)
+        call.resolve()
     }
 
     @objc func setAuthSession(_ call: CAPPluginCall) {
@@ -71,7 +82,16 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
         lock.lock()
         pendingAction = action
         lock.unlock()
-        guard let plugin = sharedInstance else { return }
+        guard let plugin = sharedInstance else {
+            // لا React بعد (بدء بارد): احفظ الإجراء مع call_id ليُقرأ لاحقاً.
+            let actionName = action["action"] as? String ?? ""
+            let callId = action["callId"] as? String ?? ""
+            let callerId = action["callerId"] as? String ?? ""
+            if !callId.isEmpty {
+                NativeSupabase.queuePendingAction(action: actionName, callId: callId, callerId: callerId)
+            }
+            return
+        }
         DispatchQueue.main.async {
             plugin.notifyListeners("callAction", data: action)
         }

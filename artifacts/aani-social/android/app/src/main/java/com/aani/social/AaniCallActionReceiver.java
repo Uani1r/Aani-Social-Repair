@@ -22,6 +22,7 @@ public class AaniCallActionReceiver extends BroadcastReceiver {
         AaniCallNotifications.cancelCall(context);
         if (AaniCallNotifications.ACTION_CALL_ACCEPT.equals(action)) {
             AaniCallState.setPendingAction("accept", callId, callerId, null);
+            AaniSupabase.queuePendingAction(context, "accept", callId, callerId);
             Intent launch = new Intent(context, MainActivity.class);
             launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             launch.putExtra(AaniCallNotifications.EXTRA_CALL_ACTION, "accept");
@@ -31,15 +32,11 @@ public class AaniCallActionReceiver extends BroadcastReceiver {
             return;
         }
         if (AaniCallNotifications.ACTION_CALL_DECLINE.equals(action)) {
-            AaniCallState.setPendingAction("decline", callId, callerId, null);
-            NativeCallPlugin.dispatchPendingAction();
-            AaniSupabase.declineCall(context, callId);
+            AaniSupabase.declineCall(context, callId, callerId);
             return;
         }
         if (AaniCallNotifications.ACTION_CALL_END.equals(action)) {
-            AaniCallState.setPendingAction("end", callId, callerId, null);
-            NativeCallPlugin.dispatchPendingAction();
-            AaniSupabase.endCall(context, callId, "ended");
+            AaniSupabase.endCall(context, callId, callerId, "ended");
         }
     }
 }

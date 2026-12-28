@@ -8,6 +8,7 @@ import {
   buildApnsRequest,
   createApnsJwt,
   readApnsConfig,
+  resolveApnsConfig,
   sendApnsPush,
   type ApnsConfig,
 } from "../_shared/apnsPush.ts";
@@ -108,7 +109,31 @@ Deno.test("readApnsConfig يقرأ الأسرار أو يعيد null عند ال
   assert(configured, "الإعداد الكامل يُقرأ");
   assertEqual(configured?.bundleId, "com.aani.social", "bundle الافتراضي");
   assertEqual(configured?.production, true, "production");
+  assertEqual(configured?.environment, "production", "البيئة الصريحة");
   assert(configured?.privateKeyPem.includes("\n"), "\\n يتحول إلى سطر");
+});
+
+Deno.test("APNS_ENVIRONMENT إعداد صريح مطلوب: لا تخمين عند غيابه أو قيمته الخاطئة", () => {
+  const env = (values: Record<string, string>) => (name: string) => values[name];
+  const base = {
+    APNS_KEY_ID: "KEY123",
+    APNS_TEAM_ID: "TEAM123",
+    APNS_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----",
+  };
+  const missing = resolveApnsConfig(env(base));
+  assertEqual(missing.config, null, "بلا APNS_ENVIRONMENT لا إعداد");
+  assertEqual(missing.error, "apns_invalid_environment", "خطأ إعداد واضح");
+  const invalid = resolveApnsConfig(env({ ...base, APNS_ENVIRONMENT: "prod" }));
+  assertEqual(invalid.config, null, "قيمة غير موثقة لا تُقبل");
+  assertEqual(invalid.error, "apns_invalid_environment", "خطأ بيئة غير صالحة");
+  const sandbox = resolveApnsConfig(env({ ...base, APNS_ENVIRONMENT: "sandbox" }));
+  assertEqual(sandbox.config?.production, false, "sandbox");
+  assertEqual(sandbox.config?.environment, "sandbox", "البيئة sandbox");
+  const unconfigured = resolveApnsConfig(env({}));
+  assertEqual(unconfigured.error, "apns_unconfigured", "بلا مفاتيح: غير مهيأ");
+  // APNS_PRODUCTION القديم لا يخمّن البيئة بدلاً من APNS_ENVIRONMENT.
+  const legacyOnly = resolveApnsConfig(env({ ...base, APNS_PRODUCTION: "true" }));
+  assertEqual(legacyOnly.config, null, "APNS_PRODUCTION وحده لا يكفي");
 });
 
 Deno.test("createApnsJwt يوقّع ES256 بمفتاح P-256 ويُبنى الطلب بترويسات صحيحة", async () => {
@@ -128,6 +153,7 @@ Deno.test("createApnsJwt يوقّع ES256 بمفتاح P-256 ويُبنى الط
     privateKeyPem: pem,
     bundleId: "com.aani.social",
     production: false,
+    environment: "sandbox",
   };
   const jwt = await createApnsJwt(config, 1_700_000_000);
   const parts = jwt.split(".");
@@ -162,6 +188,7 @@ Deno.test("sendApnsPush يصنّف النجاح والرمز غير الصالح
     privateKeyPem: `-----BEGIN PRIVATE KEY-----\n${btoa(binary)}\n-----END PRIVATE KEY-----`,
     bundleId: "com.aani.social",
     production: false,
+    environment: "sandbox",
   };
   const fakeFetch = (status: number, body: string) => (async () => ({
     status,
@@ -170,8 +197,30 @@ Deno.test("sendApnsPush يصنّف النجاح والرمز غير الصالح
   assertEqual((await sendApnsPush(config, APNS_DEVICE, { aps: {} }, fakeFetch(200, ""))).ok, true, "200 نجاح");
   const invalid = await sendApnsPush(config, APNS_DEVICE, { aps: {} }, fakeFetch(410, JSON.stringify({ reason: "Unregistered" })));
   assertEqual(invalid.invalidToken, true, "410 رمز غير صالح");
+  const badToken = await sendApnsPush(config, APNS_DEVICE, { aps: {} }, fakeFetch(400, JSON.stringify({ reason: "BadDeviceToken" })));
+  assertEqual(badToken.invalidToken, undefined, "BadDeviceToken لا يلغي الرمز (قد تكون البيئة غير مطابقة)");
+  assertEqual(badToken.retryable, true, "BadDeviceToken قابل لإعادة المحاولة");
+  const wrongTopic = await sendApnsPush(config, APNS_DEVICE, { aps: {} }, fakeFetch(400, JSON.stringify({ reason: "DeviceTokenNotForTopic" })));
+  assertEqual(wrongTopic.invalidToken, undefined, "خطأ الموضوع لا يلغي الرمز");
+  assertEqual(wrongTopic.retryable, true, "خطأ الموضوع قابل لإعادة المحاولة");
   const retry = await sendApnsPush(config, APNS_DEVICE, { aps: {} }, fakeFetch(503, ""));
   assertEqual(retry.retryable, true, "503 مؤقت");
   const rejected = await sendApnsPush(config, APNS_DEVICE, { aps: {} }, fakeFetch(400, JSON.stringify({ reason: "BadTopic" })));
   assertEqual(rejected.ok, false, "400 رفض");
+  // فشل النقل مؤقت ولا يُسجَّل إرسال ناجح.
+  const transport = await sendApnsPush(config, APNS_DEVICE, { aps: {} }, (async () => { throw new Error("network"); }) as unknown as typeof fetch);
+  assertEqual(transport.ok, false, "فشل النقل ليس نجاحاً");
+  assertEqual(transport.retryable, true, "فشل النقل قابل لإعادة المحاولة");
+  // المهلة تُلغي الطلب وتعيد فشلاً مؤقتاً.
+  const timeout = await sendApnsPush(
+    config,
+    APNS_DEVICE,
+    { aps: {} },
+    ((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    })) as unknown as typeof fetch,
+    20,
+  );
+  assertEqual(timeout.ok, false, "المهلة فشل");
+  assertEqual(timeout.retryable, true, "المهلة قابلة لإعادة المحاولة");
 });

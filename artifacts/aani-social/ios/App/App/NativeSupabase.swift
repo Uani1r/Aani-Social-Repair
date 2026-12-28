@@ -1,26 +1,93 @@
 import Foundation
 import CryptoKit
+import Security
 
 /**
  * نداءات Supabase من الكود الأصلي على iOS (بلا React ولا جلسة WebView):
  * تأكيد تسليم الرسالة من رمز الإشعار، ورفض/إنهاء المكالمة من CallKit.
  * المفتاح العام (publishable) فقط، والرمز الخام لا يُرسل أبداً بل SHA-256 hex.
- * رمز جلسة المستخدم يُمرَّر من الصفحة ويُحفظ محلياً لنداءات authenticated.
+ *
+ * رمز جلسة المستخدم يُحفظ في Keychain (خدمة مستقلة عن UserDefaults) ولا يُخزن
+ * أي سر خادم في التطبيق. عند غياب الرمز أو انتهاء صلاحيته (401) يُحفظ إجراء
+ * النظام مع call_id ليتمّه React بعد استعادة الجلسة بدل ادعاء نجاح وهمي.
  */
 enum NativeSupabase {
     private static let defaults = UserDefaults.standard
-    private static let tokenKey = "aani_native_access_token"
     private static let urlKey = "aani_native_supabase_url"
     private static let keyKey = "aani_native_supabase_key"
     private static let queueKey = "aani_delivery_pending_hashes"
+    private static let pendingActionKey = "aani_native_pending_call_action"
+    private static let tokenService = "com.aani.social.nativecall"
+    private static let tokenAccount = "access_token"
     private static let defaultUrl = "https://auqqqwfjxrxizlmeweka.supabase.co"
     private static let defaultPublicKey = "sb_publishable_RD_YttgesZJraGb7dvuArQ_ggxUCfmt"
 
+    private static func keychainQuery() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService,
+            kSecAttrAccount as String: tokenAccount,
+        ]
+    }
+
+    private static func tokenSubject(_ token: String) -> String {
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return "" }
+        var base64 = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64 += "=" }
+        guard let data = Data(base64Encoded: base64),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sub = json["sub"] as? String else { return "" }
+        return sub.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func writeToken(_ token: String) {
+        let data = Data(token.utf8)
+        var query = keychainQuery()
+        SecItemDelete(query as CFDictionary)
+        query[kSecValueData as String] = data
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    private static func readToken() -> String? {
+        var query = keychainQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let token = String(data: data, encoding: .utf8),
+              !token.isEmpty else { return nil }
+        return token
+    }
+
+    private static func deleteToken() {
+        SecItemDelete(keychainQuery() as CFDictionary)
+    }
+
     static func setAuthSession(accessToken: String?, supabaseUrl: String?, supabaseKey: String?) {
-        if let token = accessToken, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            defaults.set(token, forKey: tokenKey)
-        } else if accessToken != nil {
-            defaults.removeObject(forKey: tokenKey)
+        if let token = accessToken {
+            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                // تسجيل خروج: امسح الرمز والإجراءات والطابور.
+                deleteToken()
+                defaults.removeObject(forKey: pendingActionKey)
+                defaults.removeObject(forKey: queueKey)
+                defaults.removeObject(forKey: "aani_native_access_token_sub")
+            } else {
+                let subject = tokenSubject(trimmed)
+                let previous = defaults.string(forKey: "aani_native_access_token_sub") ?? ""
+                if !subject.isEmpty && !previous.isEmpty && subject != previous {
+                    // مستخدم جديد: لا تنفّذ إجراء مستخدم سابق.
+                    defaults.removeObject(forKey: pendingActionKey)
+                    defaults.removeObject(forKey: queueKey)
+                }
+                writeToken(trimmed)
+                if !subject.isEmpty { defaults.set(subject, forKey: "aani_native_access_token_sub") }
+            }
         }
         if let url = supabaseUrl, url.hasPrefix("https://") {
             defaults.set(url, forKey: urlKey)
@@ -32,9 +99,19 @@ enum NativeSupabase {
 
     private static var baseUrl: String { defaults.string(forKey: urlKey) ?? defaultUrl }
     private static var publicKey: String { defaults.string(forKey: keyKey) ?? defaultPublicKey }
-    private static var accessToken: String? {
-        let value = defaults.string(forKey: tokenKey)
-        return value?.isEmpty == false ? value : nil
+    private static var accessToken: String? { readToken() }
+
+    static func queuePendingAction(action: String, callId: String, callerId: String) {
+        let pending: [String: Any] = ["action": action, "callId": callId, "callerId": callerId]
+        if let data = try? JSONSerialization.data(withJSONObject: pending) {
+            defaults.set(data, forKey: pendingActionKey)
+        }
+    }
+
+    static func consumePersistedAction() -> [String: Any]? {
+        guard let data = defaults.data(forKey: pendingActionKey) else { return nil }
+        defaults.removeObject(forKey: pendingActionKey)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     static func postRpc(
@@ -81,7 +158,7 @@ enum NativeSupabase {
         postRpc(path: "aani_confirm_message_delivery", body: ["p_token_hash": hash], bearer: nil, completion: completion)
     }
 
-    /** تأكيد تسليم رسالة بعد عرض إشعارها (Notification Service Extension). */
+    /** تأكيد وصول الإشعار إلى امتداد الخدمة (لا إثبات عرض مرئي ولا قراءة). */
     static func confirmDelivery(token: String, completion: @escaping (Bool) -> Void) {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -116,17 +193,39 @@ enum NativeSupabase {
         }
     }
 
-    static func declineCall(callId: String) {
-        guard !callId.isEmpty, let bearer = accessToken else { return }
-        postRpc(path: "aani_decline_call_session", body: ["p_call_id": callId], bearer: bearer)
+    private static func finishOrQueue(action: String, callId: String, callerId: String, path: String, body: [String: Any]) {
+        guard let bearer = accessToken else {
+            queuePendingAction(action: action, callId: callId, callerId: callerId)
+            NativeCallPlugin.deliverAction(["action": action, "callId": callId, "callerId": callerId])
+            return
+        }
+        postRpc(path: path, body: body, bearer: bearer) { ok in
+            guard !ok else { return }
+            queuePendingAction(action: action, callId: callId, callerId: callerId)
+            NativeCallPlugin.deliverAction(["action": action, "callId": callId, "callerId": callerId])
+        }
     }
 
-    static func endCall(callId: String, reason: String) {
-        guard !callId.isEmpty, let bearer = accessToken else { return }
-        postRpc(
+    static func declineCall(callId: String, callerId: String = "") {
+        guard !callId.isEmpty else { return }
+        finishOrQueue(
+            action: "decline",
+            callId: callId,
+            callerId: callerId,
+            path: "aani_decline_call_session",
+            body: ["p_call_id": callId]
+        )
+    }
+
+    static func endCall(callId: String, reason: String, callerId: String = "") {
+        guard !callId.isEmpty else { return }
+        finishOrQueue(
+            action: "end",
+            callId: callId,
+            callerId: callerId,
             path: "aani_end_call_session",
-            body: ["p_call_id": callId, "p_reason": reason.isEmpty ? "ended" : reason],
-            bearer: bearer
+            body: ["p_call_id": callId, "p_reason": reason.isEmpty ? "ended" : reason]
         )
     }
 }
+

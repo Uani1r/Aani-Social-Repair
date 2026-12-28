@@ -40,7 +40,10 @@ public class CallAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             let session = AVAudioSession.sharedInstance()
             try? session.overrideOutputAudioPort(.none)
-            try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+            // لا تُعطّل جلسة يديرها CallKit أثناء مكالمة نشطة.
+            if !NativeCallManager.shared.isCallActive() {
+                try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+            }
             call.resolve()
         }
     }

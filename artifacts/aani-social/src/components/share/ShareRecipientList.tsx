@@ -3,7 +3,7 @@ import { Check } from 'lucide-react';
 import EmptyState from '../EmptyState';
 import FitSingleLineName from '../FitSingleLineName';
 import VerifiedBadge from '../VerifiedBadge';
-import { SignedImage } from '../SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import { displayName, type Profile } from '../../lib/types';
 
 const ShareRecipientList = ({
@@ -47,23 +47,13 @@ const ShareRecipientList = ({
             className="flex w-[62px] shrink-0 flex-col items-center gap-1"
           >
             <span className="relative">
-              {user.avatar_url ? (
-                <SignedImage
-                  src={user.avatar_url}
-                  alt=""
-                  className={`h-14 w-14 rounded-full object-cover transition ${
-                    selected.has(user.id) ? 'ring-2 ring-pink-500' : 'ring-1 ring-zinc-700'
-                  }`}
-                />
-              ) : (
-                <span
-                  className={`flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-violet-600 text-sm font-bold text-white ${
-                    selected.has(user.id) ? 'ring-2 ring-pink-500' : 'ring-1 ring-zinc-700'
-                  }`}
-                >
-                  {displayName(user).charAt(0)}
-                </span>
-              )}
+              <ProfileAvatar
+                src={user.avatar_url}
+                alt=""
+                className={`h-14 w-14 rounded-full object-cover transition ${
+                  selected.has(user.id) ? 'ring-2 ring-pink-500' : 'ring-1 ring-zinc-700'
+                }`}
+              />
               {selected.has(user.id) && (
                 <span className="absolute -bottom-0.5 -left-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-pink-600 text-white ring-2 ring-zinc-950">
                   <Check size={10} />

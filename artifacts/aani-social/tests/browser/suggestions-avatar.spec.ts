@@ -49,7 +49,7 @@ test('الصورة الشخصية للاقتراح تُعرض فعلياً عب�
   expect((await suggestionCalls(page))[0].offset).toBe(0);
 
   const card = await decodedImageOf(page);
-  await expect(card.locator('svg.lucide-user-round')).toHaveCount(0);
+  await expect(card.locator('svg[viewBox="0 0 100 100"]')).toHaveCount(0);
   const image = card.locator('img');
   const source = await image.evaluate(element => (element as HTMLImageElement).currentSrc || element.src);
   expect(source).toContain(signedImageKitAvatarUrl(firstId).split('?')[0]);
@@ -70,7 +70,7 @@ test('الصورة الشخصية للاقتراح من تخزين Supabase تُ
   await openSuggestionsTab(page);
 
   const card = await decodedImageOf(page);
-  await expect(card.locator('svg.lucide-user-round')).toHaveCount(0);
+  await expect(card.locator('svg[viewBox="0 0 100 100"]')).toHaveCount(0);
   const source = await card.locator('img').evaluate(element => (element as HTMLImageElement).currentSrc || element.src);
   expect(source).toBe('https://storage.test.invalid/signed');
 });
@@ -86,7 +86,7 @@ test('فشل توقيع ImageKit يُبقي البديل بلا صورة مكس�
   await openSuggestionsTab(page);
 
   const card = cardsOf(page).nth(0);
-  await expect(card.locator('svg.lucide-user-round')).toHaveCount(1, { timeout: 10_000 });
+  await expect(card.locator('svg[viewBox="0 0 100 100"]')).toHaveCount(1, { timeout: 10_000 });
   await expect(card.locator('img')).toHaveCount(0);
 });
 
@@ -101,7 +101,7 @@ test('فشل توقيع تخزين Supabase يُبقي البديل بلا صو�
   await openSuggestionsTab(page);
 
   const card = cardsOf(page).nth(0);
-  await expect(card.locator('svg.lucide-user-round')).toHaveCount(1, { timeout: 10_000 });
+  await expect(card.locator('svg[viewBox="0 0 100 100"]')).toHaveCount(1, { timeout: 10_000 });
   await expect(card.locator('img')).toHaveCount(0);
 });
 
@@ -116,7 +116,7 @@ test('فشل تحميل الصورة الموقّعة بعد نجاح التوق
   await openSuggestionsTab(page);
 
   const card = cardsOf(page).nth(0);
-  await expect(card.locator('svg.lucide-user-round')).toHaveCount(1, { timeout: 10_000 });
+  await expect(card.locator('svg[viewBox="0 0 100 100"]')).toHaveCount(1, { timeout: 10_000 });
   await expect(card.locator('img')).toHaveCount(0);
 });
 
@@ -127,6 +127,6 @@ test('غياب صورة الحساب في RPC يُبقي أيقونة المست
   await openSuggestionsTab(page);
 
   const card = cardsOf(page).nth(0);
-  await expect(card.locator('svg.lucide-user-round')).toHaveCount(1);
+  await expect(card.locator('svg[viewBox="0 0 100 100"]')).toHaveCount(1);
   await expect(card.locator('img')).toHaveCount(0);
 });

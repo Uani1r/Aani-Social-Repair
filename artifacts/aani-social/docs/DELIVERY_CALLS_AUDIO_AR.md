@@ -240,3 +240,48 @@ CI: `.github/workflows/ci.yml` (تشغيل `test:call-delivery` واختبار A
    * رسالة والتطبيق مغلق (Android/iOS) ⇒ `delivered_at` يتحدث من الخدمة/الامتداد.
    * مكالمة والتطبيق مغلق/في الخلفية ⇒ إشعار ملء الشاشة/CallKit ثم قبول/رفض.
    * سماعة الأذن/السبيكر فعلياً عبر `setRoute`/`reset` و`AudioManager`/`AVAudioSession`.
+
+
+---
+
+## تحديثات مراجعة PR #342 (إصلاحات ما بعد a773448)
+
+### 1) دلالة `delivered_at` بدقة
+- `delivered_at` يعني: **وصل الإشعار إلى جهاز المستلم وبدأ/أكّد مسار التسليم**:
+  - Android: نجح `NotificationManager.notify` فعلياً بعد `MESSAGING_EVENT` (ثم يُرسل تأكيد الرمز).
+  - iOS: وصل الإشعار إلى **Notification Service Extension** وأُرسل تأكيد الرمز. هذا **ليس** إثبات عرض مرئي على الشاشة ولا قراءة المستخدم؛ `read_at` يبقى مستقلاً تماماً ولا يتغير بتأكيد التسليم.
+  - Web/SW: بعد نجاح `showNotification`.
+- فشل اتصال Supabase لا يمنع تسليم الإشعار الأصلي، و`contentHandler` في امتداد iOS يُستدعى مرة واحدة دائماً (حماية `finished`) سواء نجح الاتصال أو انتهت المهلة (12 ثانية داخلية وطلب بمهلة 10 ثوانٍ).
+
+### 2) حفظ مرشحات ICE قبل Broadcast
+- `persistIceCandidate` و`flushPendingLocalCandidates` أصبحتا async، وطابور الحفظ في `callIce.ts` (`createIceCandidateStore`) مفصول لكل `call_id`.
+- لا يُرسل Broadcast لمرشح ICE قبل تأكيد الخادم الحفظ (أو قبل جهوزية الجلسة حيث يُحجز المرشح ثم يُحفظ قبل إرسال العرض/الإجابة).
+- المرشح الفاشل يبقى في الطابور لإعادة المحاولة، ولا يُحذف إلا بعد `inserted`/`duplicate`/`inactive`.
+- `aani_add_call_ice_candidate` يعيد حالة نصية صريحة: `inserted`، `duplicate`، `inactive`، `unauthorized` بدل boolean غامض.
+- الترتيب: المتصل: حفظ الجلسة → حفظ المرشحات المعلقة → إرسال العرض والإشعار. المستلم: استعادة العرض → إنشاء الإجابة → حفظ المرشحات المعلقة → إرسال الإجابة.
+
+### 3) Android Audio Focus
+- `CallAudioPlugin` يحتفظ بمرجع `legacyFocusListener` ويحرره بـ`abandonAudioFocus(listener)` على Android < 8، و`focusRequest` بـ`abandonAudioFocusRequest` على Android 8+.
+- `reset` آمن عند التكرار، وفشل تغيير المسار يحرر التركيز ويعيد الوضع/المسار (rollback).
+- على Android 12+ يُختار جهاز إخراج `isSink()` مطابق فقط، ولا يُستخدم جهاز غير صالح كبديل.
+- تحقق جهاز فعلي لا يزال مطلوباً.
+
+### 4) APNs صريح
+- `APNS_ENVIRONMENT` إعداد **إجباري** عند وجود مفاتيح APNs، ويقبل `sandbox` أو `production` فقط. غيابه أو قيمته الخاطئة يعيد خطأ `apns_invalid_environment` قابلاً لإعادة المحاولة دون تخمين، و`apns_unconfigured` عند غياب المفاتيح.
+- `BadDeviceToken` و`DeviceTokenNotForTopic` لم تعودا تُلغيان رمز الجهاز؛ الإلغاء القوي فقط لـ`410`/`Unregistered`.
+- مهلة 10 ثوانٍ عبر `AbortController` مع تنظيف المؤقت، وفشل النقل مؤقت ولا يُسجل نجاحاً.
+
+### 5) جلسة المصادقة الأصلية
+- Android: تشفير Access Token بمفتاح AES/GCM في Android KeyStore. iOS: Keychain (`kSecClassGenericPassword`). لا Service Role Key في التطبيق.
+- عند غياب الرمز أو انتهاء صلاحيته (401) يُحفظ إجراء القبول/الرفض/الإنهاء مع `call_id` (SharedPreferences/UserDefaults) ليتمّه React بعد استعادة الجلسة.
+- تسجيل الخروج يمسح الرمز والإجراءات والطابور، وتغيّر `sub` في JWT (حساب آخر) يمسح إجراءات الحساب السابق.
+
+### 6) CallKit/CallManager
+- `CXAnswerCallAction` لا يُستكمل (`fulfill`) قبل تأكيد React نجاح قبول الجلسة على الخادم وإرسال الإجابة؛ نجاح → `fulfill`، فشل/مهلة 12 ثانية → `fail` وإنهاء واجهة النظام والوسائط معاً.
+- إجراءات CallKit/Android تُحفظ مع `call_id` عند بدء بارد أو انتهاء الجلسة، و`reset` في iOS لا يعطّل جلسة صوت يديرها CallKit أثناء مكالمة نشطة.
+
+### 7) فحوص إضافية
+- اختبارات وحدة جديدة في `callIce.test.ts` (طابور الحفظ، عدم الحذف عند الفشل، إعادة المحاولة مرة واحدة، فصل المكالمات) و`nativeAppPermissions.test.ts` (Keystore/Keychain، FCM/CallKit، Audio Focus، APNs الصريح).
+- اختبارات Deno لـAPNs تشمل غياب البيئة وقيمتها الخاطئة وSandbox/Production وBadDeviceToken/Unregistered والمهلة وفشل النقل.
+- اختبار SQL/RLS يتحقق من حالات ICE النصية ورفض غير المشارك.
+- **لم تُجرَ بعد اختبارات أجهزة Android/iPhone الحقيقية** (الرسائل والمكالمات والتطبيق مغلق/في الخلفية/مُنهى بواسطة النظام/مغلق قسرياً، CallKit وملء الشاشة، السماعة وسماعة الأذن، APNs/PushKit والتوقيع). النتائج الفعلية على الأجهزة شرط لإعلان اكتمال الميزة.

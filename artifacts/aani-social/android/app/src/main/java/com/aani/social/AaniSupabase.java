@@ -2,6 +2,9 @@ package com.aani.social;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -10,23 +13,36 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.List;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * نداءات Supabase من الكود الأصلي (بلا React): تأكيد تسليم الرسالة من رمز
  * الإشعار، ورفض/إنهاء المكالمة من إجراء واجهة النظام. المفتاح المستخدم هو
  * المفتاح العام (publishable) نفسه الموجود في supabase.ts، والرمز الخام لا
- * يُرسل أبداً: يُرسل SHA-256 hex فقط. جلسة المستخدم تُمرَّر من الصفحة عند
- * تسجيل الدخول وتُحفظ محلياً لنداءات authenticated.
+ * يُرسل أبداً: يُرسل SHA-256 hex فقط.
+ *
+ * جلسة المستخدم: Access Token يُخزَّن مشفراً بمفتاح AES/GCM في Android Keystore
+ * (لا نص عادي في SharedPreferences). لا يُخزَّن Service Role Key ولا أي سر خادم.
+ * إذا انتهت صلاحية الرمز (401) أو لم يوجد رمز، يُحفظ إجراء القبول/الرفض/الإنهاء
+ * مع call_id ليتمّه React بعد استعادة جلسة المستخدم بدل ادعاء نجاح وهمي.
  */
 final class AaniSupabase {
     private static final String PREFS = "aani_native_call";
-    private static final String KEY_TOKEN = "access_token";
+    private static final String KEY_TOKEN_CIPHER = "access_token_cipher";
+    private static final String KEY_TOKEN_LEGACY = "access_token";
+    private static final String KEY_TOKEN_SUB = "access_token_sub";
     private static final String KEY_URL = "supabase_url";
     private static final String KEY_PUBLIC = "supabase_key";
     private static final String KEY_QUEUE = "delivery_queue";
+    private static final String KEY_PENDING_ACTION = "pending_call_action";
+    private static final String KEYSTORE = "AndroidKeyStore";
+    private static final String KEY_ALIAS = "aani_native_call_token_key";
     private static final String DEFAULT_URL = "https://auqqqwfjxrxizlmeweka.supabase.co";
     private static final String DEFAULT_PUBLIC_KEY = "sb_publishable_RD_YttgesZJraGb7dvuArQ_ggxUCfmt";
 
@@ -36,10 +52,98 @@ final class AaniSupabase {
         return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    private static SecretKey tokenKey() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance(KEYSTORE);
+        keyStore.load(null);
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            return (SecretKey) keyStore.getKey(KEY_ALIAS, null);
+        }
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
+        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build();
+        generator.init(spec);
+        return generator.generateKey();
+    }
+
+    private static String encryptToken(String token) {
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, tokenKey());
+            byte[] ciphertext = cipher.doFinal(token.getBytes(StandardCharsets.UTF_8));
+            return Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP)
+                + ":" + Base64.encodeToString(ciphertext, Base64.NO_WRAP);
+        } catch (Exception error) {
+            return "";
+        }
+    }
+
+    private static String decryptToken(String stored) {
+        if (stored == null || stored.isEmpty()) return "";
+        try {
+            String[] parts = stored.split(":", 2);
+            if (parts.length != 2) return "";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                tokenKey(),
+                new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP))
+            );
+            byte[] plain = cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP));
+            return new String(plain, StandardCharsets.UTF_8);
+        } catch (Exception error) {
+            return "";
+        }
+    }
+
+    /** subject (sub) من JWT لربط الإجراءات المعلقة بالمستخدم الحالي. */
+    private static String tokenSubject(String token) {
+        try {
+            String[] parts = token.split("\\.");
+            if (parts.length < 2) return "";
+            byte[] decoded = Base64.decode(parts[1], Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+            JSONObject payload = new JSONObject(new String(decoded, StandardCharsets.UTF_8));
+            String sub = payload.optString("sub", "");
+            return sub == null ? "" : sub.trim();
+        } catch (Exception error) {
+            return "";
+        }
+    }
+
     static void setAuthSession(Context context, String accessToken, String supabaseUrl, String supabaseKey) {
         SharedPreferences.Editor editor = prefs(context).edit();
-        if (accessToken == null || accessToken.trim().isEmpty()) editor.remove(KEY_TOKEN);
-        else editor.putString(KEY_TOKEN, accessToken.trim());
+        String trimmed = accessToken == null ? "" : accessToken.trim();
+        if (trimmed.isEmpty()) {
+            // تسجيل خروج: امسح الرمز المشفر والإجراءات المعلقة والطابور.
+            editor.remove(KEY_TOKEN_CIPHER);
+            editor.remove(KEY_TOKEN_LEGACY);
+            editor.remove(KEY_TOKEN_SUB);
+            editor.remove(KEY_PENDING_ACTION);
+            editor.remove(KEY_QUEUE);
+        } else {
+            String subject = tokenSubject(trimmed);
+            String previousSubject = prefs(context).getString(KEY_TOKEN_SUB, "");
+            if (!subject.isEmpty() && !previousSubject.isEmpty() && !subject.equals(previousSubject)) {
+                // مستخدم جديد: لا تنفّذ إجراء أو تأكيداً عائداً إلى حساب سابق.
+                editor.remove(KEY_PENDING_ACTION);
+                editor.remove(KEY_QUEUE);
+            }
+            String encrypted = encryptToken(trimmed);
+            if (!encrypted.isEmpty()) {
+                editor.putString(KEY_TOKEN_CIPHER, encrypted);
+                editor.remove(KEY_TOKEN_LEGACY);
+            } else {
+                // فشل Keystore نادر: لا نخزن الرمز كنص عادي؛ نمسح القديم.
+                editor.remove(KEY_TOKEN_CIPHER);
+                editor.remove(KEY_TOKEN_LEGACY);
+            }
+            if (!subject.isEmpty()) editor.putString(KEY_TOKEN_SUB, subject);
+        }
         if (supabaseUrl != null && supabaseUrl.startsWith("https://")) editor.putString(KEY_URL, supabaseUrl.trim());
         if (supabaseKey != null && !supabaseKey.trim().isEmpty()) editor.putString(KEY_PUBLIC, supabaseKey.trim());
         editor.apply();
@@ -54,11 +158,26 @@ final class AaniSupabase {
     }
 
     private static String accessToken(Context context) {
-        String token = prefs(context).getString(KEY_TOKEN, "");
-        return token == null ? "" : token;
+        SharedPreferences store = prefs(context);
+        String encrypted = store.getString(KEY_TOKEN_CIPHER, null);
+        if (encrypted != null) return decryptToken(encrypted);
+        // ترقية من نسخة قديمة مخزنة كنص عادي: تشفيرها فوراً ثم حذف النص.
+        String legacy = store.getString(KEY_TOKEN_LEGACY, "");
+        if (legacy != null && !legacy.isEmpty()) {
+            String encryptedLegacy = encryptToken(legacy);
+            SharedPreferences.Editor editor = store.edit();
+            editor.remove(KEY_TOKEN_LEGACY);
+            if (!encryptedLegacy.isEmpty()) {
+                editor.putString(KEY_TOKEN_CIPHER, encryptedLegacy);
+                editor.putString(KEY_TOKEN_SUB, tokenSubject(legacy));
+            }
+            editor.apply();
+            return encryptedLegacy.isEmpty() ? "" : legacy;
+        }
+        return "";
     }
 
-    private static boolean postRpc(Context context, String path, JSONObject body, String bearer) {
+    private static int postRpc(Context context, String path, JSONObject body, String bearer) {
         HttpURLConnection connection = null;
         try {
             URL url = new URL(baseUrl(context) + "/rest/v1/rpc/" + path);
@@ -76,13 +195,16 @@ final class AaniSupabase {
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(bytes);
             }
-            int code = connection.getResponseCode();
-            return code >= 200 && code < 300;
+            return connection.getResponseCode();
         } catch (Exception error) {
-            return false;
+            return -1;
         } finally {
             if (connection != null) connection.disconnect();
         }
+    }
+
+    private static boolean ok(int code) {
+        return code >= 200 && code < 300;
     }
 
     static String sha256Hex(String value) {
@@ -97,8 +219,8 @@ final class AaniSupabase {
         }
     }
 
-    private static List<String> readQueue(Context context) {
-        List<String> result = new ArrayList<>();
+    private static java.util.List<String> readQueue(Context context) {
+        java.util.List<String> result = new java.util.ArrayList<>();
         try {
             String raw = prefs(context).getString(KEY_QUEUE, "[]");
             JSONArray array = new JSONArray(raw == null ? "[]" : raw);
@@ -112,7 +234,7 @@ final class AaniSupabase {
         return result;
     }
 
-    private static void writeQueue(Context context, List<String> hashes) {
+    private static void writeQueue(Context context, java.util.List<String> hashes) {
         JSONArray array = new JSONArray();
         for (String hash : hashes) array.put(hash);
         prefs(context).edit().putString(KEY_QUEUE, array.toString()).apply();
@@ -122,7 +244,7 @@ final class AaniSupabase {
         try {
             JSONObject body = new JSONObject();
             body.put("p_token_hash", hash);
-            return postRpc(context, "aani_confirm_message_delivery", body, null);
+            return ok(postRpc(context, "aani_confirm_message_delivery", body, null));
         } catch (Exception error) {
             return false;
         }
@@ -136,7 +258,7 @@ final class AaniSupabase {
         final Context app = context.getApplicationContext();
         AaniCallState.runBackground(() -> {
             synchronized (AaniSupabase.class) {
-                List<String> queue = readQueue(app);
+                java.util.List<String> queue = readQueue(app);
                 if (!queue.contains(hash)) queue.add(hash);
                 writeQueue(app, queue);
             }
@@ -149,9 +271,9 @@ final class AaniSupabase {
         final Context app = context.getApplicationContext();
         AaniCallState.runBackground(() -> {
             synchronized (AaniSupabase.class) {
-                List<String> queue = readQueue(app);
+                java.util.List<String> queue = readQueue(app);
                 if (queue.isEmpty()) return;
-                List<String> remaining = new ArrayList<>();
+                java.util.List<String> remaining = new java.util.ArrayList<>();
                 for (String hash : queue) {
                     if (!postDeliveryHash(app, hash)) remaining.add(hash);
                 }
@@ -160,36 +282,80 @@ final class AaniSupabase {
         });
     }
 
-    static void declineCall(Context context, String callId) {
-        if (callId == null || callId.isEmpty()) return;
-        final Context app = context.getApplicationContext();
-        AaniCallState.runBackground(() -> {
-            String bearer = accessToken(app);
-            if (bearer.isEmpty()) return;
-            try {
-                JSONObject body = new JSONObject();
-                body.put("p_call_id", callId);
-                postRpc(app, "aani_decline_call_session", body, bearer);
-            } catch (Exception ignored) {
-                // أفضل جهد: الجلسة تنتهي أيضاً بانتهاء صلاحية الرنين.
-            }
-        });
+    /** حفظ إجراء نظام مع call_id حتى ينفّذه React بعد استعادة الجلسة. */
+    static void queuePendingAction(Context context, String action, String callId, String callerId) {
+        try {
+            JSONObject pending = new JSONObject();
+            pending.put("action", action == null ? "" : action);
+            pending.put("callId", callId == null ? "" : callId);
+            pending.put("callerId", callerId == null ? "" : callerId);
+            prefs(context).edit().putString(KEY_PENDING_ACTION, pending.toString()).apply();
+        } catch (Exception ignored) {
+            // لا يُفقد الإجراء في الذاكرة على الأقل.
+        }
     }
 
-    static void endCall(Context context, String callId, String reason) {
-        if (callId == null || callId.isEmpty()) return;
+    static JSONObject consumePersistedAction(Context context) {
+        SharedPreferences store = prefs(context);
+        String raw = store.getString(KEY_PENDING_ACTION, null);
+        if (raw == null || raw.isEmpty()) return null;
+        store.edit().remove(KEY_PENDING_ACTION).apply();
+        try {
+            return new JSONObject(raw);
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    private static void queueFromNative(Context context, String action, String callId, String callerId) {
+        queuePendingAction(context, action, callId, callerId);
+        AaniCallState.setPendingAction(action, callId, callerId, null);
+        NativeCallPlugin.dispatchPendingAction();
+    }
+
+    /**
+     * رفض المكالمة من واجهة النظام. إن نجح الخادم فحسب يُعتبر منفذاً؛ وإن غاب
+     * الرمز أو انتهت صلاحيته (401) أو فشل الاتصال يُسلَّم الإجراء إلى React
+     * مع call_id بدل ادعاء النجاح.
+     */
+    static boolean declineCall(Context context, String callId, String callerId) {
+        if (callId == null || callId.isEmpty()) return false;
         final Context app = context.getApplicationContext();
-        AaniCallState.runBackground(() -> {
-            String bearer = accessToken(app);
-            if (bearer.isEmpty()) return;
-            try {
-                JSONObject body = new JSONObject();
-                body.put("p_call_id", callId);
-                body.put("p_reason", reason == null || reason.isEmpty() ? "ended" : reason);
-                postRpc(app, "aani_end_call_session", body, bearer);
-            } catch (Exception ignored) {
-                // أفضل جهد.
-            }
-        });
+        String bearer = accessToken(app);
+        if (bearer.isEmpty()) {
+            queueFromNative(app, "decline", callId, callerId);
+            return false;
+        }
+        try {
+            JSONObject body = new JSONObject();
+            body.put("p_call_id", callId);
+            int code = postRpc(app, "aani_decline_call_session", body, bearer);
+            if (ok(code)) return true;
+        } catch (Exception ignored) {
+            // يقع إلى تسليم الإجراء لـReact.
+        }
+        queueFromNative(app, "decline", callId, callerId);
+        return false;
+    }
+
+    static boolean endCall(Context context, String callId, String callerId, String reason) {
+        if (callId == null || callId.isEmpty()) return false;
+        final Context app = context.getApplicationContext();
+        String bearer = accessToken(app);
+        if (bearer.isEmpty()) {
+            queueFromNative(app, "end", callId, callerId);
+            return false;
+        }
+        try {
+            JSONObject body = new JSONObject();
+            body.put("p_call_id", callId);
+            body.put("p_reason", reason == null || reason.isEmpty() ? "ended" : reason);
+            int code = postRpc(app, "aani_end_call_session", body, bearer);
+            if (ok(code)) return true;
+        } catch (Exception ignored) {
+            // يقع إلى تسليم الإجراء لـReact.
+        }
+        queueFromNative(app, "end", callId, callerId);
+        return false;
     }
 }

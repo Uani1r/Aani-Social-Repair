@@ -31,6 +31,15 @@ public class NativeCallPlugin extends Plugin {
     @PluginMethod
     public void consumePendingAction(PluginCall call) {
         AaniCallState.PendingAction pending = AaniCallState.consumePendingAction();
+        org.json.JSONObject persisted = pending == null ? AaniSupabase.consumePersistedAction(getContext()) : null;
+        if (persisted != null) {
+            pending = new AaniCallState.PendingAction(
+                persisted.optString("action", null),
+                persisted.optString("callId", null),
+                persisted.optString("callerId", null),
+                null
+            );
+        }
         JSObject result = new JSObject();
         result.put("action", pending == null ? JSONObject.NULL : toJson(pending));
         call.resolve(result);

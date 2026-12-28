@@ -29,6 +29,8 @@ public class CallAudioPlugin extends Plugin {
 
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
+    private AudioManager.OnAudioFocusChangeListener legacyFocusListener;
+    private boolean routeApplied = false;
 
     private AudioManager manager() {
         if (audioManager == null) {
@@ -42,6 +44,7 @@ public class CallAudioPlugin extends Plugin {
         String route = call.getString("route", "earpiece");
         boolean speakerOn = "speaker".equals(route);
         if (!applyRoute(speakerOn)) {
+            rollbackRoute();
             call.reject("audio_route_failed", "تعذر تحويل مخرج الصوت");
             return;
         }
@@ -82,6 +85,7 @@ public class CallAudioPlugin extends Plugin {
                 if (current == null || current.getType() != target.getType()) {
                     return false;
                 }
+                routeApplied = true;
                 return true;
             }
 
@@ -90,6 +94,7 @@ public class CallAudioPlugin extends Plugin {
             if (audioManager.isSpeakerphoneOn() != speakerOn) {
                 return false;
             }
+            routeApplied = true;
             return true;
         } catch (Exception error) {
             return false;
@@ -100,75 +105,94 @@ public class CallAudioPlugin extends Plugin {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             return null;
         }
-        AudioDeviceInfo fallback = null;
         for (AudioDeviceInfo device : audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            if (device.getType() != type) {
-                continue;
-            }
-            if (device.isSink()) {
+            if (device.getType() == type && device.isSink()) {
                 return device;
             }
-            fallback = fallback == null ? device : fallback;
         }
-        return fallback;
+        return null;
     }
 
     private boolean requestAudioFocus(AudioManager audioManager) {
-        if (focusRequest != null) {
-            return true;
-        }
-        AudioAttributes attributes = new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build();
-        int result;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (focusRequest != null) {
+                return true;
+            }
+            AudioAttributes attributes = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build();
             focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attributes)
                 .setAcceptsDelayedFocusGain(false)
                 .setOnAudioFocusChangeListener(focusChange -> { /* الصوت يبقى على مسار المكالمة */ })
                 .build();
-            result = audioManager.requestAudioFocus(focusRequest);
-        } else {
-            result = audioManager.requestAudioFocus(
-                focusChange -> { /* الصوت يبقى على مسار المكالمة */ },
-                AudioManager.STREAM_VOICE_CALL,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-            );
+            int result = audioManager.requestAudioFocus(focusRequest);
+            if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                focusRequest = null;
+                return false;
+            }
+            return true;
         }
-        boolean granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-        if (!granted && focusRequest != null) {
-            focusRequest = null;
+        if (legacyFocusListener != null) {
+            return true;
         }
-        return granted;
+        legacyFocusListener = focusChange -> { /* الصوت يبقى على مسار المكالمة */ };
+        int result = audioManager.requestAudioFocus(
+            legacyFocusListener,
+            AudioManager.STREAM_VOICE_CALL,
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        );
+        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            legacyFocusListener = null;
+            return false;
+        }
+        return true;
     }
 
     private void releaseFocus(AudioManager audioManager) {
-        if (focusRequest != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioManager.abandonAudioFocusRequest(focusRequest);
-        } else {
-            audioManager.abandonAudioFocus(null);
-        }
-        focusRequest = null;
-    }
-
-    /** تحرير موارد الصوت عند انتهاء المكالمة أو تدمير الصفحة. */
-    private void release() {
-        final AudioManager audioManager = manager();
         if (audioManager == null) {
+            focusRequest = null;
+            legacyFocusListener = null;
             return;
         }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                audioManager.clearCommunicationDevice();
-            } else {
-                audioManager.setSpeakerphoneOn(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+                focusRequest = null;
             }
-            audioManager.setMode(AudioManager.MODE_NORMAL);
-        } catch (Exception ignored) {
-            // الإنهاء لا يفشل أبداً
+        }
+        if (legacyFocusListener != null) {
+            audioManager.abandonAudioFocus(legacyFocusListener);
+            legacyFocusListener = null;
+        }
+    }
+
+    /** إعادة المسار والوضع ثم تحرير التركيز الصوتي (يُستدعى عند الفشل أيضاً). */
+    private void rollbackRoute() {
+        final AudioManager audioManager = manager();
+        if (audioManager != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager.clearCommunicationDevice();
+                } else {
+                    audioManager.setSpeakerphoneOn(false);
+                }
+                audioManager.setMode(AudioManager.MODE_NORMAL);
+            } catch (Exception ignored) {
+                // الإنهاء لا يفشل أبداً
+            }
         }
         releaseFocus(audioManager);
+        routeApplied = false;
+    }
+
+    /** تحرير موارد الصوت عند انتهاء المكالمة أو تدمير الصفحة؛ آمن عند التكرار. */
+    private void release() {
+        if (!routeApplied && focusRequest == null && legacyFocusListener == null) {
+            return;
+        }
+        rollbackRoute();
     }
 
     @Override

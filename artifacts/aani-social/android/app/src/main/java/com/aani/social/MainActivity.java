@@ -68,6 +68,9 @@ public class MainActivity extends BridgeActivity {
             callerId,
             hasUrl ? url : null
         );
+        if (hasCallAction || hasCall) {
+            AaniSupabase.queuePendingAction(this, hasCallAction ? callAction : "open", hasCall ? callId : null, callerId);
+        }
         // تنظيف الإضافات كي لا يُعاد تطبيق الإجراء نفسه في onNewIntent لاحق.
         intent.removeExtra(AaniCallNotifications.EXTRA_CALL_ACTION);
         intent.removeExtra(AaniCallNotifications.EXTRA_CALL_ID);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { UserRound, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import DefaultAvatar from '@/components/DefaultAvatar';
 
 import FollowButton from '@/components/FollowButton';
 import FitSingleLineName from '@/components/FitSingleLineName';
@@ -110,7 +111,7 @@ export default function UserSuggestionCard({
           ) : avatarPending ? (
             <span aria-hidden="true" data-aani-media-pending="" className="h-11 w-11 rounded-full bg-[#242424]" />
           ) : (
-            <UserRound size={22} strokeWidth={2.5} />
+            <DefaultAvatar className="h-11 w-11" />
           )}
         </span>
 

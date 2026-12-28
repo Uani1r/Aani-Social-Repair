@@ -19,9 +19,9 @@ import {
 import { FORBIDDEN_FIREBASE_PROJECT, resolveFirebaseProjectId } from '../_shared/fcmProject.ts';
 import {
   apnsPayloadFromFcmMessage,
-  readApnsConfig,
+  resolveApnsConfig,
   sendApnsPush,
-  type ApnsConfig,
+  type ApnsConfigResolution,
 } from '../_shared/apnsPush.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -356,13 +356,13 @@ const projectId = firebaseProjectId(account);
 const config = requireSupabaseConfig();
 const secret = asText(Deno.env.get('PUSH_WORKER_SECRET'));
 const worker = asText(Deno.env.get('PUSH_WORKER_NAME')) || 'push-outbox-edge';
-let cachedApnsConfig: ApnsConfig | null | undefined;
+let cachedApnsResolution: ApnsConfigResolution | undefined;
 
-function apnsConfig(): ApnsConfig | null {
-  if (cachedApnsConfig === undefined) {
-    cachedApnsConfig = readApnsConfig(name => Deno.env.get(name));
+function apnsResolution(): ApnsConfigResolution {
+  if (cachedApnsResolution === undefined) {
+    cachedApnsResolution = resolveApnsConfig(name => Deno.env.get(name));
   }
-  return cachedApnsConfig;
+  return cachedApnsResolution;
 }
 
 /**
@@ -382,11 +382,11 @@ async function sendToDevice(device: DeviceTokenRow, message: Record<string, unkn
     if (provider === 'pushkit' && eventType !== 'call') {
       return { ok: true, status: 200 };
     }
-    const apns = apnsConfig();
-    if (!apns) {
-      return { ok: false, status: 503, retryable: true, error: 'apns_unconfigured' };
+    const resolution = apnsResolution();
+    if (!resolution.config) {
+      return { ok: false, status: 503, retryable: true, error: resolution.error };
     }
-    return await sendApnsPush(apns, device, apnsPayloadFromFcmMessage(message, device));
+    return await sendApnsPush(resolution.config, device, apnsPayloadFromFcmMessage(message, device));
   }
   return await sendFcmMessage(projectId, account, message);
 }
