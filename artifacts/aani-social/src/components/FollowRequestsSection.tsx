@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, UserPlus, UserRound, X } from 'lucide-react';
+import { ChevronLeft, UserPlus, X } from 'lucide-react';
+import DefaultAvatar from '@/components/DefaultAvatar';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
@@ -368,7 +369,7 @@ export default function FollowRequestsSection({
                 <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-full bg-[#222] text-[#555]">
                   {request.profile?.avatar_url
                     ? <SignedImage src={request.profile.avatar_url} alt="" className="h-full w-full object-cover" />
-                    : <UserRound size={28} strokeWidth={1.8} />}
+                    : <DefaultAvatar className="h-14 w-14" />}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span

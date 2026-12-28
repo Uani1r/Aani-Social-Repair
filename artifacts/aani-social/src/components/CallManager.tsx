@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import DefaultAvatar from '@/components/DefaultAvatar';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   makeCallPeerFromProfile,
@@ -265,7 +266,7 @@ function CallAvatar({ peer, className = '' }: { peer: CallPeer; className?: stri
   const avatarUrl = useMediaUrl(peer.avatarUrl ?? null);
   return (
     <div className={`aani-call-avatar ${className}`.trim()} aria-label={peer.name}>
-      {avatarUrl ? <img src={avatarUrl} alt="" /> : <span>{peer.name.trim().charAt(0) || 'آ'}</span>}
+      {avatarUrl ? <img src={avatarUrl} alt="" /> : <DefaultAvatar className="h-full w-full" />}
     </div>
   );
 }

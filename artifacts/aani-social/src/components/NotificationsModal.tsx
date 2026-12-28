@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
-  Bell, Heart, MessageSquare, Phone, Repeat2, UserRound, X,
+  Bell, Heart, MessageSquare, Phone, Repeat2, X,
   type LucideIcon,
 } from 'lucide-react';
 
 import FollowRequestsSection from '@/components/FollowRequestsSection';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import { SignedImage } from '@/components/SignedMedia';
@@ -366,16 +367,11 @@ function ActionBadge({ item }: { item: NotificationEntry }) {
 function NotificationAvatar({ item }: { item: NotificationEntry }) {
   return (
     <span className="relative mt-0.5 grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#242424] text-[#858585]">
-      {item.actor?.avatar_url ? (
-        <SignedImage
-          src={item.actor.avatar_url}
-          alt=""
-          className="w-11 h-11 rounded-full object-cover shrink-0"
-          draggable={false}
-        />
-      ) : (
-        <UserRound size={22} strokeWidth={2.5} />
-      )}
+      <ProfileAvatar
+        src={item.actor?.avatar_url}
+        alt=""
+        className="w-11 h-11 rounded-full object-cover shrink-0"
+      />
       <ActionBadge item={item} />
     </span>
   );

@@ -20,6 +20,7 @@ import { fetchPopularity, formatPopularity } from '@/lib/gifts';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 import Avatar from '@/components/Avatar';
+import DefaultAvatar from '@/components/DefaultAvatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import FeedPostCard from '@/components/FeedPostCard';
 import ProfileFeedViewer from '@/components/ProfileFeedViewer';
@@ -2772,7 +2773,7 @@ export default function ProfilePage({
                 </button>
               </div>
               <div className="profile-edit-avatar">
-                {avatarPreview ? <img src={avatarPreview} alt="معاينة الصورة الشخصية" /> : <span className="grid h-full w-full place-items-center text-3xl font-bold text-white/70">{displayName(person).slice(0, 1)}</span>}
+                {avatarPreview ? <img src={avatarPreview} alt="معاينة الصورة الشخصية" /> : <DefaultAvatar className="h-full w-full" />}
                 <button type="button" className="profile-edit-media-button" aria-label={avatarPreview ? 'تغيير الصورة الشخصية' : 'إضافة صورة شخصية'} onClick={() => avatarInputRef.current?.click()} disabled={profileSaving}>
                   <Camera size={21} />
                 </button>

@@ -5,6 +5,7 @@ import RepostIcon from '@/components/RepostIcon';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import { SignedImage, SignedVideo } from '@/components/SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import { SkeletonBlock } from '@/components/Skeletons';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { cleanUsername, displayName } from '@/lib/types';
@@ -142,13 +143,7 @@ export default function StoryDmCard({
 
         {!loading && story && !expired && (
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-4 bg-gradient-to-b from-black/70 to-transparent p-2">
-            {story.author?.avatar_url ? (
-              <SignedImage src={story.author.avatar_url} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
-            ) : (
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/20 text-[10px] font-bold">
-                {(cleanUsername(story.author?.username).charAt(0) || 'A').toUpperCase()}
-              </span>
-            )}
+            <ProfileAvatar src={story.author?.avatar_url} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
             <UserIdentity
               name={authorLabel}
               username={story.author?.username}

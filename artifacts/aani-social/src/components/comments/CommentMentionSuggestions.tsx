@@ -1,9 +1,8 @@
 import React from 'react';
 
 import UserIdentity from '../UserIdentity';
-import { SignedImage } from '@/components/SignedMedia';
+import ProfileAvatar from '@/components/ProfileAvatar';
 import type { MentionCandidate } from './types';
-import { buildInitials } from './utils';
 import { displayName } from '../../lib/types';
 
 interface CommentMentionSuggestionsProps {
@@ -37,17 +36,7 @@ const CommentMentionSuggestions: React.FC<CommentMentionSuggestionsProps> = ({
             index === selectedIndex ? 'bg-zinc-800' : 'hover:bg-zinc-800/70'
           }`}
         >
-          {person.avatar_url ? (
-            <SignedImage
-              src={person.avatar_url}
-              alt=""
-              className="h-7 w-7 shrink-0 rounded-full object-cover"
-            />
-          ) : (
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-violet-600 text-[10px] font-bold text-white">
-              {buildInitials(displayName(person))}
-            </span>
-          )}
+          <ProfileAvatar src={person.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
 
           <UserIdentity
             name={displayName(person)}
