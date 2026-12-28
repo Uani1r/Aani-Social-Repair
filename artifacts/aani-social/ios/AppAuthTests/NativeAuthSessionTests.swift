@@ -145,6 +145,7 @@ final class NativeAuthSessionTests: XCTestCase {
     func testDeleteFailureDuringAccountSwitchNeverKeepsAccountATokenUsable() {
         let tokenA = login("user-a")
         queuePending("call-a")
+        let addsBeforeSwitch = keychain.addCalls
         keychain.deleteStatuses = [deleteFailure]
 
         store.setAuthSession(
@@ -159,7 +160,7 @@ final class NativeAuthSessionTests: XCTestCase {
         XCTAssertNil(store.consumePersistedAction())
         XCTAssertNil(defaults.stringArray(forKey: NativeAuthSessionStore.queueKey))
         XCTAssertEqual(clearedMemoryActions, 1)
-        XCTAssertEqual(keychain.addCalls, 0, "لا نضيف رمزاً جديداً قبل نجاح حذف القديم")
+        XCTAssertEqual(keychain.addCalls, addsBeforeSwitch, "لا نضيف رمزاً جديداً قبل نجاح حذف القديم")
     }
 
     func testAddFailureAfterLogoutLeavesNoUsableOldToken() {

@@ -217,10 +217,9 @@ test('iOS: جلسة صالحة ثم تسجيل خروج بقيمة null يمسح
   assert.match(setAuth, /if trimmed\.isEmpty \{\s*clearSession\(\)/);
   const clearSession = methodBody(iosAuth, 'func clearSession()');
   assert.match(clearSession, /deleteToken\(\)/);
-  for (const key of ['subjectKey', 'pendingActionKey', 'queueKey']) {
-    assert.match(clearSession, new RegExp(`removeObject\\(forKey:\\s*(Self\\.)?${key}\\)`));
-  }
-  assert.match(clearSession, /onClearPendingAction\(\)/);
+  assert.match(clearSession, /removeObject\(forKey: Self\.activeKey\)/);
+  assert.match(clearSession, /removeObject\(forKey: Self\.subjectKey\)/);
+  assert.match(clearSession, /clearPendingActions\(\)/);
 });
 
 test('iOS: تسجيل خروج بنص فارغ أو مسافات يسلك فرع trimmed.isEmpty نفسه', () => {
