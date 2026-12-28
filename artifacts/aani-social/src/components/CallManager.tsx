@@ -4,7 +4,7 @@ import { Camera, ChevronDown, Mic, MicOff, Phone, PhoneOff, RefreshCw, Video, Vi
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 
-import { supabase } from '@/lib/supabase';
+import { supabase, supabasePublicKey, supabaseUrl } from '@/lib/supabase';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -14,6 +14,45 @@ import {
   type CallPeer,
   type CallPeerProfile,
 } from '@/lib/callPeer';
+import {
+  CALL_RING_TIMEOUT_SECONDS,
+  callRingDeadline,
+  isIncomingCallUsable,
+  parseCallSession,
+  sessionBelongsToUser,
+  shouldPresentIncomingCall,
+  terminalStatusForSession,
+  type CallSessionRow,
+} from '@/lib/callSessions';
+import {
+  iceCandidateKey,
+  isValidIceCandidate,
+  parseStoredIceCandidates,
+  shouldApplyIceCandidateNow,
+} from '@/lib/callIce';
+import {
+  commitOutgoingCall,
+  performAcceptCallSession,
+  verifyCreatedCallSession,
+  type AcceptCallSessionResult,
+} from '@/lib/callFlow';
+import {
+  createCallAudioRouter,
+  createWebSpeakerRouter,
+  type CallAudioNativeBridge,
+  type CallAudioRouter,
+} from '@/lib/callAudioRoute';
+import { createNativeCallAudioBridge } from '@/lib/callAudioNative';
+import {
+  addNativeCallListener,
+  consumeNativeCallAction,
+  endNativeCall,
+  getNativePlatform,
+  readNativeVoipToken,
+  syncNativeAuthSession,
+  type NativeCallAction,
+} from '@/lib/nativeCallBridge';
+import { registerVoipTokenForNative } from '@/lib/pushNotifications';
 import { displayName, type Profile } from '@/lib/types';
 
 export const OPEN_CALL_PICKER_EVENT = 'aani:open-call-picker';
@@ -62,6 +101,8 @@ type CallUiState = {
   isInitiator: boolean;
   finalDurationSeconds: number | null;
   startedAt: number | null;
+  /** وقت انتهاء صلاحية رنين المكالمة الواردة (ms)؛ بعده لا تُقبل. */
+  ringExpiresAt: number | null;
 };
 
 type CallSignal = {
@@ -289,6 +330,9 @@ export default function CallManager({
   const [isMinimizedDragging, setIsMinimizedDragging] = useState(false);
   const [localPipPosition, setLocalPipPosition] = useState<{ left: number; top: number } | null>(null);
   const [minimizedPosition, setMinimizedPosition] = useState<{ left: number; top: number } | null>(null);
+  // مكالمة واردة تعرضها واجهة النظام (CallKit) وحدها: تبقى حالتها جاهزة للقبول
+  // لكن لا تُرسم واجهة داخل التطبيق فوق واجهة النظام (لا تكرار).
+  const [nativeHiddenCallId, setNativeHiddenCallId] = useState<string | null>(null);
   const callRef = useRef<CallUiState | null>(null);
   const contactRef = useRef<Profile | null>(contact);
   const externalContactRef = useRef<Profile | null>(contact);
@@ -302,6 +346,11 @@ export default function CallManager({
   const videoSenderRef = useRef<{ connection: RTCPeerConnection; sender: RTCRtpSender } | null>(null);
   const cameraToggleRef = useRef(false);
   const earlyCandidatesRef = useRef(new Map<string, RTCIceCandidateInit[]>());
+  const appliedCandidatesRef = useRef(new Map<string, Set<string>>());
+  const sessionReadyCallIdRef = useRef<string | null>(null);
+  const pendingLocalCandidatesRef = useRef(new Map<string, Array<{ candidate: RTCIceCandidateInit; renegotiate: boolean }>>());
+  const nativePresentedCallIdRef = useRef<string | null>(null);
+  const pendingAutoAcceptRef = useRef<string | null>(null);
   const renegotiatingCallRef = useRef<string | null>(null);
   const remoteRenegotiationReadyRef = useRef<string | null>(null);
   const ringtoneTimerRef = useRef<number | null>(null);
@@ -318,6 +367,7 @@ export default function CallManager({
   const previousPipTapRef = useRef<{ at: number; x: number; y: number } | null>(null);
   const skipMinimizedClickRef = useRef(false);
   const receiveSignalRef = useRef<(payload: unknown) => void>(() => undefined);
+  const applySessionRowRef = useRef<(rawRow: unknown) => void>(() => undefined);
 
   if (contact) externalContactRef.current = contact;
   contactRef.current = contact || externalContactRef.current;
@@ -350,16 +400,47 @@ export default function CallManager({
     }
   }, [revealVideoControls]);
 
-  const resetAudioOutput = useCallback(async () => {
-    const audioElement = remoteAudioRef.current as (HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> }) | null;
-    if (!audioElement) return;
-    audioElement.volume = 0.75;
-    if (typeof audioElement.setSinkId !== 'function') return;
-    try {
-      await audioElement.setSinkId('');
-    } catch {
-      // Keep the browser's default output when explicit routing is unavailable.
+  // مسار الصوت: يُطبَّق في النظام (AudioManager / AVAudioSession عبر Capacitor)
+  // وعند غيابه يُستخدم setSinkId وحده. لا يُعتمد مستوى صوت عنصر HTML بديلاً عن
+  // المسار، وحالة الزر لا تتغير إلا بعد تأكيد النظام.
+  const callAudioRouterRef = useRef<CallAudioRouter | null>(null);
+  const nativeAudioBridgeRef = useRef<Promise<CallAudioNativeBridge | null> | null>(null);
+  const speakerToggleRef = useRef(false);
+
+  const ensureCallAudioRouter = useCallback(async (): Promise<CallAudioRouter> => {
+    const currentRouter = callAudioRouterRef.current;
+    if (currentRouter) return currentRouter;
+    if (!nativeAudioBridgeRef.current) {
+      nativeAudioBridgeRef.current = createNativeCallAudioBridge().catch(() => null);
     }
+    const native = await nativeAudioBridgeRef.current;
+    if (callAudioRouterRef.current) return callAudioRouterRef.current;
+    const created = createCallAudioRouter({
+      native,
+      web: createWebSpeakerRouter(
+        () => remoteAudioRef.current as (HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> }) | null,
+        typeof navigator !== 'undefined' && navigator.mediaDevices?.enumerateDevices
+          ? () => navigator.mediaDevices.enumerateDevices()
+          : undefined,
+      ),
+      onError: error => console.warn('[calls] تعذر تحويل مخرج الصوت:', error),
+    });
+    callAudioRouterRef.current = created;
+    return created;
+  }, []);
+
+  const resetAudioOutput = useCallback(async () => {
+    // بدء المكالمة: السبيكر مغلق والمسار سماعة الأذن الداخلية.
+    const router = await ensureCallAudioRouter();
+    await router.start();
+  }, [ensureCallAudioRouter]);
+
+  /** تحرير موارد الصوت عند انتهاء المكالمة أو تدمير الواجهة. */
+  const releaseAudioRoute = useCallback(async () => {
+    const router = callAudioRouterRef.current;
+    speakerToggleRef.current = false;
+    if (!router) return;
+    await router.stop().catch(() => undefined);
   }, []);
 
   const stopRingtone = useCallback(() => {
@@ -445,8 +526,68 @@ export default function CallManager({
     });
   }, []);
 
+  /**
+   * خزن مرشح ICE على الخادم للمكالمة. قبل نجاح حفظ جلسة المكالمة تُحجز
+   * المرشحات محلياً ثم تُرسل فور تأكيد وجود الصف، فلا يضيع مرشح بسبب سباق
+   * إنشاء الجلسة. كل مرشح مرتبط بـcall_id ومن يُرسله، والمرسل هو من يضيفه.
+   */
+  const persistIceCandidate = useCallback((
+    callId: string,
+    candidate: RTCIceCandidateInit,
+    renegotiate: boolean,
+  ) => {
+    if (!callId || !isValidIceCandidate(candidate)) return;
+    if (sessionReadyCallIdRef.current !== callId) {
+      const queued = pendingLocalCandidatesRef.current.get(callId) || [];
+      const key = iceCandidateKey(candidate);
+      if (queued.length < 128 && !queued.some(item => iceCandidateKey(item.candidate) === key)) {
+        pendingLocalCandidatesRef.current.set(callId, [...queued, { candidate, renegotiate }]);
+      }
+      return;
+    }
+    void supabase.rpc('aani_add_call_ice_candidate', {
+      p_call_id: callId,
+      p_candidate: candidate,
+      p_renegotiate: renegotiate,
+    }).then(result => {
+      if (result.error) console.warn('[calls] تعذر حفظ مرشح اتصال على الخادم:', result.error.code || result.error.message);
+    }, error => {
+      console.warn('[calls] تعذر حفظ مرشح اتصال على الخادم:', error);
+    });
+  }, []);
+
+  const flushPendingLocalCandidates = useCallback((callId: string) => {
+    const queued = pendingLocalCandidatesRef.current.get(callId) || [];
+    pendingLocalCandidatesRef.current.delete(callId);
+    if (sessionReadyCallIdRef.current !== callId) return;
+    for (const item of queued) {
+      void supabase.rpc('aani_add_call_ice_candidate', {
+        p_call_id: callId,
+        p_candidate: item.candidate,
+        p_renegotiate: item.renegotiate,
+      }).then(() => undefined, () => undefined);
+    }
+  }, []);
+
   const sendSignal = useCallback(async (signal: OutgoingCallSignal) => {
     if (!signal.to || !signal.callId) throw new Error('بيانات المكالمة غير مكتملة.');
+    // حالة المكالمة على الخادم تُحدَّث مع الإشارة اللحظية: Broadcast قد يضيع
+    // (تطبيق مغلق/في الخلفية)، والسجل هو ما تستعيد منه الواجهة المكالمة.
+    if (signal.type === 'hangup') {
+      const reason = signal.reason || 'ended';
+      void supabase.rpc('aani_end_call_session', { p_call_id: signal.callId, p_reason: reason })
+        .then(() => undefined, () => undefined);
+    } else if (signal.type === 'decline-call') {
+      void supabase.rpc('aani_decline_call_session', { p_call_id: signal.callId })
+        .then(() => undefined, () => undefined);
+    } else if (signal.type === 'busy-call') {
+      void supabase.rpc('aani_end_call_session', { p_call_id: signal.callId, p_reason: 'busy' })
+        .then(() => undefined, () => undefined);
+    } else if (signal.type === 'ice-candidate' && signal.candidate) {
+      // حفظ الخادم للمرشح مسار موثوق مستقل عن Broadcast: يعيده المستلم عند
+      // القبول إذا كان تطبيقه مغلقاً وقت إرسال المرشحات.
+      persistIceCandidate(signal.callId, signal.candidate, signal.renegotiate === true);
+    }
     const channel = await getOutboundChannel(signal.to);
     const result = await channel.send({
       type: 'broadcast',
@@ -454,12 +595,16 @@ export default function CallManager({
       payload: { ...signal, from: currentUserId },
     });
     if (result !== 'ok') throw new Error('تعذر إرسال إشارة المكالمة.');
-  }, [currentUserId, getOutboundChannel]);
+  }, [currentUserId, getOutboundChannel, persistIceCandidate]);
 
   const finishCall = useCallback((reason = 'ended', notifyPeer = true) => {
     const activeCall = callRef.current;
     if (!activeCall) return;
     stopRingtone();
+    // تحرير موارد الصوت (Audio Focus/جلسة الصوت) فلا يتسرب مسار مكالمة لاحقة.
+    void releaseAudioRoute();
+    // إغلاق إشعار/واجهة النظام (CallKit أو إشعار Android) للمكالمة المنتهية.
+    void endNativeCall(activeCall.callId);
     if (dismissTimerRef.current !== null) window.clearTimeout(dismissTimerRef.current);
     dismissTimerRef.current = null;
     setActiveCall(null);
@@ -479,6 +624,12 @@ export default function CallManager({
     localStreamRef.current = null;
     stream?.getTracks().forEach(track => track.stop());
     earlyCandidatesRef.current.delete(activeCall.callId);
+    appliedCandidatesRef.current.delete(activeCall.callId);
+    pendingLocalCandidatesRef.current.delete(activeCall.callId);
+    if (sessionReadyCallIdRef.current === activeCall.callId) sessionReadyCallIdRef.current = null;
+    if (nativePresentedCallIdRef.current === activeCall.callId) nativePresentedCallIdRef.current = null;
+    if (pendingAutoAcceptRef.current === activeCall.callId) pendingAutoAcceptRef.current = null;
+    setNativeHiddenCallId(current => (current === activeCall.callId ? null : current));
     if (renegotiatingCallRef.current === activeCall.callId) renegotiatingCallRef.current = null;
     if (remoteRenegotiationReadyRef.current === activeCall.callId) remoteRenegotiationReadyRef.current = null;
     if (notifyPeer) {
@@ -488,13 +639,15 @@ export default function CallManager({
     } else {
       closeOutboundChannels();
     }
-  }, [closeOutboundChannels, sendSignal, setActiveCall, stopRingtone]);
+  }, [closeOutboundChannels, releaseAudioRoute, sendSignal, setActiveCall, stopRingtone]);
 
   const showTerminalStatus = useCallback((callId: string, status: CallTerminalStatus, notifyPeer = true) => {
     const activeCall = callRef.current;
     if (!activeCall || activeCall.callId !== callId || activeCall.terminalStatus || activeCall.dismissing) return;
     setIsMinimized(false);
     stopRingtone();
+    void releaseAudioRoute();
+    void endNativeCall(callId);
     if (dismissTimerRef.current !== null) window.clearTimeout(dismissTimerRef.current);
     if (status === 'no-answer' || (status === 'ended' && notifyPeer)) {
       void sendSignal({ type: 'hangup', callId, to: activeCall.peer.id, reason: status === 'no-answer' ? 'no-answer' : 'ended' })
@@ -551,19 +704,93 @@ export default function CallManager({
         }));
       }, status === 'ended' ? 650 : 600);
     }, status === 'ended' ? 1500 : 2000);
-  }, [finishCall, sendSignal, setActiveCall, stopRingtone]);
+  }, [finishCall, sendSignal, setActiveCall, stopRingtone, releaseAudioRoute]);
 
   const flushEarlyCandidates = useCallback(async (callId: string, connection: RTCPeerConnection) => {
     const candidates = earlyCandidatesRef.current.get(callId) || [];
     earlyCandidatesRef.current.delete(callId);
+    const applied = appliedCandidatesRef.current.get(callId) || new Set<string>();
     for (const candidate of candidates) {
+      const key = iceCandidateKey(candidate);
+      if (!key || applied.has(key)) continue;
       try {
         await connection.addIceCandidate(candidate);
+        applied.add(key);
       } catch (error) {
         console.warn('[calls] تعذر إضافة مرشح اتصال مبكر:', error);
       }
     }
+    appliedCandidatesRef.current.set(callId, applied);
   }, []);
+
+  /**
+   * تطبيق مرشح بعيد واحد على اتصال المكالمة الصحيحة فقط: لا يُطبَّق مرشح
+   * مكالمة أخرى ولا من طرف آخر، ولا يُكرر مرة ثانية، ومرشح إعادة التفاوض
+   * ينتظر جولة التفاوض الجديدة.
+   */
+  const applyRemoteIceCandidate = useCallback(async (
+    callId: string,
+    remoteUserId: string,
+    candidate: RTCIceCandidateInit,
+    renegotiate: boolean,
+    connectionOverride?: RTCPeerConnection | null,
+  ) => {
+    if (!isValidIceCandidate(candidate)) return;
+    const active = callRef.current;
+    if (!active || active.callId !== callId || active.peer.id !== remoteUserId || active.terminalStatus) return;
+    const connection = connectionOverride ?? peerConnectionRef.current;
+    if (!connection || (connectionOverride && peerConnectionRef.current && peerConnectionRef.current !== connection)) return;
+    const key = iceCandidateKey(candidate);
+    if (!key) return;
+    const applied = appliedCandidatesRef.current.get(callId) || new Set<string>();
+    if (applied.has(key)) return;
+    const ready = remoteRenegotiationReadyRef.current === callId;
+    if (shouldApplyIceCandidateNow({
+      hasRemoteDescription: Boolean(connection.remoteDescription),
+      renegotiate,
+      renegotiationReady: ready,
+    })) {
+      try {
+        await connection.addIceCandidate(candidate);
+        applied.add(key);
+        appliedCandidatesRef.current.set(callId, applied);
+      } catch (error) {
+        console.warn('[calls] تعذر إضافة مرشح اتصال:', error);
+      }
+      return;
+    }
+    const pending = earlyCandidatesRef.current.get(callId) || [];
+    if (pending.length < 128 && !pending.some(item => iceCandidateKey(item) === key)) {
+      earlyCandidatesRef.current.set(callId, [...pending, candidate]);
+    }
+  }, []);
+
+  /**
+   * جلب مرشحات الطرف الآخر المحفوظة على الخادم لمكالمة بعينها وتطبيقها:
+   * هذا ما يعيد المرشحات التي أُرسلت أثناء إغلاق التطبيق ثم فُتح وقُبلت المكالمة.
+   */
+  const applyStoredRemoteCandidates = useCallback(async (
+    callId: string,
+    remoteUserId: string,
+    connection: RTCPeerConnection,
+  ): Promise<void> => {
+    try {
+      const { data, error } = await supabase.rpc('aani_list_call_ice_candidates', { p_call_id: callId });
+      if (error) {
+        console.warn('[calls] تعذر قراءة مرشحات المكالمة من الخادم:', error.code || error.message);
+        return;
+      }
+      const rows = Array.isArray(data) ? data : data ? [data] : [];
+      const candidates = parseStoredIceCandidates(rows, { callId, remoteUserId });
+      for (const item of candidates) {
+        if (peerConnectionRef.current && peerConnectionRef.current !== connection) return;
+        if (callRef.current?.callId !== callId) return;
+        await applyRemoteIceCandidate(callId, remoteUserId, item.candidate, item.renegotiate, connection);
+      }
+    } catch (error) {
+      console.warn('[calls] تعذر قراءة مرشحات المكالمة من الخادم:', error);
+    }
+  }, [applyRemoteIceCandidate]);
 
   const createPeerConnection = useCallback((callId: string, peer: CallPeer): RTCPeerConnection => {
     peerConnectionRef.current?.close();
@@ -640,6 +867,242 @@ export default function CallManager({
     }
   }, []);
 
+  /**
+   * حفظ جلسة المكالمة الصادرة على الخادم (offer + الحالة ringing)، والتحقق من
+   * السجل العائد فعلاً: لا نجاح بلا صف صحيح مطابق لهذه المكالمة والمستلم.
+   * المتصل ينتظر هذه النتيجة قبل إرسال أي إشعار أو إشارة عرض، فلا يوجد call_id
+   * بلا جلسة يمكن استعادتها.
+   */
+  const createCallSessionOnServer = useCallback(async (
+    callId: string,
+    recipientId: string,
+    mode: CallMode,
+    offer: RTCSessionDescriptionInit,
+  ): Promise<CallSessionRow | null> => {
+    const profile = currentProfileRef.current;
+    try {
+      const { data, error } = await supabase.rpc('aani_create_call_session', {
+        p_call_id: callId,
+        p_recipient_id: recipientId,
+        p_mode: mode,
+        p_offer: { type: 'offer', sdp: offer.sdp || '' },
+        p_caller_name: profile ? displayName(profile) : null,
+        p_caller_username: profile?.username || null,
+        p_caller_avatar_url: profile?.avatar_url || null,
+      });
+      if (error) {
+        console.warn('[calls] تعذر حفظ جلسة المكالمة على الخادم:', error.code || error.message);
+        return null;
+      }
+      const session = verifyCreatedCallSession(data, { callId, callerId: currentUserId, recipientId, mode });
+      if (!session) {
+        console.warn('[calls] جلسة المكالمة المحفوظة ناقصة أو غير مطابقة.');
+        return null;
+      }
+      return session;
+    } catch (error) {
+      console.warn('[calls] تعذر حفظ جلسة المكالمة على الخادم:', error);
+      return null;
+    }
+  }, [currentUserId]);
+
+  /**
+   * قبول المكالمة على الخادم مع الإجابة: يمنع قبول مكالمة منتهية أو مرفوضة.
+   * النتيجة صريحة: نجاح بصف، أو رفض بسبب معروف (غير موجود/غير مصرح/شبكة/صف
+   * غير صالح). null لم يعد نجاحاً.
+   */
+  const acceptCallSessionOnServer = useCallback(async (
+    callId: string,
+    answer: RTCSessionDescriptionInit,
+  ): Promise<AcceptCallSessionResult> => {
+    const outcome = await performAcceptCallSession(
+      async params => {
+        const result = await supabase.rpc('aani_accept_call_session', params);
+        return { data: result.data, error: result.error };
+      },
+      callId,
+      answer,
+    );
+    if (!outcome.ok) {
+      console.warn('[calls] تعذر قبول جلسة المكالمة على الخادم:', outcome.reason);
+    }
+    return outcome;
+  }, []);
+
+  /**
+   * عرض واجهة المكالمة الواردة من صف الجلسة الخادمي (offer محفوظ): يُستدعى عند
+   * وصول تغيير Realtime للسجل، أو عند استعادة المكالمة بعد تشغيل التطبيق، أو
+   * عند الضغط على إشعار المكالمة. لا يعرض واجهة ثانية للمكالمة نفسها.
+   */
+  const presentIncomingSession = useCallback(async (session: CallSessionRow): Promise<boolean> => {
+    const existing = callRef.current;
+    if (existing && existing.callId === session.call_id) return true;
+    if (!shouldPresentIncomingCall(session, existing?.callId ?? null, currentUserId, Date.now())) return false;
+    if (existing) {
+      // مشغول بمكالمة أخرى: تُغلق هذه على الخادم بوصف busy.
+      void supabase.rpc('aani_end_call_session', { p_call_id: session.call_id, p_reason: 'busy' })
+        .then(() => undefined, () => undefined);
+      return false;
+    }
+    const profile = await fetchCallPeerProfile(session.caller_id);
+    const latest = callRef.current;
+    if (latest) return latest.callId === session.call_id;
+    if (!isIncomingCallUsable(session, currentUserId, Date.now())) return false;
+    const peer = resolveIncomingCallPeer({
+      from: session.caller_id,
+      name: session.caller_name ?? undefined,
+      username: session.caller_username ?? undefined,
+      avatarUrl: session.caller_avatar_url,
+    }, profile);
+    setPickerOpen(false);
+    setIsMinimized(false);
+    setMinimizedPosition(null);
+    setLocalPipPosition(null);
+    setLocalPipExpanded(false);
+    cameraFacingModeRef.current = 'user';
+    if (nativePresentedCallIdRef.current === session.call_id) setNativeHiddenCallId(session.call_id);
+    setActiveCall({
+      callId: session.call_id,
+      phase: 'incoming',
+      mode: session.mode,
+      peer,
+      offer: session.offer ? { type: 'offer', sdp: session.offer.sdp } : null,
+      localStream: null,
+      remoteStream: null,
+      muted: false,
+      cameraOff: session.mode === 'audio',
+      speakerOn: false,
+      ringing: false,
+      accepting: false,
+      dismissing: false,
+      terminalStatus: null,
+      accepted: false,
+      isInitiator: false,
+      finalDurationSeconds: null,
+      startedAt: null,
+      ringExpiresAt: callRingDeadline(session),
+    });
+    startRingtone();
+    // دليل وصول الرنين إلى الخادم فقط: لا يعني أن المستخدم أجاب.
+    void supabase.rpc('aani_ringing_ack_call_session', { p_call_id: session.call_id })
+      .then(() => undefined, () => undefined);
+    return true;
+  }, [currentUserId, fetchCallPeerProfile, setActiveCall, startRingtone]);
+
+  /**
+   * استعادة المكالمة من الخادم: عند تشغيل التطبيق من جديد أو العودة من
+   * الخلفية أو الضغط على إشعار مكالمة. الرنين النشط يعيد واجهة القبول،
+   * والمقبولة تعيد واجهة المكالمة الجارية.
+   */
+  const recoverActiveCall = useCallback(async (preferredCallId?: string): Promise<boolean> => {
+    let raw: unknown[] = [];
+    try {
+      const { data, error } = await supabase.rpc('aani_get_active_call_session');
+      if (error) {
+        console.warn('[calls] تعذر قراءة جلسات المكالمات النشطة:', error.code || error.message);
+        return false;
+      }
+      raw = Array.isArray(data) ? data : data ? [data] : [];
+    } catch (error) {
+      console.warn('[calls] تعذر قراءة جلسات المكالمات النشطة:', error);
+      return false;
+    }
+    const sessions = raw
+      .map(parseCallSession)
+      .filter((session): session is CallSessionRow => Boolean(session) && sessionBelongsToUser(session, currentUserId));
+    const target = preferredCallId
+      ? sessions.find(session => session.call_id === preferredCallId)
+      : sessions[0];
+    if (!target) return false;
+
+    if (target.recipient_id === currentUserId) {
+      if (isIncomingCallUsable(target, currentUserId, Date.now())) {
+        return presentIncomingSession(target);
+      }
+      return false;
+    }
+
+    // المتصل: مكالمة مقبولة بلا واجهة معروضة (أُعيد تشغيل التطبيق في أثنائها).
+    if (target.caller_id === currentUserId && target.status === 'accepted' && !callRef.current) {
+      const profile = await fetchCallPeerProfile(target.recipient_id);
+      if (callRef.current) return true;
+      const peer = makeCallPeerFromProfile({ ...(profile ?? {}), id: target.recipient_id });
+      const acceptedAt = target.accepted_at ? Date.parse(target.accepted_at) : NaN;
+      setActiveCall({
+        callId: target.call_id,
+        phase: 'active',
+        mode: target.mode,
+        peer,
+        offer: null,
+        localStream: null,
+        remoteStream: null,
+        muted: false,
+        cameraOff: target.mode === 'audio',
+        speakerOn: false,
+        ringing: false,
+        accepting: false,
+        dismissing: false,
+        terminalStatus: null,
+        accepted: true,
+        isInitiator: true,
+        finalDurationSeconds: null,
+        startedAt: Number.isFinite(acceptedAt) ? acceptedAt : Date.now(),
+        ringExpiresAt: null,
+      });
+      await resetAudioOutput();
+      return true;
+    }
+    return false;
+  }, [currentUserId, fetchCallPeerProfile, presentIncomingSession, resetAudioOutput, setActiveCall]);
+
+  /**
+   * تطبيق صف جلسة قادم من Realtime (أو من قراءة الخادم): عرض الوارد، وإكمال
+   * الإجابة الفائتة للمتصل، وإغلاق الواجهة عند انتهاء المكالمة على الخادم.
+   */
+  const applySessionRow = useCallback((rawRow: unknown) => {
+    const session = parseCallSession(rawRow);
+    if (!session || !sessionBelongsToUser(session, currentUserId)) return;
+
+    if (session.status === 'ringing') {
+      if (session.recipient_id === currentUserId) void presentIncomingSession(session);
+      return;
+    }
+
+    const activeCall = callRef.current;
+    if (!activeCall || activeCall.callId !== session.call_id || activeCall.terminalStatus) return;
+
+    if (session.status === 'accepted') {
+      if (session.caller_id === currentUserId && session.answer && !activeCall.accepted) {
+        // الإجابة وصلت عبر السجل بعد أن فاتت إشارة Broadcast: تُطبَّق كإشارة answer.
+        receiveSignalRef.current({
+          type: 'answer',
+          callId: session.call_id,
+          from: session.recipient_id,
+          to: currentUserId,
+          description: { type: 'answer', sdp: session.answer.sdp },
+        });
+      }
+      return;
+    }
+
+    const terminal = terminalStatusForSession(session);
+    if (!terminal) return;
+    if (terminal === 'declined' || terminal === 'busy') {
+      if (activeCall.phase === 'outgoing') showTerminalStatus(session.call_id, terminal, false);
+      else finishCall(session.ended_reason || session.status, false);
+      return;
+    }
+    if (terminal === 'no-answer') {
+      showTerminalStatus(session.call_id, 'no-answer', false);
+      return;
+    }
+    if (activeCall.phase === 'active' || activeCall.accepted) {
+      showTerminalStatus(session.call_id, 'ended', false);
+    } else {
+      finishCall(session.ended_reason || 'ended', false);
+    }
+  }, [currentUserId, finishCall, presentIncomingSession, showTerminalStatus]);
+
   const receiveSignal = useCallback(async (payload: unknown) => {
     if (!isCallSignal(payload) || payload.to !== currentUserId || payload.from === currentUserId) return;
     const activeCall = callRef.current;
@@ -661,6 +1124,7 @@ export default function CallManager({
           await connection.setRemoteDescription(payload.description);
           remoteRenegotiationReadyRef.current = payload.callId;
           await flushEarlyCandidates(payload.callId, connection);
+          await applyStoredRemoteCandidates(payload.callId, payload.from, connection);
           const answer = await connection.createAnswer();
           await connection.setLocalDescription(answer);
           const localDescription = connection.localDescription;
@@ -714,6 +1178,7 @@ export default function CallManager({
         isInitiator: false,
         finalDurationSeconds: null,
         startedAt: null,
+        ringExpiresAt: Date.now() + CALL_RING_TIMEOUT_SECONDS * 1000,
       };
       setIsMinimized(false);
       setMinimizedPosition(null);
@@ -736,19 +1201,8 @@ export default function CallManager({
 
     if (payload.type === 'ice-candidate') {
       if (!payload.candidate) return;
-      if (activeCall && (activeCall.callId !== payload.callId || activeCall.peer.id !== payload.from)) return;
-      const connection = activeCall?.callId === payload.callId ? peerConnectionRef.current : null;
-      const waitingForRenegotiation = payload.renegotiate === true && remoteRenegotiationReadyRef.current !== payload.callId;
-      if (connection?.remoteDescription && !waitingForRenegotiation) {
-        try {
-          await connection.addIceCandidate(payload.candidate);
-        } catch (error) {
-          console.warn('[calls] تعذر إضافة مرشح اتصال:', error);
-        }
-      } else {
-        const pending = earlyCandidatesRef.current.get(payload.callId) || [];
-        if (pending.length < 64) earlyCandidatesRef.current.set(payload.callId, [...pending, payload.candidate]);
-      }
+      if (!activeCall || activeCall.callId !== payload.callId || activeCall.peer.id !== payload.from) return;
+      await applyRemoteIceCandidate(payload.callId, payload.from, payload.candidate, payload.renegotiate === true);
       return;
     }
 
@@ -790,6 +1244,7 @@ export default function CallManager({
         await connection.setRemoteDescription(payload.description);
         if (isRenegotiationAnswer) remoteRenegotiationReadyRef.current = payload.callId;
         await flushEarlyCandidates(payload.callId, connection);
+        await applyStoredRemoteCandidates(payload.callId, payload.from, connection);
       } catch (error) {
         console.error('[calls] تعذر تطبيق إجابة المكالمة:', error);
         toast.error('تعذر إنشاء الاتصال. حاول مرة أخرى.');
@@ -798,9 +1253,10 @@ export default function CallManager({
       return;
     }
 
-  }, [currentUserId, fetchCallPeerProfile, finishCall, flushEarlyCandidates, sendSignal, setActiveCall, showTerminalStatus, startRingtone]);
+  }, [applyRemoteIceCandidate, applyStoredRemoteCandidates, currentUserId, fetchCallPeerProfile, finishCall, flushEarlyCandidates, sendSignal, setActiveCall, showTerminalStatus, startRingtone]);
 
   receiveSignalRef.current = payload => { void receiveSignal(payload); };
+  applySessionRowRef.current = rawRow => { applySessionRow(rawRow); };
 
   useEffect(() => {
     inboxReadyRef.current = false;
@@ -818,6 +1274,58 @@ export default function CallManager({
       void supabase.removeChannel(channel);
     };
   }, [currentUserId]);
+
+  // اشتراك Realtime في سجل جلسات المكالمات: إشارة إضافية فوق Broadcast،
+  // ومسار استعادة المكالمة الواردة التي فاتت إشارتها اللحظية.
+  useEffect(() => {
+    if (!currentUserId) return undefined;
+    const channel = supabase
+      .channel(`aani-call-sessions-${currentUserId}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'call_sessions',
+        filter: `recipient_id=eq.${currentUserId}`,
+      }, payload => { applySessionRowRef.current((payload as { new?: unknown }).new); })
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'call_sessions',
+        filter: `caller_id=eq.${currentUserId}`,
+      }, payload => { applySessionRowRef.current((payload as { new?: unknown }).new); })
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUserId]);
+
+  // استعادة المكالمة: عند تشغيل التطبيق من جديد، وعند العودة من الخلفية.
+  useEffect(() => {
+    if (!currentUserId) return undefined;
+    void recoverActiveCall();
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void recoverActiveCall();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [currentUserId, recoverActiveCall]);
+
+  // انتهاء صلاحية رنين المكالمة الواردة: تُغلق الواجهة وتُنهى الجلسة على
+  // الخادم، فلا تبقى واجهة قبول لمكالمة لم تعد صالحة.
+  useEffect(() => {
+    const expiresAt = callState?.ringExpiresAt ?? null;
+    if (!callState || callState.phase !== 'incoming' || !expiresAt || callState.terminalStatus || callState.accepting) return undefined;
+    const callId = callState.callId;
+    const delay = Math.max(0, expiresAt - Date.now());
+    const timerId = window.setTimeout(() => {
+      const active = callRef.current;
+      if (!active || active.callId !== callId || active.phase !== 'incoming' || active.terminalStatus || active.accepting) return;
+      showTerminalStatus(callId, 'no-answer', false);
+    }, delay);
+    return () => window.clearTimeout(timerId);
+  }, [callState, showTerminalStatus]);
 
   const waitForInbox = useCallback(async () => {
     const deadline = Date.now() + 6000;
@@ -875,6 +1383,7 @@ export default function CallManager({
       isInitiator: true,
       finalDurationSeconds: null,
       startedAt: null,
+      ringExpiresAt: null,
     });
 
     let acquiredStream: MediaStream | null = null;
@@ -912,31 +1421,57 @@ export default function CallManager({
       if (!localDescription) throw new Error('تعذر إنشاء عرض المكالمة.');
       const activeCall = callRef.current;
       if (activeCall?.callId === callId) setActiveCall({ ...activeCall, localStream: acquiredStream, offer: localDescription.toJSON() });
-      const callerProfile = currentProfileRef.current;
-      await sendSignal({
-        type: 'offer',
-        callId,
-        to: peer.id,
-        mode,
-        description: localDescription.toJSON(),
-        name: callerProfile ? displayName(callerProfile) : '',
-        username: callerProfile?.username || '',
-        avatarUrl: callerProfile?.avatar_url || null,
-      });
-      void (async () => {
-        try {
-          const { error } = await supabase.from('notifications').insert({
-            user_id: peer.id,
-            actor_id: currentUserId,
-            type: 'call',
-            content: mode === 'video' ? 'مكالمة فيديو واردة' : 'مكالمة صوتية واردة',
-            reference_id: callId,
+      // حفظ الجلسة على الخادم مع نص العرض (offer) وانتظار تأكيد الصف: لا إشارة
+      // عرض ولا إشعار مكالمة قبل وجود جلسة خادمية يمكن استعادتها برقم call_id.
+      const notificationPayload = {
+        user_id: peer.id,
+        actor_id: currentUserId,
+        type: 'call',
+        content: mode === 'video' ? 'مكالمة فيديو واردة' : 'مكالمة صوتية واردة',
+        reference_id: callId,
+      };
+      const committed = await commitOutgoingCall({
+        createSession: async () => {
+          const created = await createCallSessionOnServer(callId, peer.id, mode, localDescription.toJSON());
+          if (created) {
+            sessionReadyCallIdRef.current = callId;
+            flushPendingLocalCandidates(callId);
+          }
+          return created;
+        },
+        isActive: () => callRef.current?.callId === callId,
+        sendOffer: async () => {
+          const callerProfile = currentProfileRef.current;
+          await sendSignal({
+            type: 'offer',
+            callId,
+            to: peer.id,
+            mode,
+            description: localDescription.toJSON(),
+            name: callerProfile ? displayName(callerProfile) : '',
+            username: callerProfile?.username || '',
+            avatarUrl: callerProfile?.avatar_url || null,
           });
-          if (error) console.warn('[calls] تعذر إنشاء إشعار المكالمة:', error);
-        } catch (error) {
-          console.warn('[calls] تعذر إنشاء إشعار المكالمة:', error);
-        }
-      })();
+        },
+        sendNotification: async () => {
+          try {
+            const { error } = await supabase.from('notifications').insert(notificationPayload);
+            if (error) console.warn('[calls] تعذر إنشاء إشعار المكالمة:', error);
+          } catch (error) {
+            console.warn('[calls] تعذر إنشاء إشعار المكالمة:', error);
+          }
+        },
+        onSessionFailed: () => {
+          toast.error('تعذر حفظ جلسة المكالمة على الخادم. تحقق من الاتصال ثم حاول مرة أخرى.');
+          finishCall('setup-failed', false);
+        },
+        onCancelled: () => {
+          connection.close();
+          acquiredStream?.getTracks().forEach(track => track.stop());
+          if (localStreamRef.current === acquiredStream) localStreamRef.current = null;
+        },
+      });
+      if (!committed) return;
     } catch (error) {
       acquiredStream?.getTracks().forEach(track => track.stop());
       if (localStreamRef.current === acquiredStream) localStreamRef.current = null;
@@ -951,14 +1486,31 @@ export default function CallManager({
       }
       if (callRef.current?.callId === callId) finishCall('setup-failed', false);
     }
-  }, [createPeerConnection, finishCall, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, waitForInbox]);
+  }, [createCallSessionOnServer, createPeerConnection, currentUserId, finishCall, flushPendingLocalCandidates, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, waitForInbox]);
 
   const acceptCall = useCallback(async () => {
     const incomingCall = callRef.current;
     if (!incomingCall || incomingCall.phase !== 'incoming' || !incomingCall.offer || incomingCall.accepting || incomingCall.dismissing) return;
     stopRingtone();
+    setNativeHiddenCallId(null);
     setActiveCall({ ...incomingCall, accepting: true });
     let acquiredStream: MediaStream | null = null;
+    let connection: RTCPeerConnection | null = null;
+    /** إيقاف الاتصال الذي جرى إنشاؤه وتنظيف الميكروفون والكاميرا ومسار الصوت. */
+    const cleanupTransport = () => {
+      if (connection) {
+        connection.ontrack = null;
+        connection.onicecandidate = null;
+        connection.onconnectionstatechange = null;
+        connection.close();
+      }
+      if (peerConnectionRef.current === connection) peerConnectionRef.current = null;
+      videoSenderRef.current = null;
+      remoteStreamRef.current = null;
+      acquiredStream?.getTracks().forEach(track => track.stop());
+      if (localStreamRef.current === acquiredStream) localStreamRef.current = null;
+      void releaseAudioRoute();
+    };
     try {
       acquiredStream = await requestLocalMedia(incomingCall.mode);
       if (callRef.current?.callId !== incomingCall.callId) {
@@ -967,22 +1519,63 @@ export default function CallManager({
       }
       await resetAudioOutput();
       localStreamRef.current = acquiredStream;
-      const connection = createPeerConnection(incomingCall.callId, incomingCall.peer);
+      connection = createPeerConnection(incomingCall.callId, incomingCall.peer);
       acquiredStream.getTracks().forEach(track => {
-        const sender = connection.addTrack(track, acquiredStream as MediaStream);
-        if (track.kind === 'video') videoSenderRef.current = { connection, sender };
+        const sender = connection!.addTrack(track, acquiredStream as MediaStream);
+        if (track.kind === 'video') videoSenderRef.current = { connection: connection!, sender };
       });
       await connection.setRemoteDescription(incomingCall.offer);
       await flushEarlyCandidates(incomingCall.callId, connection);
+      // مرشحات المتصل المحفوظة على الخادم: تعيد ما أُرسل أثناء إغلاق تطبيقك.
+      await applyStoredRemoteCandidates(incomingCall.callId, incomingCall.peer.id, connection);
       const answer = await connection.createAnswer();
       await connection.setLocalDescription(answer);
       if (callRef.current?.callId !== incomingCall.callId) {
-        connection.close();
-        acquiredStream.getTracks().forEach(track => track.stop());
+        cleanupTransport();
         return;
       }
       const localDescription = connection.localDescription;
       if (!localDescription) throw new Error('تعذر إنشاء إجابة المكالمة.');
+      // القبول يُثبَّت على الخادم مع الإجابة: مكالمة انتهت صلاحيتها أو رُفضت
+      // أو أُنهيت لا تُقبل، ولا يستطيع مستخدم غير المستلم قبولها. لا إجابة تُرسل
+      // ولا تُعلن حالة قبول قبل نجاح الخادم.
+      const outcome = await acceptCallSessionOnServer(incomingCall.callId, localDescription.toJSON());
+      if (!outcome.ok) {
+        cleanupTransport();
+        if (callRef.current?.callId === incomingCall.callId) {
+          if (outcome.reason === 'not_found') {
+            toast.error('انتهت المكالمة أو لم تعد موجودة.');
+            finishCall('not-found', false);
+          } else if (outcome.reason === 'unauthorized') {
+            toast.error('لا تملك صلاحية قبول هذه المكالمة.');
+            finishCall('unauthorized', false);
+          } else {
+            toast.error('تعذر قبول المكالمة على الخادم. تحقق من الاتصال ثم حاول مرة أخرى.');
+            finishCall('accept-failed', false);
+          }
+        }
+        return;
+      }
+      if (outcome.session.status !== 'accepted') {
+        cleanupTransport();
+        if (callRef.current?.callId === incomingCall.callId) {
+          const terminal = outcome.session.status === 'declined'
+            ? 'declined'
+            : outcome.session.status === 'busy'
+              ? 'busy'
+              : terminalStatusForSession(outcome.session) || 'no-answer';
+          showTerminalStatus(incomingCall.callId, terminal, false);
+        }
+        return;
+      }
+      if (callRef.current?.callId !== incomingCall.callId) {
+        cleanupTransport();
+        return;
+      }
+      // الخادم قبل المكالمة: المرشحات التي جمعها الطرف الآخر تُحفظ الآن لتنضم
+      // إلى جولة الاتصال الجديدة.
+      sessionReadyCallIdRef.current = incomingCall.callId;
+      flushPendingLocalCandidates(incomingCall.callId);
       const currentCall = callRef.current;
       if (currentCall?.callId === incomingCall.callId) {
         setActiveCall({ ...currentCall, phase: 'incoming', accepting: true, localStream: acquiredStream, offer: null });
@@ -994,8 +1587,7 @@ export default function CallManager({
         description: localDescription.toJSON(),
       });
     } catch (error) {
-      acquiredStream?.getTracks().forEach(track => track.stop());
-      if (localStreamRef.current === acquiredStream) localStreamRef.current = null;
+      cleanupTransport();
       const permissionError = error instanceof Error && /NotAllowedError|PermissionDeniedError|SecurityError|Permission denied|MEDIA_ACCESS_UNAVAILABLE/i.test(`${error.name} ${error.message}`);
       if (permissionError) {
         toast.error('يرجى السماح بالوصول إلى الميكروفون أو الكاميرا من إعدادات المتصفح لقبول المكالمة.');
@@ -1003,9 +1595,9 @@ export default function CallManager({
         console.error('[calls] تعذر قبول المكالمة:', error);
         toast.error('تعذر قبول المكالمة. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى.');
       }
-      if (callRef.current?.callId === incomingCall.callId) finishCall('permission-denied');
+      if (callRef.current?.callId === incomingCall.callId) finishCall(permissionError ? 'permission-denied' : 'accept-failed');
     }
-  }, [createPeerConnection, finishCall, flushEarlyCandidates, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, stopRingtone]);
+  }, [acceptCallSessionOnServer, applyStoredRemoteCandidates, createPeerConnection, finishCall, flushEarlyCandidates, flushPendingLocalCandidates, releaseAudioRoute, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, showTerminalStatus, stopRingtone]);
 
   const rejectOrEndCall = useCallback((reason = 'declined') => {
     const activeCall = callRef.current;
@@ -1207,30 +1799,32 @@ export default function CallManager({
 
   const toggleSpeaker = useCallback(async () => {
     const activeCall = callRef.current;
-    const audioElement = remoteAudioRef.current as (HTMLAudioElement & { setSinkId?: (sinkId: string) => Promise<void> }) | null;
-    if (!activeCall || activeCall.dismissing) return;
-    const nextSpeakerOn = !activeCall.speakerOn;
-
-    if (audioElement) {
-      audioElement.volume = nextSpeakerOn ? 1 : 0.75;
-      if (typeof audioElement.setSinkId === 'function') {
-        try {
-          let sinkId = '';
-          if (nextSpeakerOn && navigator.mediaDevices?.enumerateDevices) {
-            const outputs = await navigator.mediaDevices.enumerateDevices();
-            const speaker = outputs.find(device => device.kind === 'audiooutput' && /(speaker|loudspeaker|مكبر|السماعة الخارجية)/i.test(device.label));
-            if (speaker) sinkId = speaker.deviceId;
-          }
-          await audioElement.setSinkId(sinkId);
-        } catch {
-          // Fall back to the element's volume control and the browser's default route.
-        }
+    if (!activeCall || activeCall.dismissing || activeCall.terminalStatus) return;
+    // ضغط متكرر أثناء التحويل: يُهمل حتى ينتهي التحويل الجاري.
+    if (speakerToggleRef.current) return;
+    speakerToggleRef.current = true;
+    try {
+      const router = await ensureCallAudioRouter();
+      // لا تتغير الحالة إلا بعد نجاح التحويل الفعلي في النظام.
+      const nextRoute = await router.toggle();
+      if (!nextRoute) {
+        toast.error('تعذر تحويل مخرج الصوت. تحقق من إعدادات الصوت ثم حاول مرة أخرى.');
+        return;
       }
+      const currentCall = callRef.current;
+      if (currentCall?.callId === activeCall.callId && !currentCall.terminalStatus) {
+        setActiveCall({ ...currentCall, speakerOn: nextRoute === 'speaker' });
+        return;
+      }
+      // انتهت المكالمة أثناء التحويل: أعد المسار الافتراضي فوراً.
+      await router.stop();
+    } catch (error) {
+      console.warn('[calls] تعذر تحويل مخرج الصوت:', error);
+      toast.error('تعذر تحويل مخرج الصوت. حاول مرة أخرى.');
+    } finally {
+      speakerToggleRef.current = false;
     }
-
-    const currentCall = callRef.current;
-    if (currentCall?.callId === activeCall.callId) setActiveCall({ ...currentCall, speakerOn: nextSpeakerOn });
-  }, [setActiveCall]);
+  }, [ensureCallAudioRouter, setActiveCall]);
 
   const showActiveVideo = Boolean(callState && callState.phase === 'active' && !callState.terminalStatus && (
     (!callState.cameraOff && callState.localStream?.getVideoTracks().some(track => track.readyState === 'live' && track.enabled))
@@ -1321,15 +1915,25 @@ export default function CallManager({
     };
     const handleOpenIncomingCall = (event: Event) => {
       const detail = (event as CustomEvent<{ callerId?: unknown; callId?: unknown }>).detail;
+      const callId = typeof detail?.callId === 'string' ? detail.callId : undefined;
       const activeCall = callRef.current;
-      if (!activeCall || activeCall.phase !== 'incoming'
-        || (typeof detail?.callId === 'string' && activeCall.callId !== detail.callId)
-        || (typeof detail?.callerId === 'string' && activeCall.peer.id !== detail.callerId)) {
-        toast.info('انتهت المكالمة الواردة أو لم تعد متاحة.');
+      const matchesActiveIncoming = Boolean(activeCall && activeCall.phase === 'incoming'
+        && (!callId || activeCall.callId === callId)
+        && (typeof detail?.callerId !== 'string' || activeCall.peer.id === detail.callerId));
+      if (matchesActiveIncoming) {
+        setIsMinimized(false);
+        setMinimizedPosition(null);
         return;
       }
-      setIsMinimized(false);
-      setMinimizedPosition(null);
+      // فتح الإشعار ليس قبولاً: تُقرأ المكالمة من الخادم وتُعرض واجهتها فقط.
+      void recoverActiveCall(callId).then(found => {
+        if (found) {
+          setIsMinimized(false);
+          setMinimizedPosition(null);
+          return;
+        }
+        toast.info('انتهت المكالمة الواردة أو لم تعد متاحة.');
+      });
     };
     window.addEventListener(OPEN_CALL_PICKER_EVENT, handleOpenPicker);
     window.addEventListener(START_CALL_EVENT, handleStartCall);
@@ -1339,7 +1943,140 @@ export default function CallManager({
       window.removeEventListener(START_CALL_EVENT, handleStartCall);
       window.removeEventListener(OPEN_INCOMING_CALL_EVENT, handleOpenIncomingCall);
     };
-  }, [startCall]);
+  }, [recoverActiveCall, startCall]);
+
+  // استكمال القبول الذي طُلب من واجهة النظام (CallKit/إشعار Android) بعد عرض
+  // الجلسة المستعادة من الخادم: الضغط على «قبول» في النظام يعني قبولاً فعلياً.
+  useEffect(() => {
+    const pending = pendingAutoAcceptRef.current;
+    if (!pending || !callState || callState.phase !== 'incoming' || !callState.offer
+      || callState.accepting || callState.dismissing || callState.terminalStatus) return;
+    if (pending !== '*' && callState.callId !== pending) return;
+    pendingAutoAcceptRef.current = null;
+    setNativeHiddenCallId(null);
+    void acceptCall();
+  }, [acceptCall, callState]);
+
+  // الجسر الأصلي: إجراءات واجهة النظام (قبول/رفض/فتح)، رمز PushKit، ومزامنة
+  // جلسة المصادقة كي تستطيع الأصلية إنهاء/رفض المكالمة على الخادم بلا React.
+  useEffect(() => {
+    if (!currentUserId) return undefined;
+    const platform = getNativePlatform();
+    if (!platform) return undefined;
+    let disposed = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    const applyNativeAction = (action: NativeCallAction | null) => {
+      if (!action || disposed) return;
+      if (action.url) {
+        window.dispatchEvent(new CustomEvent('aani:native-notification-click', { detail: { url: action.url } }));
+      }
+      const callId = action.callId;
+      const active = callRef.current;
+      if (action.action === 'accept') {
+        if (active && active.phase === 'incoming' && (!callId || active.callId === callId)) {
+          setNativeHiddenCallId(null);
+          void acceptCall();
+          return;
+        }
+        pendingAutoAcceptRef.current = callId || '*';
+        window.dispatchEvent(new CustomEvent(OPEN_INCOMING_CALL_EVENT, {
+          detail: { callerId: action.callerId, callId },
+        }));
+        return;
+      }
+      if (action.action === 'decline') {
+        if (active && active.phase === 'incoming' && (!callId || active.callId === callId)) {
+          rejectOrEndCall('declined');
+          return;
+        }
+        if (callId) {
+          void supabase.rpc('aani_decline_call_session', { p_call_id: callId })
+            .then(() => undefined, () => undefined);
+        }
+        return;
+      }
+      if (action.action === 'end') {
+        if (active && (!callId || active.callId === callId)) {
+          if (active.phase === 'active' || active.accepted) showTerminalStatus(active.callId, 'ended', false);
+          else finishCall('ended', false);
+          return;
+        }
+        if (callId) {
+          void supabase.rpc('aani_end_call_session', { p_call_id: callId, p_reason: 'ended' })
+            .then(() => undefined, () => undefined);
+        }
+        return;
+      }
+      if (callId || action.callerId) {
+        window.dispatchEvent(new CustomEvent(OPEN_INCOMING_CALL_EVENT, {
+          detail: { callerId: action.callerId, callId },
+        }));
+      }
+    };
+
+    const syncAuth = async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (disposed) return;
+        await syncNativeAuthSession(data.session?.access_token ?? null, supabaseUrl, supabasePublicKey);
+      } catch {
+        /* لا يمنع التطبيق */
+      }
+    };
+    void syncAuth();
+    const authSubscription = supabase.auth.onAuthStateChange((_event, session) => {
+      void syncNativeAuthSession(session?.access_token ?? null, supabaseUrl, supabasePublicKey);
+    });
+
+    const registerVoip = async (token: string | null) => {
+      if (platform !== 'ios' || !token) return;
+      await registerVoipTokenForNative(currentUserId, token, 'ios').catch(() => undefined);
+    };
+    if (platform === 'ios') {
+      void readNativeVoipToken().then(token => registerVoip(token));
+      void addNativeCallListener('voipToken', value => {
+        const token = typeof value.token === 'string' ? value.token : '';
+        if (token) void registerVoip(token);
+      }).then(handle => { if (handle && !disposed) handles.push(handle); });
+    }
+    void addNativeCallListener('callAction', value => {
+      applyNativeAction({
+        callId: typeof value.callId === 'string' ? value.callId : undefined,
+        callerId: typeof value.callerId === 'string' ? value.callerId : undefined,
+        action: typeof value.action === 'string' ? value.action as NativeCallAction['action'] : undefined,
+        url: typeof value.url === 'string' ? value.url : undefined,
+      });
+    }).then(handle => { if (handle && !disposed) handles.push(handle); });
+    void addNativeCallListener('incomingCallPresented', value => {
+      const callId = typeof value.callId === 'string' ? value.callId : '';
+      if (!callId) return;
+      nativePresentedCallIdRef.current = callId;
+      const active = callRef.current;
+      if (active && active.callId === callId && active.phase === 'incoming' && !active.terminalStatus) {
+        setNativeHiddenCallId(callId);
+      }
+    }).then(handle => { if (handle && !disposed) handles.push(handle); });
+
+    const consume = () => {
+      void consumeNativeCallAction().then(action => {
+        if (action && !disposed) applyNativeAction(action);
+      });
+    };
+    consume();
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') consume();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('aani:native-call-refresh', consume);
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('aani:native-call-refresh', consume);
+      handles.forEach(handle => { void handle.remove().catch(() => undefined); });
+      authSubscription.data.subscription.unsubscribe();
+    };
+  }, [acceptCall, currentUserId, finishCall, rejectOrEndCall, showTerminalStatus]);
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -1351,6 +2088,7 @@ export default function CallManager({
 
   useEffect(() => () => {
     stopRingtone();
+    void releaseAudioRoute();
     if (videoUiTimeoutRef.current !== null) window.clearTimeout(videoUiTimeoutRef.current);
     videoUiTimeoutRef.current = null;
     if (dismissTimerRef.current !== null) window.clearTimeout(dismissTimerRef.current);
@@ -1368,7 +2106,7 @@ export default function CallManager({
     remoteStreamRef.current = null;
     localStreamRef.current?.getTracks().forEach(track => track.stop());
     localStreamRef.current = null;
-  }, [closeOutboundChannels, sendSignal, stopRingtone]);
+  }, [closeOutboundChannels, releaseAudioRoute, sendSignal, stopRingtone]);
 
   const handleLocalPipPointerDown = useCallback((event: ReactPointerEvent<HTMLVideoElement>) => {
     event.stopPropagation();
@@ -1498,9 +2236,17 @@ export default function CallManager({
   const activeDuration = formatCallDuration(callState?.terminalStatus === 'ended'
     ? callState.finalDurationSeconds || 0
     : elapsedSeconds);
+  const hideForNativeCall = Boolean(
+    callState
+    && nativeHiddenCallId === callState.callId
+    && callState.phase === 'incoming'
+    && !callState.accepting
+    && !callState.terminalStatus,
+  );
   const showUi = pickerOpen || Boolean(callState);
 
   if (!showUi || typeof document === 'undefined') return null;
+  if (hideForNativeCall && !pickerOpen) return null;
 
   return createPortal(
     <>

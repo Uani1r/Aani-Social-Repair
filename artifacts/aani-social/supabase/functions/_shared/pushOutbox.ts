@@ -111,7 +111,30 @@ export interface PushOutboxDeps {
   completeDelivery: (completion: DeliveryCompletion) => Promise<void>;
   completeOutbox: (completion: OutboxCompletion) => Promise<void>;
   log: (entry: LogEntry) => void;
+
+  /**
+   * إصدار رمز إثبات تسليم لهذا (رسالة، جهاز): يُحفظ على الخادم تجزئته فقط،
+   * ويُرسل الرمز الخام في حمولة الإشعار. غياب الدالة أو فشلها لا يفشل الإرسال:
+   * يبقى الإرسال بلا رمز، وحينها لا يُسجَّل delivered_at لأن وصول الإشعار غير
+   * مُثبت. تُستدعى لرسائل الحدث `message` وحدها.
+   */
+  issueDeliveryToken?: (request: DeliveryTokenRequest) => Promise<boolean>;
 }
+
+/**
+ * طلب رمز إثبات التسليم: التجزئة SHA-256 hex للرمز العشوائي، مع الرسالة
+ * والجهاز والمستلم ومدة الصلاحية.
+ */
+export type DeliveryTokenRequest = {
+  messageId: string;
+  recipientUserId: string;
+  deviceTokenId: string;
+  tokenHash: string;
+  ttlSeconds: number;
+};
+
+/** مدة صلاحية رمز إثبات التسليم (7 أيام): تغطي تأخر وصول الإشعار للجهاز. */
+export const DELIVERY_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 export type BatchSummary = {
   claimed: number;
@@ -282,6 +305,21 @@ export function isWebPushRegistration(
 }
 
 /**
+ * تسجيل تطبيق Android أصلي عبر FCM: يجب أن تكون الرسالة data-only عالية
+ * الأولوية كي يستيقظ FirebaseMessagingService في الخلفية/التطبيق مغلق، فيعرض
+ * الإشعار ويؤكد التسليم ويعالج المكالمة الواردة. لو حملت الرسالة notification
+ * علوية لعرضها النظام بلا استدعاء الخدمة، فلا دليل تسليم ولا شاشة مكالمة.
+ */
+export function isNativeAndroidFcmRegistration(
+  device: Pick<DeviceTokenRow, 'provider' | 'metadata' | 'platform'>,
+): boolean {
+  if (safeText(device.provider).toLowerCase() !== 'fcm') return false;
+  if (safeText(device.platform).toLowerCase() !== 'android') return false;
+  const metadata = device.metadata && typeof device.metadata === 'object' ? device.metadata : {};
+  return safeText((metadata as Record<string, unknown>).surface).toLowerCase() === 'native';
+}
+
+/**
  * صورة صاحب الحدث: تُرسل فقط إذا كانت **https** على نطاق تخزين موثوق
  * (`avatarHosts` من بيئة العامل)، وإلا تُهمل ويُعرض الحرف الأول في الواجهة.
  * لا تُوسَّع أي قراءة من العميل من أجل الصورة، ولا تُرسل صورة من نطاق مجهول.
@@ -310,7 +348,34 @@ export function trustedAvatarUrl(raw: string, hosts: readonly string[] = []): st
 export type FcmMessageOptions = {
   /** نطاقات تخزين الوسائط الموثوقة؛ بلا قائمة لا تُرسل صورة. */
   avatarHosts?: readonly string[];
+  /**
+   * رمز إثبات التسليم الخاص بهذا الجهاز وهذه الرسالة (رسائل `message` فقط).
+   * يُرسل في `data.delivery_token`، ويعيده الجهاز إلى الخادم بعد عرض الإشعار
+   * فيُسجَّل `delivered_at`. بلا رمز لا يُسجَّل تسليم.
+   */
+  deliveryToken?: string;
 };
+
+function bytesToHex(bytes: Uint8Array): string {
+  let result = '';
+  for (const byte of bytes) result += byte.toString(16).padStart(2, '0');
+  return result;
+}
+
+/**
+ * رمز إثبات تسليم جديد: رمز عشوائي 256 بت (hex) وتجزئته SHA-256 hex.
+ * التجزئة وحدها تُحفظ على الخادم؛ الرمز الخام يذهب إلى الجهاز في الإشعار.
+ */
+export async function createDeliveryToken(
+  entropy?: Uint8Array,
+): Promise<{ token: string; tokenHash: string }> {
+  const bytes = entropy && entropy.length > 0
+    ? entropy
+    : crypto.getRandomValues(new Uint8Array(32));
+  const token = bytesToHex(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return { token, tokenHash: bytesToHex(new Uint8Array(digest)) };
+}
 
 /**
  * حمولة FCM لكل جهاز حسب نوع تسجيله:
@@ -357,6 +422,10 @@ export function buildFcmMessage(
     data.type = 'message';
     data.message_id = safeText(payload.message_id);
     data.sender_id = actorId;
+    // رمز إثبات التسليم لهذا الجهاز: يعيده الجهاز بعد عرض الإشعار فيُسجَّل
+    // delivered_at على الخادم بلا حاجة إلى فتح التطبيق.
+    const deliveryToken = safeText(options.deliveryToken);
+    if (deliveryToken) data.delivery_token = deliveryToken;
     // لا مقتطف رسالة ولا «لديك رسالة جديدة»: الوصف فعل مباشر فقط، والنص لا
     // يحمل محتوى خاصاً في أي إعداد (لا توجد قراءة لنص الرسالة هنا أصلاً).
     title = actorName || APP_NAME;
@@ -366,6 +435,8 @@ export function buildFcmMessage(
     data.message_id = safeText(payload.message_id);
     data.call_id = safeText(payload.call_id);
     data.mode = safeText(payload.mode);
+    // معرّف المتصل مطلوب لفتح المكالمة الصحيحة على الجهاز (نفس actor_id).
+    if (actorId) data.sender_id = actorId;
     title = actorName || APP_NAME;
     body = 'اتصل بك';
   } else {
@@ -405,9 +476,34 @@ export function buildFcmMessage(
     android: { priority: 'high' },
     webpush: { headers: { Urgency: eventType === 'call' ? 'high' : 'normal' } },
   };
-  // عرض واحد لكل حدث: Web Push يستقبل data-only فيعرضه عامل الخدمة وحده،
-  // والتسجيلات الأصلية تحتفظ بحمولة notification لأن نظامها هو من يعرضها.
-  if (!isWebPushRegistration(device)) message.notification = { title, body };
+  // عرض واحد لكل حدث:
+  //   * Web Push يستقبل data-only فيعرضه عامل الخدمة وحده.
+  //   * تطبيق Android الأصلي: الرسائل والمكالمات data-only عالية الأولوية كي
+  //     تستيقظ خدمة FCM الأصلية في الخلفية/التطبيق مغلق (عرض + إثبات تسليم +
+  //     معالجة المكالمة). بقية الأحداث تبقى notification كما كانت.
+  //   * بقية التسجيلات الأصلية تحتفظ بحمولة notification لأن نظامها هو من يعرضها.
+  const nativeAndroidDataOnly = isNativeAndroidFcmRegistration(device)
+    && (eventType === 'message' || eventType === 'call');
+  if (!isWebPushRegistration(device) && !nativeAndroidDataOnly) {
+    message.notification = { title, body };
+  }
+  if (safeText(device.provider).toLowerCase() === 'apns') {
+    // APNs عبر FCM: mutable-content لتشغيل Notification Service Extension التي
+    // تؤكد التسليم والتطبيق مغلق، وصوت وأولوية عالية للإشعارات والمكالمات.
+    message.apns = {
+      headers: {
+        'apns-priority': '10',
+        'apns-push-type': 'alert',
+      },
+      payload: {
+        aps: {
+          'mutable-content': 1,
+          sound: 'default',
+          ...(eventType === 'call' ? { 'interruption-level': 'time-sensitive' } : {}),
+        },
+      },
+    };
+  }
   return message;
 }
 
@@ -533,8 +629,28 @@ export async function runPushOutboxBatch(
         continue;
       }
 
+      // رمز إثبات التسليم: يُصدر لكل (رسالة، جهاز) قبل الإرسال. فشل الإصدار
+      // لا يفشل الإرسال، لكنه يعني أن هذا الجهاز لن يستطيع إثبات التسليم.
+      let deliveryToken: string | undefined;
+      const messageId = safeText(task.payload?.message_id);
+      if (safeText(task.event_type) === 'message' && messageId && deps.issueDeliveryToken) {
+        try {
+          const created = await createDeliveryToken();
+          const issued = await deps.issueDeliveryToken({
+            messageId,
+            recipientUserId: task.recipient_user_id,
+            deviceTokenId: device.id,
+            tokenHash: created.tokenHash,
+            ttlSeconds: DELIVERY_TOKEN_TTL_SECONDS,
+          });
+          if (issued) deliveryToken = created.token;
+        } catch {
+          deliveryToken = undefined;
+        }
+      }
+
       // بناء الرسالة مرة واحدة قبل الإرسال؛ القياس والفحص على نفس الكائن المرسل.
-      const message = buildFcmMessage(task, device, actor, { avatarHosts: deps.avatarHosts });
+      const message = buildFcmMessage(task, device, actor, { avatarHosts: deps.avatarHosts, deliveryToken });
       if (isAdminBroadcastTask(task) && fcmMessageByteLength(message) > FCM_MESSAGE_MAX_BYTES) {
         failedForTask += 1;
         terminalError = terminalError || 'payload_too_large';

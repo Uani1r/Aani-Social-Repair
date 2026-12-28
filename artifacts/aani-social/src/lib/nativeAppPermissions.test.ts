@@ -84,7 +84,9 @@ test('Info.plist: أوصاف استخدام الكاميرا والميكروف�
 test('Info.plist: لا موقع في الخلفية بلا ميزة تطلبه', () => {
   assert.equal(plistString('NSLocationAlwaysUsageDescription'), null);
   assert.equal(plistString('NSLocationAlwaysAndWhenInUseUsageDescription'), null);
-  assert.equal(/<key>UIBackgroundModes<\/key>[\s\S]*?location/.test(infoPlist), false);
+  // الخلفية للمكالمات والإشعارات فقط: لا <string>location</string> في UIBackgroundModes.
+  assert.equal(/<key>UIBackgroundModes<\/key>[\s\S]*?<string>location<\/string>/.test(infoPlist), false);
+  assert.match(infoPlist, /<key>UIBackgroundModes<\/key>\s*<array>[\s\S]*?<string>voip<\/string>/);
 });
 
 test('WebChromeClient: يبقى وريث BridgeWebChromeClient فلا ينكسر منتقي الملفات', () => {

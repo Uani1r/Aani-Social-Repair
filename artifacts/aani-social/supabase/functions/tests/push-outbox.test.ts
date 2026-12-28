@@ -701,17 +701,19 @@ Deno.test("حمولة FCM تحمل حقول العرض التي يقرأها ع�
     assert(message.notification === undefined, "a web push message is data-only");
   }
 
-  // التسجيل الأصلي يحتفظ بحمولة notification لأن نظام التشغيل هو من يعرض.
+  // التسجيل الأصلي على Android: data-only عالية الأولوية كي تستيقظ خدمة FCM
+  // الأصلية وتؤكد التسليم وتعرض الإشعار وتعالج المكالمة.
   const native = buildFcmMessage(
     outboxTask("message", { message_id: "message-1", sender_id: "sender-1" }),
     NATIVE_DEVICE,
   );
-  const nativeShown = native.notification as Record<string, string>;
-  assertEqual(nativeShown.body, "أرسل إليك رسالة", "a native registration keeps the notification block");
+  const nativeShown = (native.data as Record<string, string>);
+  assert(native.notification === undefined, "a native Android registration is data-only");
+  assertEqual(nativeShown.body, "أرسل إليك رسالة", "the data body is present for the native service");
   assertEqual(
-    (native.data as Record<string, string>).body,
-    nativeShown.body,
-    "the data body matches the native notification body",
+    (native.android as Record<string, string>).priority,
+    "high",
+    "the Android message is high priority",
   );
 });
 
@@ -1059,6 +1061,8 @@ Deno.test("Web Push بلا notification علوي والتسجيل الأصلي �
 
   const apns = buildFcmMessage(task, { id: "device-ios", token: "apns-token", platform: "ios", provider: "apns" });
   assert(apns.notification !== undefined, "تسجيل APNs يحتفظ بالحمولة");
+  const apnsPayload = apns.apns as { payload?: { aps?: Record<string, unknown> } };
+  assertEqual(apnsPayload?.payload?.aps?.["mutable-content"], 1, "APNs يشغّل امتداد خدمة الإشعارات");
   const pushkit = buildFcmMessage(task, { id: "device-voip", token: "voip-token", platform: "ios", provider: "pushkit" });
   assert(pushkit.notification !== undefined, "تسجيل PushKit يحتفظ بالحمولة");
 });

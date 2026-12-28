@@ -17,6 +17,12 @@ import {
   type SendOutcome,
 } from '../_shared/pushOutbox.ts';
 import { FORBIDDEN_FIREBASE_PROJECT, resolveFirebaseProjectId } from '../_shared/fcmProject.ts';
+import {
+  apnsPayloadFromFcmMessage,
+  readApnsConfig,
+  sendApnsPush,
+  type ApnsConfig,
+} from '../_shared/apnsPush.ts';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const TASK_LIMIT = 10;
@@ -299,6 +305,20 @@ function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']
     send,
     // صورة الفاعل تُرسل فقط إذا كان رابطها https على نطاق تخزين موثوق.
     avatarHosts: trustedAvatarHosts(),
+    // حفظ تجزئة رمز إثبات التسليم لهذا (رسالة، جهاز): التجزئة وحدها تُحفظ،
+    // والرمز الخام يذهب في حمولة الإشعار. بلا صف محفوظ لا يُرسل رمز.
+    async issueDeliveryToken(request): Promise<boolean> {
+      const result = await restRequest(config, '/rpc/aani_issue_message_delivery_token', {
+        method: 'POST',
+        body: {
+          p_message_id: request.messageId,
+          p_device_token_id: request.deviceTokenId,
+          p_token_hash: request.tokenHash,
+          p_ttl_seconds: request.ttlSeconds,
+        },
+      });
+      return typeof result === 'string' && result.length > 0;
+    },
     async completeDelivery(completion): Promise<void> {
       await restRequest(config, '/rpc/aani_complete_notification_delivery', {
         method: 'POST',
@@ -336,9 +356,43 @@ const projectId = firebaseProjectId(account);
 const config = requireSupabaseConfig();
 const secret = asText(Deno.env.get('PUSH_WORKER_SECRET'));
 const worker = asText(Deno.env.get('PUSH_WORKER_NAME')) || 'push-outbox-edge';
+let cachedApnsConfig: ApnsConfig | null | undefined;
+
+function apnsConfig(): ApnsConfig | null {
+  if (cachedApnsConfig === undefined) {
+    cachedApnsConfig = readApnsConfig(name => Deno.env.get(name));
+  }
+  return cachedApnsConfig;
+}
+
+/**
+ * إرسال حسب الجهاز:
+ *   * fcm (Web Push أو Android أصلي): FCM HTTP v1.
+ *   * apns / pushkit (iOS أصلي): APNs مباشرة عبر HTTP/2؛ VoIP عبر PushKit
+ *     لموضوع <bundle>.voip ولأحداث المكالمة وحدها.
+ * بلا إعداد APNs على الخادم يُعاد فشل مؤقت واضح (apns_unconfigured) فلا
+ * يُعلن الإرسال نجاحاً ولا يُسجَّل تسليم وهمي.
+ */
+async function sendToDevice(device: DeviceTokenRow, message: Record<string, unknown>): Promise<SendOutcome> {
+  const provider = asText(device.provider).toLowerCase();
+  if (provider === 'apns' || provider === 'pushkit') {
+    const data = (message.data && typeof message.data === 'object' ? message.data : {}) as Record<string, unknown>;
+    const eventType = asText(data.event_type).toLowerCase();
+    // تسجيل PushKit مخصص لمكالمات VoIP؛ غيره لا يُرسل إلى موضوع .voip.
+    if (provider === 'pushkit' && eventType !== 'call') {
+      return { ok: true, status: 200 };
+    }
+    const apns = apnsConfig();
+    if (!apns) {
+      return { ok: false, status: 503, retryable: true, error: 'apns_unconfigured' };
+    }
+    return await sendApnsPush(apns, device, apnsPayloadFromFcmMessage(message, device));
+  }
+  return await sendFcmMessage(projectId, account, message);
+}
 
 const handler = createPushOutboxHandler(
-  createSupabaseDeps(config, (device, message) => sendFcmMessage(projectId, account, message)),
+  createSupabaseDeps(config, sendToDevice),
   { secret, worker, limit: TASK_LIMIT },
 );
 

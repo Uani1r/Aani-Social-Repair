@@ -490,6 +490,17 @@ export default function Shell({
     return () => navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
   }, [handlePushNavigation]);
 
+  // نقرة إشعار أصلي على Android (خدمة FCM المخصصة) تصل من الجسر الأصلي:
+  // نفس مسار فتح وجهة الإشعار المستخدم في Web Push.
+  useEffect(() => {
+    const handleNativeNotificationClick = (event: Event) => {
+      const url = (event as CustomEvent<{ url?: unknown }>).detail?.url;
+      if (typeof url === 'string' && url) handlePushNavigation(url);
+    };
+    window.addEventListener('aani:native-notification-click', handleNativeNotificationClick);
+    return () => window.removeEventListener('aani:native-notification-click', handleNativeNotificationClick);
+  }, [handlePushNavigation]);
+
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     if (['openFollowRequests', 'openCall', 'openStoryId', 'pushNotificationId', 'showComments'].some(key => query.has(key))) {
