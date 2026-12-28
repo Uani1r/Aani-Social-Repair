@@ -228,14 +228,13 @@ select public.aani_pf_test_assert(
   're-enabled feature must not reuse numbers'
 );
 
--- 7) عدم حجز رقم عند فشل إنشاء الملف (rollback ذري).
+-- 7) عدم حجز رقم عند فشل إنشاء الملف (rollback ذري عبر مسار Trigger).
 do $$
 begin
   begin
-    update public.aani_founder_number_settings
-    set last_founder_number = last_founder_number + 1
-    where id = 1;
-    raise exception 'forced failure';
+    insert into auth.users (id, email)
+    values ('e0000000-0000-0000-0000-000000000001', 'pf_fail@test.local');
+    raise exception 'forced failure after profile creation';
   exception when others then
     null;
   end;
