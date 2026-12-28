@@ -236,6 +236,8 @@ reset role;
 create or replace function public.aani_pf_fail_profile_insert()
 returns trigger
 language plpgsql
+security definer
+set search_path = ''
 as $$
 begin
   if new.id = 'e0000000-0000-0000-0000-000000000001'::uuid then
@@ -247,7 +249,7 @@ $$;
 
 drop trigger if exists aani_pf_fail_profile_insert_trg on public.profiles;
 create trigger aani_pf_fail_profile_insert_trg
-  before insert on public.profiles
+  before insert or update on public.profiles
   for each row execute function public.aani_pf_fail_profile_insert();
 
 -- التأكد من تفعيل الميزة قبل الاختبار.
@@ -267,7 +269,9 @@ begin
     values ('e0000000-0000-0000-0000-000000000001', 'pf_fail@test.local');
     raise exception 'ASSERT: expected profile insert failure did not occur';
   exception when others then
-    null;
+    if sqlerrm not ilike '%forced profile insert failure%' then
+      raise exception 'UNEXPECTED: % (%)', sqlstate, sqlerrm;
+    end if;
   end;
 
   if exists (
