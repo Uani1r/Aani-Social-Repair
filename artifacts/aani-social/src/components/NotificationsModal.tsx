@@ -1265,6 +1265,7 @@ export default function NotificationsModal({
    */
   const markNotificationsRestoreEntry = (targetPath: string) => {
     const token = savedNotificationsTokenRef.current;
+    const savedScrollTop = notificationsSessionByUser.get(currentUserId)?.scrollTop ?? 0;
     // المقارنة تُجرى على المسار وحده (بلا استعلام/هاش) لأن مسار Wouter هو pathname.
     const targetPathname = targetPath.split(/[?#]/)[0] || targetPath;
     pendingNotificationsRestore = true;
@@ -1275,7 +1276,7 @@ export default function NotificationsModal({
       window.history.replaceState(
         {
           ...(window.history.state || {}),
-          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token },
+          aaniOverlayRestore: { type: 'notifications', userId: currentUserId, token, scrollTop: savedScrollTop },
         },
         '',
       );
