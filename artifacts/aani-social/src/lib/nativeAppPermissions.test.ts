@@ -175,9 +175,11 @@ test('تخزين الجلسة الأصلية آمن: Android Keystore وiOS Keyc
   assert.match(androidSupabase, /AES\/GCM\/NoPadding/);
   assert.match(androidSupabase, /queuePendingAction/);
   const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
-  assert.match(iosSupabase, /kSecClassGenericPassword/);
-  assert.match(iosSupabase, /SecItemAdd/);
-  assert.match(iosSupabase, /consumePersistedAction/);
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
+  assert.match(iosAuth, /kSecClassGenericPassword/);
+  assert.match(iosAuth, /SecItemAdd/);
+  assert.match(iosAuth, /consumePersistedAction/);
+  assert.match(iosSupabase, /NativeAuthSessionStore/);
 });
 
 test('أصلية: CallKit ينتظر تأكيد React، وAudio Focus يُحرَّر بالمستمع الصحيح', () => {
@@ -207,86 +209,104 @@ test('iOS: PushKit وNotification Service Extension وإعداد APNs الصري
 });
 
 test('iOS: جلسة صالحة ثم تسجيل خروج بقيمة null يمسح الرمز والإجراءات والطابور', () => {
-  const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
-  const setAuth = methodBody(iosSupabase, 'static func setAuthSession(');
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
+  const setAuth = methodBody(iosAuth, 'func setAuthSession(');
   // لا يوجد غلاف `if let token = accessToken` يُسقط nil بلا فعل.
   assert.match(setAuth, /let trimmed = \(accessToken \?\? ""\)\.trimmingCharacters/);
   assert.doesNotMatch(setAuth, /if let token = accessToken\s*\{/);
   assert.match(setAuth, /if trimmed\.isEmpty \{\s*clearSession\(\)/);
-  const clearSession = methodBody(iosSupabase, 'private static func clearSession(');
+  const clearSession = methodBody(iosAuth, 'func clearSession()');
   assert.match(clearSession, /deleteToken\(\)/);
   for (const key of ['subjectKey', 'pendingActionKey', 'queueKey']) {
-    assert.match(clearSession, new RegExp(`removeObject\\(forKey:\\s*${key}\\)`));
+    assert.match(clearSession, new RegExp(`removeObject\\(forKey:\\s*(Self\\.)?${key}\\)`));
   }
-  assert.match(clearSession, /NativeCallPlugin\.clearPendingAction\(\)/);
+  assert.match(clearSession, /onClearPendingAction\(\)/);
 });
 
 test('iOS: تسجيل خروج بنص فارغ أو مسافات يسلك فرع trimmed.isEmpty نفسه', () => {
-  const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
-  const setAuth = methodBody(iosSupabase, 'static func setAuthSession(');
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
+  const setAuth = methodBody(iosAuth, 'func setAuthSession(');
   assert.match(setAuth, /trimmingCharacters\(in: \.whitespacesAndNewlines\)/);
   assert.match(setAuth, /if trimmed\.isEmpty \{\s*clearSession\(\)/);
   // لا يوجد مسار يكتب رمزاً فارغاً في Keychain.
-  assert.match(setAuth, /\} else \{\s*let subject = tokenSubject\(trimmed\)/);
+  assert.match(setAuth, /\} else \{\s*let subject = Self\.tokenSubject\(trimmed\)/);
 });
 
 test('iOS: الانتقال من حساب A إلى حساب B يمسح رمز A وإجراءاته قبل حفظ B', () => {
-  const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
   const plugin = readFile('ios/App/App/NativeCallPlugin.swift');
-  const setAuth = methodBody(iosSupabase, 'static func setAuthSession(');
-  assert.match(setAuth, /let subject = tokenSubject\(trimmed\)/);
-  assert.match(setAuth, /let hadSession = readToken\(\) != nil \|\| !previous\.isEmpty/);
+  const setAuth = methodBody(iosAuth, 'func setAuthSession(');
+  assert.match(setAuth, /let subject = Self\.tokenSubject\(trimmed\)/);
+  assert.match(setAuth, /let hadSession = rawToken\(\) != nil \|\| !previous\.isEmpty \|\| defaults\.bool\(forKey: Self\.activeKey\)/);
   assert.match(
     setAuth,
-    /if hadSession && subject != previous \{[\s\S]*?removeObject\(forKey: pendingActionKey\)[\s\S]*?removeObject\(forKey: queueKey\)[\s\S]*?NativeCallPlugin\.clearPendingAction\(\)/,
+    /if hadSession && subject != previous \{[\s\S]*?clearPendingActions\(\)/,
   );
   const switchIndex = setAuth.indexOf('if hadSession && subject != previous');
   const writeIndex = setAuth.indexOf('if writeToken(trimmed)');
   assert.ok(switchIndex >= 0 && writeIndex > switchIndex, 'يجب مسح إجراءات الحساب السابق قبل حفظ الجلسة الجديدة');
-  const writeToken = methodBody(iosSupabase, 'private static func writeToken(');
-  assert.ok(writeToken.indexOf('SecItemDelete(') < writeToken.indexOf('SecItemAdd('), 'حذف رمز A قبل إضافة رمز B');
-  assert.match(writeToken, /return SecItemAdd\(query as CFDictionary, nil\) == errSecSuccess/);
-  const subject = methodBody(iosSupabase, 'private static func tokenSubject(');
+  const writeToken = methodBody(iosAuth, 'private func writeToken(');
+  assert.ok(writeToken.indexOf('deleteToken()') < writeToken.indexOf('keychain.addItem('), 'حذف رمز A قبل إضافة رمز B');
+  assert.match(writeToken, /guard deleteToken\(\) else/);
+  assert.match(writeToken, /addStatus == errSecSuccess/);
+  const subject = methodBody(iosAuth, 'static func tokenSubject(');
   assert.match(subject, /json\["sub"\]/);
   assert.match(plugin, /static func clearPendingAction\(\)/);
 });
 
 test('iOS: فشل حفظ الرمز لا يُبقي رمزاً قديماً كجلسة صالحة', () => {
-  const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
-  const setAuth = methodBody(iosSupabase, 'static func setAuthSession(');
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
+  const setAuth = methodBody(iosAuth, 'func setAuthSession(');
   assert.match(setAuth, /if writeToken\(trimmed\) \{/);
   assert.match(
     setAuth,
-    /\} else \{[\s\S]*?deleteToken\(\)[\s\S]*?removeObject\(forKey: subjectKey\)/,
+    /\} else \{[\s\S]*?removeObject\(forKey: Self\.activeKey\)[\s\S]*?removeObject\(forKey: Self\.subjectKey\)/,
   );
+  const accessToken = methodBody(iosAuth, 'var accessToken: String?');
+  assert.match(accessToken, /guard defaults\.bool\(forKey: Self\.activeKey\)/);
+});
+
+test('iOS: فحص نتيجة SecItemDelete وعدم اعتماد رمز Keychain بعد فشل الحذف', () => {
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
+  const deleteToken = methodBody(iosAuth, 'private func deleteToken(');
+  assert.match(deleteToken, /let status = keychain\.deleteItem\(\)/);
+  assert.match(deleteToken, /status == errSecSuccess \|\| status == errSecItemNotFound/);
+  assert.match(deleteToken, /if !deleted \{[\s\S]*?removeObject\(forKey: Self\.activeKey\)/);
+  const writeToken = methodBody(iosAuth, 'private func writeToken(');
+  assert.match(writeToken, /let addStatus = keychain\.addItem\(data\)/);
+  assert.match(writeToken, /guard addStatus == errSecSuccess else/);
+  assert.match(writeToken, /let cleanupStatus = keychain\.deleteItem\(\)/);
 });
 
 test('iOS: إجراء مكالمة معلّق لحساب سابق لا يبقى بعد تسجيل الخروج أو تبديل الحساب', () => {
-  const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
   const plugin = readFile('ios/App/App/NativeCallPlugin.swift');
-  const queue = methodBody(iosSupabase, 'static func queuePendingAction(');
-  assert.match(queue, /defaults\.set\(data, forKey: pendingActionKey\)/);
-  const consume = methodBody(iosSupabase, 'static func consumePersistedAction(');
-  assert.ok(consume.indexOf('defaults.removeObject(forKey: pendingActionKey)') >= 0, 'قراءة الإجراء تمسحه فلا يتكرر');
-  const clearSession = methodBody(iosSupabase, 'private static func clearSession(');
-  assert.match(clearSession, /removeObject\(forKey: pendingActionKey\)/);
-  assert.match(clearSession, /NativeCallPlugin\.clearPendingAction\(\)/);
-  const setAuth = methodBody(iosSupabase, 'static func setAuthSession(');
-  assert.match(setAuth, /if hadSession && subject != previous \{[\s\S]*?removeObject\(forKey: pendingActionKey\)[\s\S]*?NativeCallPlugin\.clearPendingAction\(\)/);
+  const queue = methodBody(iosAuth, 'func queuePendingAction(');
+  assert.match(queue, /defaults\.set\(data, forKey: Self\.pendingActionKey\)/);
+  const consume = methodBody(iosAuth, 'func consumePersistedAction(');
+  assert.ok(consume.indexOf('defaults.removeObject(forKey: Self.pendingActionKey)') >= 0, 'قراءة الإجراء تمسحه فلا يتكرر');
+  const clearPending = methodBody(iosAuth, 'private func clearPendingActions(');
+  assert.match(clearPending, /removeObject\(forKey: Self\.pendingActionKey\)/);
+  assert.match(clearPending, /removeObject\(forKey: Self\.queueKey\)/);
+  assert.match(clearPending, /onClearPendingAction\(\)/);
+  const clearSession = methodBody(iosAuth, 'func clearSession()');
+  assert.match(clearSession, /clearPendingActions\(\)/);
+  const setAuth = methodBody(iosAuth, 'func setAuthSession(');
+  assert.match(setAuth, /if hadSession && subject != previous \{[\s\S]*?clearPendingActions\(\)/);
   const clearPluginAction = methodBody(plugin, 'static func clearPendingAction(');
   assert.match(clearPluginAction, /pendingAction = nil/);
   assert.match(clearPluginAction, /lock\.unlock\(\)/);
 });
 
 test('iOS: تسجيل الخروج لا يمسح إعدادات Supabase العامة (العنوان والمفتاح العام)', () => {
-  const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
-  const clearSession = methodBody(iosSupabase, 'private static func clearSession(');
-  assert.doesNotMatch(clearSession, /removeObject\(forKey:\s*(urlKey|keyKey)\)/);
-  assert.doesNotMatch(iosSupabase, /removeObject\(forKey:\s*"aani_native_supabase_url"\)/);
-  assert.doesNotMatch(iosSupabase, /removeObject\(forKey:\s*"aani_native_supabase_key"\)/);
-  const setAuth = methodBody(iosSupabase, 'static func setAuthSession(');
-  assert.match(setAuth, /defaults\.set\(url, forKey: urlKey\)/);
-  assert.match(setAuth, /defaults\.set\(key, forKey: keyKey\)/);
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
+  const clearSession = methodBody(iosAuth, 'func clearSession()');
+  assert.doesNotMatch(clearSession, /removeObject\(forKey:\s*(Self\.)?(urlKey|keyKey)\)/);
+  assert.doesNotMatch(iosAuth, /removeObject\(forKey:\s*"aani_native_supabase_url"\)/);
+  assert.doesNotMatch(iosAuth, /removeObject\(forKey:\s*"aani_native_supabase_key"\)/);
+  const setAuth = methodBody(iosAuth, 'func setAuthSession(');
+  assert.match(setAuth, /defaults\.set\(url, forKey: Self\.urlKey\)/);
+  assert.match(setAuth, /defaults\.set\(key, forKey: Self\.keyKey\)/);
 });
 
 test('جسر الجلسة: null من JavaScript يصل إلى iOS كتسجيل خروج صريح لا كعمل صامت', () => {
@@ -300,8 +320,10 @@ test('جسر الجلسة: null من JavaScript يصل إلى iOS كتسجيل �
   const pluginSetAuth = methodBody(plugin, '@objc func setAuthSession(');
   assert.match(pluginSetAuth, /accessToken: call\.getString\("accessToken"\) \?\? ""/);
   const iosSupabase = readFile('ios/App/App/NativeSupabase.swift');
+  const iosAuth = readFile('ios/App/App/NativeAuthSession.swift');
   assert.match(iosSupabase, /static func setAuthSession\(accessToken: String\?/);
-  const setAuth = methodBody(iosSupabase, 'static func setAuthSession(');
+  assert.match(iosSupabase, /session\.setAuthSession\(/);
+  const setAuth = methodBody(iosAuth, 'func setAuthSession(');
   assert.match(setAuth, /\(accessToken \?\? ""\)/);
 });
 

@@ -1,0 +1,227 @@
+import Foundation
+import Security
+import XCTest
+@testable import AaniNativeAuth
+
+final class FakeNativeKeychain: NativeKeychainBacking {
+    var stored: Data?
+    var deleteStatuses: [OSStatus] = []
+    var addStatuses: [OSStatus] = []
+    var deleteCalls = 0
+    var addCalls = 0
+
+    func readData() -> Data? {
+        stored
+    }
+
+    func deleteItem() -> OSStatus {
+        deleteCalls += 1
+        let status = deleteStatuses.isEmpty ? errSecSuccess : deleteStatuses.removeFirst()
+        if status == errSecSuccess || status == errSecItemNotFound {
+            stored = nil
+        }
+        return status
+    }
+
+    func addItem(_ data: Data) -> OSStatus {
+        addCalls += 1
+        let status = addStatuses.isEmpty ? errSecSuccess : addStatuses.removeFirst()
+        if status == errSecSuccess {
+            stored = data
+        }
+        return status
+    }
+}
+
+private let deleteFailure: OSStatus = -34018
+private let addFailure: OSStatus = -25299
+
+private func makeToken(sub: String) -> String {
+    let header = "eyJhbGciOiJIUzI1NiJ9"
+    let payload = Data("{\"sub\":\"\(sub)\"}".utf8).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+    return "\(header).\(payload).signature-\(sub)"
+}
+
+final class NativeAuthSessionTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var keychain: FakeNativeKeychain!
+    private var store: NativeAuthSessionStore!
+    private var clearedMemoryActions = 0
+    private let suiteName = "AaniNativeAuthSessionTests"
+
+    override func setUp() {
+        super.setUp()
+        defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        keychain = FakeNativeKeychain()
+        clearedMemoryActions = 0
+        store = NativeAuthSessionStore(
+            keychain: keychain,
+            defaults: defaults,
+            onClearPendingAction: { [weak self] in self?.clearedMemoryActions += 1 }
+        )
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        keychain = nil
+        store = nil
+        super.tearDown()
+    }
+
+    private func login(_ sub: String) -> String {
+        let token = makeToken(sub: sub)
+        store.setAuthSession(
+            accessToken: token,
+            supabaseUrl: "https://example.supabase.co",
+            supabaseKey: "public-key"
+        )
+        return token
+    }
+
+    private func queuePending(_ callId: String) {
+        store.queuePendingAction(action: "decline", callId: callId, callerId: "caller")
+        store.writeQueue(["hash-\(callId)"])
+    }
+
+    func testLogoutSuccessDeletesTokenAndClearsSessionState() {
+        let token = login("user-a")
+        XCTAssertEqual(store.accessToken, token)
+
+        store.setAuthSession(accessToken: nil, supabaseUrl: nil, supabaseKey: nil)
+
+        XCTAssertNil(store.accessToken)
+        XCTAssertNil(keychain.stored)
+        XCTAssertNil(defaults.string(forKey: NativeAuthSessionStore.subjectKey))
+        XCTAssertNil(defaults.data(forKey: NativeAuthSessionStore.pendingActionKey))
+        XCTAssertNil(defaults.stringArray(forKey: NativeAuthSessionStore.queueKey))
+        XCTAssertEqual(clearedMemoryActions, 1)
+    }
+
+    func testEmptyAndWhitespaceTokenLogsOutExplicitly() {
+        let token = login("user-a")
+        XCTAssertEqual(store.accessToken, token)
+
+        store.setAuthSession(accessToken: "   \n", supabaseUrl: nil, supabaseKey: nil)
+
+        XCTAssertNil(store.accessToken)
+        XCTAssertNil(keychain.stored)
+        XCTAssertNil(defaults.string(forKey: NativeAuthSessionStore.subjectKey))
+    }
+
+    func testLogoutPreservesPublicSupabaseUrlAndKey() {
+        _ = login("user-a")
+        store.setAuthSession(
+            accessToken: nil,
+            supabaseUrl: nil,
+            supabaseKey: nil
+        )
+
+        XCTAssertEqual(store.baseUrl, "https://example.supabase.co")
+        XCTAssertEqual(store.publicKey, "public-key")
+    }
+
+    func testDeleteFailureDuringLogoutCannotReuseOldKeychainToken() {
+        let oldToken = login("user-a")
+        queuePending("old-call")
+        // الحذف يفشل تاركاً الرمز القديم فعلياً داخل Keychain.
+        keychain.deleteStatuses = [deleteFailure]
+
+        store.setAuthSession(accessToken: nil, supabaseUrl: nil, supabaseKey: nil)
+
+        XCTAssertNotNil(keychain.stored, "المحاكاة يجب أن تبقي الرمز القديم بعد فشل الحذف")
+        XCTAssertEqual(String(data: keychain.stored!, encoding: .utf8), oldToken)
+        XCTAssertNil(store.accessToken, "فشل الحذف يجب ألا يسمح باستخدام الرمز القديم")
+        XCTAssertNil(defaults.string(forKey: NativeAuthSessionStore.subjectKey))
+        XCTAssertNil(defaults.data(forKey: NativeAuthSessionStore.pendingActionKey))
+        XCTAssertNil(defaults.stringArray(forKey: NativeAuthSessionStore.queueKey))
+        XCTAssertEqual(clearedMemoryActions, 1)
+    }
+
+    func testDeleteFailureDuringAccountSwitchNeverKeepsAccountATokenUsable() {
+        let tokenA = login("user-a")
+        queuePending("call-a")
+        keychain.deleteStatuses = [deleteFailure]
+
+        store.setAuthSession(
+            accessToken: makeToken(sub: "user-b"),
+            supabaseUrl: nil,
+            supabaseKey: nil
+        )
+
+        XCTAssertEqual(keychain.stored.flatMap { String(data: $0, encoding: .utf8) }, tokenA)
+        XCTAssertNil(store.accessToken, "رمز A المتبقي بعد فشل الحذف لا يُستخدم لحساب B")
+        XCTAssertNil(defaults.string(forKey: NativeAuthSessionStore.subjectKey))
+        XCTAssertNil(store.consumePersistedAction())
+        XCTAssertNil(defaults.stringArray(forKey: NativeAuthSessionStore.queueKey))
+        XCTAssertEqual(clearedMemoryActions, 1)
+        XCTAssertEqual(keychain.addCalls, 0, "لا نضيف رمزاً جديداً قبل نجاح حذف القديم")
+    }
+
+    func testAddFailureAfterLogoutLeavesNoUsableOldToken() {
+        _ = login("user-a")
+        keychain.addStatuses = [addFailure]
+
+        store.setAuthSession(
+            accessToken: makeToken(sub: "user-b"),
+            supabaseUrl: nil,
+            supabaseKey: nil
+        )
+
+        XCTAssertNil(store.accessToken)
+        XCTAssertNil(keychain.stored)
+        XCTAssertNil(defaults.string(forKey: NativeAuthSessionStore.subjectKey))
+    }
+
+    func testAddFailureOnFirstLoginLeavesNoSession() {
+        keychain.addStatuses = [addFailure]
+
+        _ = login("user-a")
+
+        XCTAssertNil(store.accessToken)
+        XCTAssertNil(keychain.stored)
+        XCTAssertNil(defaults.string(forKey: NativeAuthSessionStore.subjectKey))
+    }
+
+    func testAccountSwitchClearsPreviousAccountActionAndUsesOnlyNewToken() {
+        let tokenA = login("user-a")
+        queuePending("call-a")
+        XCTAssertNotNil(store.consumePersistedAction())
+
+        // أعد الإجراء المعلّق ليُختبر مسحه عند التبديل المباشر A→B.
+        queuePending("call-a-again")
+        let tokenB = login("user-b")
+
+        XCTAssertEqual(store.accessToken, tokenB)
+        XCTAssertNotEqual(store.accessToken, tokenA)
+        XCTAssertEqual(defaults.string(forKey: NativeAuthSessionStore.subjectKey), "user-b")
+        XCTAssertNil(store.consumePersistedAction())
+        XCTAssertNil(defaults.stringArray(forKey: NativeAuthSessionStore.queueKey))
+        XCTAssertEqual(clearedMemoryActions, 1)
+    }
+
+    func testSameAccountRefreshKeepsPendingAction() {
+        _ = login("user-a")
+        queuePending("call-a")
+        let refreshed = login("user-a")
+
+        XCTAssertEqual(store.accessToken, refreshed)
+        XCTAssertNotNil(store.consumePersistedAction())
+        XCTAssertEqual(defaults.stringArray(forKey: NativeAuthSessionStore.queueKey), ["hash-call-a"])
+        XCTAssertEqual(clearedMemoryActions, 0)
+    }
+
+    func testAccountSwitchDoesNotClearPublicSupabaseSettings() {
+        _ = login("user-a")
+        _ = login("user-b")
+
+        XCTAssertEqual(store.baseUrl, "https://example.supabase.co")
+        XCTAssertEqual(store.publicKey, "public-key")
+        XCTAssertNotNil(defaults.string(forKey: NativeAuthSessionStore.urlKey))
+        XCTAssertNotNil(defaults.string(forKey: NativeAuthSessionStore.keyKey))
+    }
+}

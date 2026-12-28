@@ -20,6 +20,7 @@
 		A1CA00012FF0000300A1CA03 /* AaniBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA00012FF0000400A1CA04 /* AaniBridgeViewController.swift */; };
 		A1CA00012FF0000500A1CA05 /* NativeCallPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA00012FF0000600A1CA06 /* NativeCallPlugin.swift */; };
 		A1CA00012FF0000700A1CA07 /* NativeSupabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA00012FF0000800A1CA08 /* NativeSupabase.swift */; };
+		A1CA00012FF0000C00A1CA0C /* NativeAuthSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA00012FF0000D00A1CA0D /* NativeAuthSession.swift */; };
 		A1CA00012FF0000900A1CA09 /* NativeCallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1CA00012FF0000A00A1CA0A /* NativeCallManager.swift */; };
 		1A2B00012FF0000100A1CB01 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B00012FF0000200A1CB02 /* NotificationService.swift */; };
 		1A2B00012FF0000300A1CB03 /* AaniNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1A2B00012FF0000400A1CB04 /* AaniNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -40,6 +41,7 @@
 		A1CA00012FF0000400A1CA04 /* AaniBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AaniBridgeViewController.swift; sourceTree = "<group>"; };
 		A1CA00012FF0000600A1CA06 /* NativeCallPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCallPlugin.swift; sourceTree = "<group>"; };
 		A1CA00012FF0000800A1CA08 /* NativeSupabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSupabase.swift; sourceTree = "<group>"; };
+		A1CA00012FF0000D00A1CA0D /* NativeAuthSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAuthSession.swift; sourceTree = "<group>"; };
 		A1CA00012FF0000A00A1CA0A /* NativeCallManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCallManager.swift; sourceTree = "<group>"; };
 		A1CA00012FF0000B00A1CA0B /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		1A2B00012FF0000200A1CB02 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
@@ -89,6 +91,7 @@
 				A1CA00012FF0000200A1CA02 /* CallAudioPlugin.swift */,
 				A1CA00012FF0000600A1CA06 /* NativeCallPlugin.swift */,
 				A1CA00012FF0000800A1CA08 /* NativeSupabase.swift */,
+				A1CA00012FF0000D00A1CA0D /* NativeAuthSession.swift */,
 				A1CA00012FF0000A00A1CA0A /* NativeCallManager.swift */,
 				A1CA00012FF0000B00A1CA0B /* App.entitlements */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -249,6 +252,7 @@
 				A1CA00012FF0000100A1CA01 /* CallAudioPlugin.swift in Sources */,
 				A1CA00012FF0000500A1CA05 /* NativeCallPlugin.swift in Sources */,
 				A1CA00012FF0000700A1CA07 /* NativeSupabase.swift in Sources */,
+				A1CA00012FF0000C00A1CA0C /* NativeAuthSession.swift in Sources */,
 				A1CA00012FF0000900A1CA09 /* NativeCallManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -307,3 +307,21 @@ CI: `.github/workflows/ci.yml` (تشغيل `test:call-delivery` واختبار A
 
 ### 3) فشل أساسي سابق في `main`
 - `tests/browser/profile-cinematic-entry.spec.ts:681` (توقيتان متساويان بدل كون أحدهما أكبر) فشل في `main` عند `5079857` قبل تعديلات المكالمات، ولم يُعدَّل الاختبار ولم يُضف إصلاح غير متعلق بالمكالمات إلى PR #342؛ يُعالج في مسار مستقل إن لزم أن تكون كل فحوص الفرع خضراء قبل الدمج.
+
+---
+
+## تحديث مراجعة ثالثة (فحص فشل SecItemDelete واختبارات Keychain الفعلية)
+
+### 1) حالة آمنة عند فشل الحذف أو الإضافة
+- نُقل منطق جلسة iOS إلى `ios/App/App/NativeAuthSession.swift` مع طبقة `NativeKeychainBacking` قابلة للاستبدال، والتنفيذ النظامي `SystemNativeKeychain` يستدعي `SecItemCopyMatching` و`SecItemDelete` و`SecItemAdd`.
+- `deleteToken()` يفحص رمز نتيجة `SecItemDelete`: `errSecSuccess` أو `errSecItemNotFound` يعني أن العنصر غير موجود، وأي رمز آخر يُزيل مؤشر الجلسة `aani_native_session_active`.
+- `accessToken` لا يُعيد رمز Keychain إلا إذا كان مؤشر الجلسة موجوداً ويطابق `sub` المتوقع؛ لذلك لا يُستخدم رمز قديم بعد فشل الحذف.
+- عند تسجيل الخروج: يُستدعى الحذف وتُمسح الجلسة (`activeKey` و`subjectKey` والإجراءات والطابور وذاكرة `NativeCallPlugin`) حتى لو فشل الحذف، ولا تُمس إعدادات Supabase العامة (`urlKey` و`keyKey`).
+- عند تبديل الحساب A→B: تُمسح إجراءات A قبل المحاولة. `writeToken` يتوقف إن فشل حذف رمز A فلا يضيف B، وإن فشل `SecItemAdd` ينظّف العنصر ويُبقي الحالة بلا جلسة صالحة، فلا يُستخدم رمز A بعد فشل حفظ B.
+- `NativeSupabase` صار يستخدم `NativeAuthSessionStore` نفسه، مع بقاء واجهته العامة (`setAuthSession` و`queuePendingAction` و`consumePersistedAction`) كما هي.
+
+### 2) اختبارات Keychain الفعلية
+- أُضيف Swift Package في `ios/Package.swift` يختبر المصدر نفسه `NativeAuthSession.swift` مع `FakeNativeKeychain` يحاكي أخطاء `Security Framework` (`deleteFailure` و`addFailure`) عبر `ios/AppAuthTests/NativeAuthSessionTests.swift`.
+- التغطية: نجاح تسجيل الخروج وحذف الرمز، تسجيل الخروج بـ`nil`/فراغ/مسافات، فشل `SecItemDelete` مع بقاء الرمز القديم، فشل `SecItemAdd`، تبديل A→B مع فشل الحذف أو الإضافة، عدم بقاء إجراء أو طابور من A، إبقاء إعدادات Supabase العامة، وتحديث الجلسة لنفس الحساب دون مسح الإجراءات.
+- الاختبارات تُشغَّل في CI عبر `.github/workflows/ios-keychain-session.yml` بالأمر `swift test --package-path artifacts/aani-social/ios`.
+- أُضيف `NativeAuthSession.swift` إلى مصادر هدف التطبيق في `App.xcodeproj/project.pbxproj`. اختبارات `nativeAppPermissions.test.ts` السابقة بقيت كحارس مصدري مكمّل، وليست بديلاً عن اختبارات Swift الفعلية.
