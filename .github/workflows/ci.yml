@@ -5832,4 +5832,4 @@ jobs:
 
       - name: Run the default avatar unification unit tests
         working-directory: artifacts/aani-social
-        run: pnpm exec tsx --test ./src/lib/defaultAvatarUnification.test.ts ./src/lib/avatarRuntime.test.ts
+        run: pnpm exec tsx --test ./src/lib/defaultAvatarUnification.test.ts ./src/lib/avatarRuntime.test.ts ./src/lib/avatarComponents.test.ts
