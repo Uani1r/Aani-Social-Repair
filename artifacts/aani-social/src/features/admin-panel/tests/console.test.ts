@@ -882,26 +882,37 @@ test('Shell.tsx يخفي شريط التنقل السفلي ومساحته في 
   assert.match(source, /!isMessageThread && !isAdminConsole/);
   assert.match(source, /isMessageThread \|\| isAdminConsole \? 0/);
   // منطق الإخفاء/الإظهار حسب التمرير: عتبة 8px، ومنطقة أعلى 40px. المصدر
-  // يتبع المسار: عنصر تمرير المستند الفعلي في الرئيسية (document.scrollingElement)
-  // يُربط به مستمع مباشر كما تُربط حاوية صفحة /reels المحددة بعلامتها، مع
-  // التقاط document في مرحلة capture ومستمع window للمتصفحات التي تُطلق
-  // الحدث على document. الموضع يُقرأ من عنصر تمرير الصفحة نفسه دائماً، مع
-  // تجاهل العناصر الداخلية ومنع معالجة الحدث مرتين. تُزال جميع المستمعات قبل
-  // الربط بمصدر جديد أو عند إزالة المكوّن، ويُعاد ضبط الشريط ظاهراً عند بدء المسار.
+  // يتبع المسار: #root هو حاوية تمرير الرئيسية الفعلية (overflow-x: hidden
+  // عليه يجعل overflow-y محسوباً auto)، مع سقوط احتياطي إلى عنصر تمرير المستند
+  // فقط إذا لم يوجد #root صالح. يُربط به مستمع مباشر كما تُربط حاوية صفحة
+  // /reels المحددة بعلامتها، مع التقاط document في مرحلة capture ومستمع window
+  // للمتصفحات التي تُطلق الحدث على document. الموضع يُقرأ من عنصر تمرير الصفحة
+  // نفسه دائماً (readElementScrollTop(pageScroller))، مع تجاهل العناصر الداخلية
+  // ومنع معالجة الحدث مرتين. تُزال جميع المستمعات قبل الربط بمصدر جديد أو عند
+  // إزالة المكوّن، ويُعاد ضبط الشريط ظاهراً عند بدء المسار.
   assert.match(source, /const \[bottomNavHidden, setBottomNavHidden\] = useState\(false\)/);
   assert.match(source, /const SCROLL_THRESHOLD = 8;/);
   assert.match(source, /const TOP_OFFSET = 40;/);
   assert.match(source, /const REELS_PAGE_SCROLLER_SELECTOR = '\.reels-container\[data-reels-page-scroller="true"\]';/);
   assert.match(source, /setBottomNavHidden\(false\);\n    let removeListeners/);
   assert.match(source, /const lastScrollTop = \{ value: readElementScrollTop\(source\) \};/);
-  assert.match(source, /const lastScrollTop = \{ value: readPageScrollTop\(\) \};/);
-  assert.match(source, /const pageScroller = document\.scrollingElement instanceof HTMLElement/);
+  assert.match(source, /const rootScroller = document\.getElementById\('root'\);/);
+  assert.match(
+    source,
+    /const pageScroller = rootScroller instanceof HTMLElement\s*\n\s*\? rootScroller\s*\n\s*: document\.scrollingElement instanceof HTMLElement\s*\n\s*\? document\.scrollingElement\s*\n\s*: document\.documentElement;/,
+    'اختيار #root مصدر تمرير رئيسياً ثم scrollingElement ثم documentElement كاحتياط',
+  );
+  assert.match(source, /const lastScrollTop = \{ value: readElementScrollTop\(pageScroller\) \};/);
   assert.match(source, /const handledEvents = new WeakSet<Event>\(\);/);
   assert.match(source, /target === pageScroller/);
   assert.match(source, /target === document\.scrollingElement/);
   assert.match(source, /readElementScrollTop\(source\)/);
-  assert.match(source, /readPageScrollTop\(\)/);
-  assert.match(source, /applyScrollPosition\(readPageScrollTop\(\), lastScrollTop\);/);
+  assert.equal(
+    (source.match(/readElementScrollTop\(pageScroller\)/g) ?? []).length,
+    2,
+    'التهيئة والقراءة داخل onScroll من مصدر التمرير نفسه',
+  );
+  assert.match(source, /applyScrollPosition\(readElementScrollTop\(pageScroller\), lastScrollTop\);/);
   assert.match(
     source,
     /pageScroller\.addEventListener\('scroll', onScroll, \{ passive: true \}\);/,

@@ -638,15 +638,18 @@ export default function Shell({
 
     const bindPageScroller = () => {
       if (cancelled) return;
-      // مصدر التمرير الفعلي للرئيسية هو عنصر تمرير المستند (html في الوضع
-      // القياسي) الذي يحمل scrollTop، لا window ولا أي عنصر داخلي. نربط به
-      // مباشرة كما نربط حاوية الريلز، ونضيف التقاط document وwindow لأن
-      // المتصفحات (Chromium وWebKit على الهاتف) تُطلق حدث تمرير المستند على
-      // document؛ والحدث نفسه يُعالج مرة واحدة عبر handledEvents.
-      const pageScroller = document.scrollingElement instanceof HTMLElement
-        ? document.scrollingElement
-        : document.documentElement;
-      const lastScrollTop = { value: readPageScrollTop() };
+      // مصدر التمرير الفعلي للرئيسية هو #root لأن overflow-x: hidden عليه
+      // يجعل overflow-y محسوباً auto، بينما .app-frame ذو ارتفاع ثابت والمحتوى
+      // الطويل يفيض داخله. نربط به مباشرة كما نربط حاوية الريلز، ونضيف التقاط
+      // document وwindow للمتصفحات التي تُطلق تمرير المستند عليهما؛ والحدث
+      // نفسه يُعالج مرة واحدة عبر handledEvents.
+      const rootScroller = document.getElementById('root');
+      const pageScroller = rootScroller instanceof HTMLElement
+        ? rootScroller
+        : document.scrollingElement instanceof HTMLElement
+          ? document.scrollingElement
+          : document.documentElement;
+      const lastScrollTop = { value: readElementScrollTop(pageScroller) };
       const handledEvents = new WeakSet<Event>();
       const isPageScrollTarget = (target: EventTarget | null) => (
         target === window
@@ -661,7 +664,7 @@ export default function Shell({
         handledEvents.add(event);
         // الموضع يُقرأ من مصدر تمرير الصفحة نفسه دائماً، لا من event.target،
         // فلا يعطي عنصر غلاف داخلي scrollTop = 0 ويُبقي الشريط ظاهراً.
-        applyScrollPosition(readPageScrollTop(), lastScrollTop);
+        applyScrollPosition(readElementScrollTop(pageScroller), lastScrollTop);
       };
       pageScroller.addEventListener('scroll', onScroll, { passive: true });
       // WebKit قد يُطلق تمرير المستند على document نفسه (حدث لا يتصاعد إلى
