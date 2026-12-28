@@ -260,6 +260,12 @@ export default function Shell({
   // إعادة فتح الإشعارات على سياق «الاقتراحات» المحفوظ عند الرجوع من ملف شخصي
   // فُتح من بطاقة اقتراح (تُصفَّر مع كل فتح يدوي أو إغلاق عادي).
   const [restoreNotificationsSuggestions, setRestoreNotificationsSuggestions] = useState(false);
+  // إعادة فتح الإشعارات على جلستها المحفوظة عند الرجوع من وجهة داخلية فُتحت من
+  // إشعار (تُصفَّر مع كل فتح يدوي أو إغلاق عادي).
+  const [restoreNotificationsSession, setRestoreNotificationsSession] = useState(false);
+  const handleNotificationsRestoreHandled = useCallback(() => {
+    setRestoreNotificationsSession(false);
+  }, []);
   const [openFollowRequestsOnOpen, setOpenFollowRequestsOnOpen] = useState(false);
   // نظام الأصوات: الصوت المختار من مكتبة أصوات التطبيق — يُربط بالمنشور الجاري إنشاؤه عند النشر
   // مع زمني اقتصاص الصوت (بالثواني) فيسمع الجميع نفس الجزء
@@ -381,6 +387,7 @@ export default function Shell({
   const acknowledgeOpenFollowRequests = useCallback(() => setOpenFollowRequestsOnOpen(false), []);
   const requestOpenFollowRequests = useCallback(() => {
     setRestoreNotificationsSuggestions(false);
+    setRestoreNotificationsSession(false);
     setShowNotifsModal(true);
     setOpenFollowRequestsOnOpen(true);
   }, []);
@@ -930,6 +937,17 @@ export default function Shell({
       }
       if (detail?.type === 'nearby-users') {
         setNearbyUsersView(previous => previous ?? { restoreSession: true });
+        return;
+      }
+      // الرجوع من وجهة داخلية فُتحت من إشعار (ملف شخصي، منشور، تعليق، ريلز،
+      // قصة، محادثة...): أعِد فتح الإشعارات على جلستها المحفوظة بدل الرئيسية،
+      // بلا فتح مزدوج للنافذة.
+      if (detail?.type === 'notifications') {
+        setOpenFollowRequestsOnOpen(false);
+        if (!showNotifsModalRef.current) {
+          setRestoreNotificationsSession(true);
+          setShowNotifsModal(true);
+        }
         return;
       }
       // الرجوع من ملف شخصي فُتح من بطاقة اقتراح: إعادة فتح الإشعارات على
@@ -2735,7 +2753,7 @@ export default function Shell({
           showStories={isFeedPath}
           showSettingsButton={path === '/profile'}
           onOpenSettings={() => setShowSettingsModal(true)}
-          onOpenNotifications={() => { setRestoreNotificationsSuggestions(false); setShowNotifsModal(true); }}
+          onOpenNotifications={() => { setRestoreNotificationsSuggestions(false); setRestoreNotificationsSession(false); setShowNotifsModal(true); }}
           onOpenCreatePost={() => setShowPublishOptionsSheet(true)}
         />
       )}
@@ -2845,14 +2863,17 @@ export default function Shell({
         onCloseSettings={() => setShowSettingsModal(false)}
         profile={profile}
         onProfileUpdate={onProfileUpdate}
-        onOpenNotifications={() => { setRestoreNotificationsSuggestions(false); setShowNotifsModal(true); }}
+        onOpenNotifications={() => { setRestoreNotificationsSuggestions(false); setRestoreNotificationsSession(false); setShowNotifsModal(true); }}
         onSignOut={handleSignOut}
         showNotifsModal={showNotifsModal}
         onCloseNotifications={() => {
           setShowNotifsModal(false);
           setRestoreNotificationsSuggestions(false);
+          setRestoreNotificationsSession(false);
         }}
         restoreNotificationsSuggestions={restoreNotificationsSuggestions}
+        restoreNotificationsSession={restoreNotificationsSession}
+        onNotificationsRestoreHandled={handleNotificationsRestoreHandled}
         openFollowRequests={openFollowRequestsOnOpen}
         onOpenFollowRequestsHandled={acknowledgeOpenFollowRequests}
         onOpenFollowRequests={requestOpenFollowRequests}

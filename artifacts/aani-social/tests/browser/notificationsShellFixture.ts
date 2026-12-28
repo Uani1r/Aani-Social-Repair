@@ -1,0 +1,282 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+
+import {
+  buildSuggestionRows,
+  cardsOf as suggestionCardsOf,
+  CURRENT_USER_ID,
+  installSuggestionsShellFixture,
+  listOf,
+  openNotificationsFromShell,
+  openShell,
+  suggestionCalls,
+  TOTAL_SUGGESTIONS,
+  type SuggestionAvatarMode,
+} from './suggestionsShellFixture';
+
+// ============================================================================
+// Fixture + helpers for the notifications-back-restore proof: the same real
+// Shell + real NotificationsModal harness as suggestions-restore.spec.ts, with
+// an in-memory notifications list long enough to paginate (PAGE_SIZE = 20).
+// Nothing here connects to Supabase or the network: the rows come from
+// window.__aaniSuggestionsShellFixture and are served by the App runtime test
+// client, which honours filters, ordering and .range pagination.
+// ============================================================================
+
+export const NOTIFICATIONS_PAGE_SIZE = 20;
+export const TOTAL_NOTIFICATIONS = 26;
+
+export type NotificationFixtureActor = {
+  id: string;
+  username: string;
+  full_name: string;
+  display_name: string;
+  avatar_url: string | null;
+  gender: string;
+  is_verified: boolean;
+};
+
+/** خمسة أصحاب إشعارات مختلفون كي تتباعد بطاقات الإشعارات ولا تُدمج. */
+export const NOTIFICATION_ACTORS: NotificationFixtureActor[] = [1, 2, 3, 4, 5].map(position => ({
+  id: `c0000000-0000-4000-8000-00000000001${position}`,
+  username: `notif_actor_${position}`,
+  full_name: `صاحب إشعار ${position}`,
+  display_name: `صاحب إشعار ${position}`,
+  avatar_url: null,
+  gender: 'male',
+  is_verified: false,
+}));
+
+type NotificationRowSpec = {
+  type: string;
+  reference?: string;
+  postId?: string;
+  commentId?: string;
+};
+
+/**
+ * صفوف الإشعارات بالترتيب الزمني (الأحدث أولاً — الصف 0 هو الأحدث).
+ * الصفحة الأولى (0..19) تحمل مزيجاً من كل الأقسام، والصفحة الثانية (20..25)
+ * تكمل القائمة كي يُختبر «تحميل المزيد» فعلياً.
+ *   indices 0..19: like, comment, follow, like, comment, like, follow, like,
+ *                  reply, comment, like, follow, like, comment, repost, like,
+ *                  follow, comment, reply, like
+ *   indices 20..25: like, comment, follow, like, reply, repost
+ * الصف 0 إعجاب بتعليق (يحمل comment_id) فيفتح وجهة التعليق، وبقية الإعجابات
+ * إعجاب بمنشورات مختلفة فلا تُجمع في بطاقة واحدة.
+ */
+const NOTIFICATION_ROW_SPECS: NotificationRowSpec[] = [
+  { type: 'like', reference: 'post-a', postId: 'post-a', commentId: 'cmt-a' },
+  { type: 'comment', postId: 'post-c1', commentId: 'cmt-c1' },
+  { type: 'follow' },
+  { type: 'like', reference: 'post-b' },
+  { type: 'comment', postId: 'post-c2', commentId: 'cmt-c2' },
+  { type: 'like', reference: 'post-c' },
+  { type: 'follow' },
+  { type: 'like', reference: 'post-d' },
+  { type: 'reply', postId: 'post-c3', commentId: 'cmt-r1' },
+  { type: 'comment', postId: 'post-c4', commentId: 'cmt-c4' },
+  { type: 'like', reference: 'post-e' },
+  { type: 'follow' },
+  { type: 'like', reference: 'post-f' },
+  { type: 'comment', postId: 'post-c5', commentId: 'cmt-c5' },
+  { type: 'repost', reference: 'post-rp1' },
+  { type: 'like', reference: 'post-g' },
+  { type: 'follow' },
+  { type: 'comment', postId: 'post-c6', commentId: 'cmt-c6' },
+  { type: 'reply', postId: 'post-c7', commentId: 'cmt-r2' },
+  { type: 'like', reference: 'post-h' },
+  { type: 'like', reference: 'post-i' },
+  { type: 'comment', postId: 'post-c8', commentId: 'cmt-c8' },
+  { type: 'follow' },
+  { type: 'like', reference: 'post-j' },
+  { type: 'reply', postId: 'post-c9', commentId: 'cmt-r3' },
+  { type: 'repost', reference: 'post-rp2' },
+];
+
+const NOTIFICATION_CONTENT: Record<string, string> = {
+  like: 'أعجب بمنشورك',
+  comment: 'علّق على منشورك',
+  reply: 'ردّ على تعليقك',
+  follow: 'بدأ بمتابعتك',
+  repost: 'أعاد نشر منشورك',
+};
+
+export function buildNotificationRows(): Array<Record<string, unknown>> {
+  const baseTime = Date.UTC(2026, 11, 27, 12, 0, 0);
+  return NOTIFICATION_ROW_SPECS.map((spec, index) => ({
+    id: `n-${String(index).padStart(2, '0')}`,
+    content: NOTIFICATION_CONTENT[spec.type] ?? 'إشعار تجريبي',
+    type: spec.type,
+    is_read: false,
+    created_at: new Date(baseTime - index * 60_000).toISOString(),
+    content_kind: null,
+    metadata: null,
+    reference_id: spec.reference ?? null,
+    entity_id: null,
+    actor_id: NOTIFICATION_ACTORS[index % NOTIFICATION_ACTORS.length].id,
+    comment_id: spec.commentId ?? null,
+    post_id: spec.postId ?? null,
+  }));
+}
+
+export function buildNotificationsShellFixture(options: {
+  firstAvatar?: SuggestionAvatarMode;
+  secondAvatar?: SuggestionAvatarMode;
+} = {}) {
+  return {
+    rows: buildSuggestionRows(options),
+    notifications: buildNotificationRows(),
+    profiles: [
+      {
+        id: CURRENT_USER_ID,
+        username: 'account_a',
+        full_name: 'Account A',
+        display_name: 'Account A',
+        avatar_url: null,
+        gender: 'male',
+        is_verified: false,
+      },
+      ...NOTIFICATION_ACTORS,
+    ],
+  };
+}
+
+export async function installNotificationsShellFixture(page: Page): Promise<void> {
+  await installSuggestionsShellFixture(page, buildNotificationsShellFixture());
+}
+
+export function notificationCards(page: Page): Locator {
+  return page.locator('.aani-notifications-list > article');
+}
+
+/** نطاقات صفحات قائمة الإشعارات التي طلبها التطبيق فعلاً (0..19 ثم 20..39). */
+export async function notificationPages(page: Page): Promise<Array<{ from: number; to: number }>> {
+  return page.evaluate(() => {
+    const holder = window as unknown as { __aaniNotificationsShellPages?: Array<{ from: number; to: number }> };
+    return holder.__aaniNotificationsShellPages ?? [];
+  });
+}
+
+export async function openNotifications(page: Page): Promise<void> {
+  await openShell(page);
+  await openNotificationsFromShell(page);
+  await expect(notificationCards(page).first()).toBeVisible();
+}
+
+/** اختيار قسم من أقسام الإشعارات والتحقق من ظهوره محدداً. */
+export async function selectNotificationsTab(page: Page, label: string): Promise<void> {
+  await page.getByRole('tab', { name: label }).click();
+  await expect(page.getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true');
+}
+
+/** لقطة كاملة لما تعرضه الشاشة الآن: القسم والنصوص والترتيب والتمرير والصفحات. */
+export async function notificationsSnapshot(page: Page, tabLabel: string): Promise<{
+  tab: string;
+  texts: string[];
+  scrollTop: number;
+  pages: Array<{ from: number; to: number }>;
+}> {
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('tab', { name: tabLabel })).toHaveAttribute('aria-selected', 'true');
+  const texts = await notificationCards(page).allInnerTexts();
+  const scrollTop = await listOf(page).evaluate(element => element.scrollTop);
+  return { tab: tabLabel, texts, scrollTop, pages: await notificationPages(page) };
+}
+
+/** يمرّر قائمة الإشعارات إلى موضع محدّد وينتظر استقراره. */
+export async function scrollNotificationsTo(page: Page, scrollTop: number): Promise<void> {
+  await listOf(page).evaluate((element, top) => {
+    element.scrollTop = top;
+  }, scrollTop);
+  await expect.poll(() => listOf(page).evaluate(element => element.scrollTop)).toBe(scrollTop);
+}
+
+/** يمرّر القائمة إلى أسفلها حتى تُحمَّل الصفحة التالية (تحميل المزيد). */
+export async function loadMoreNotifications(page: Page, expectedCards: number): Promise<void> {
+  await listOf(page).evaluate(element => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect.poll(async () => notificationCards(page).count()).toBe(expectedCards);
+}
+
+/** فتح الملف الشخصي لصاحب الإشعار من صورة البطاقة (رابط الصورة الموحّد). */
+export async function openNotificationActorProfile(page: Page, cardIndex: number): Promise<void> {
+  const card = notificationCards(page).nth(cardIndex);
+  await card.locator('a[aria-label^="الانتقال إلى ملف"]').click();
+  await expect(page.getByTestId('profile-route')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+}
+
+/** فتح وجهة الإشعار من نص البطاقة (المنشور/التعليق/الملف الشخصي...). */
+export async function openNotificationCard(page: Page, cardIndex: number): Promise<void> {
+  await notificationCards(page).nth(cardIndex).locator('button').first().click();
+}
+
+/** الرجوع (زر المتصفح/الهاتف) والتحقق من استعادة الشاشة كما كانت بالضبط. */
+export async function goBackAndExpectNotificationsRestored(
+  page: Page,
+  snapshot: { tab: string; texts: string[]; scrollTop: number; pages: Array<{ from: number; to: number }> },
+): Promise<void> {
+  await page.goBack();
+  await expect(page.getByRole('dialog')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByTestId('profile-route')).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: snapshot.tab })).toHaveAttribute('aria-selected', 'true');
+  await expect(notificationCards(page)).toHaveCount(snapshot.texts.length);
+  expect(await notificationCards(page).allInnerTexts()).toEqual(snapshot.texts);
+  await expect.poll(async () => {
+    const current = await listOf(page).evaluate(element => element.scrollTop);
+    return Math.abs(current - snapshot.scrollTop);
+  }).toBeLessThanOrEqual(1);
+  // لا تُطلب الصفحة الأولى ولا أي صفحة أخرى عند الاستعادة.
+  expect(await notificationPages(page)).toEqual(snapshot.pages);
+}
+
+/** تأكيد أن الانتقال الجديد إلى الرئيسية لا يستعيد الإشعارات. */
+export async function expectNoNotificationsDialog(page: Page): Promise<void> {
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('feed-route')).toBeVisible();
+}
+
+// ---------------------------------------------------------------------------
+// Suggestions helpers reused for the non-regression proof (test 14)
+// ---------------------------------------------------------------------------
+
+export async function openSuggestionsTab(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'الاقتراحات' }).click();
+  await expect(page.getByRole('tab', { name: 'الاقتراحات' })).toHaveAttribute('aria-selected', 'true');
+  await expect(suggestionCardsOf(page)).toHaveCount(NOTIFICATIONS_PAGE_SIZE);
+}
+
+export async function loadAllSuggestions(page: Page): Promise<void> {
+  await listOf(page).evaluate(element => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect.poll(async () => suggestionCardsOf(page).count()).toBe(TOTAL_SUGGESTIONS);
+}
+
+export async function openSuggestionProfileForRestore(page: Page, index: number): Promise<string> {
+  const card = suggestionCardsOf(page).nth(index);
+  const cardText = await card.innerText();
+  await card.locator('button[aria-label^="فتح ملف"]').click();
+  await expect(page.getByTestId('profile-route')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('profile-path')).toContainText('/profile/b0000000-');
+  return cardText;
+}
+
+export async function expectSuggestionsRestored(
+  page: Page,
+  expectedTexts: string[],
+  expectedScrollTop: number,
+): Promise<void> {
+  await expect(page.getByRole('dialog')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByRole('tab', { name: 'الاقتراحات' })).toHaveAttribute('aria-selected', 'true');
+  await expect(suggestionCardsOf(page)).toHaveCount(expectedTexts.length);
+  expect(await suggestionCardsOf(page).allInnerTexts()).toEqual(expectedTexts);
+  await expect.poll(async () => {
+    const current = await listOf(page).evaluate(element => element.scrollTop);
+    return Math.abs(current - expectedScrollTop);
+  }).toBeLessThanOrEqual(1);
+}
+
+export { listOf, openShell, suggestionCalls };

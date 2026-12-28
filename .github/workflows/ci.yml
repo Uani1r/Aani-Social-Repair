@@ -5826,6 +5826,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/suggestions-restore.spec.ts --config=playwright.suggestions-restore.config.ts --project=chromium --project=webkit
 
+      # الرجوع من وجهة داخلية فُتحت من إشعار (ملف شخصي، منشور، تعليق...) يعيد
+      # شاشة الإشعارات نفسها: القسم والقائمة والترتيب والتمرير والصفحات المحمّلة.
+      - name: Run the notifications restore browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/notifications-restore.spec.ts --config=playwright.notifications-restore.config.ts --project=chromium --project=webkit
+
       - name: Run the suggestion card and restore unit tests
         working-directory: artifacts/aani-social
         run: pnpm exec tsx --test ./src/lib/userSuggestions.test.ts

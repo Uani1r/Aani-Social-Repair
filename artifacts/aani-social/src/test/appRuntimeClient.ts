@@ -357,6 +357,110 @@ function readSuggestionsShellFixture(): SuggestionsShellFixture | null {
   return fixture as SuggestionsShellFixture;
 }
 
+/**
+ * بنّاء إشعارات اختبار «الاقتراحات/الإشعارات» في Shell الحقيقي
+ * (`__aaniSuggestionsShellFixture.notifications`): يحترم الفلاتر والترتيب
+ * والترقيم `.range` كما يفعل PostgREST، فتُختبر صفحات القائمة الحقيقية
+ * (الصفحة الأولى ثم «المزيد») واستعادة الجلسة في المتصفح. ولا اتصال بقاعدة
+ * الإنتاج ولا شبكة. يُسجَّل كل نطاق تطلبه قائمة الإشعارات (الاستعلام الذي يحمل
+ * عمود content) في `window.__aaniNotificationsShellPages` للاختبار وحده.
+ */
+function suggestionsShellNotificationsBuilder(rows: AnyRecord[]): AnyRecord {
+  let filtered = [...rows];
+  let ordered = [...filtered];
+  const orders: { column: string; ascending: boolean }[] = [];
+  let from = 0;
+  let to = Number.MAX_SAFE_INTEGER;
+  let limit: number | null = null;
+  let columns = '';
+
+  const applySort = () => {
+    if (orders.length === 0) {
+      ordered = [...filtered];
+      return;
+    }
+    ordered = [...filtered].sort((a, b) => {
+      for (const order of orders) {
+        const av = a[order.column];
+        const bv = b[order.column];
+        const cmp = typeof av === 'number' && typeof bv === 'number'
+          ? av - bv
+          : String(av ?? '').localeCompare(String(bv ?? ''));
+        if (cmp !== 0) return order.ascending ? cmp : -cmp;
+      }
+      return 0;
+    });
+  };
+  const syncFilter = (next: AnyRecord[]) => {
+    filtered = next;
+    applySort();
+  };
+  const resolveList = (): AnyRecord[] => {
+    if (limit !== null) return ordered.slice(0, limit);
+    return ordered.slice(from, to + 1);
+  };
+  const resolveResult = (): StubResult => ({
+    data: resolveList(),
+    error: null,
+    count: filtered.length,
+  });
+
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) builder[method] = () => builder;
+  builder.select = (selected?: unknown) => {
+    if (typeof selected === 'string') columns = selected;
+    return builder;
+  };
+  builder.eq = (column: string, value: unknown) => {
+    syncFilter(filtered.filter(row => String(row?.[column]) === String(value)));
+    return builder;
+  };
+  builder.neq = (column: string, value: unknown) => {
+    syncFilter(filtered.filter(row => String(row?.[column]) !== String(value)));
+    return builder;
+  };
+  builder.in = (column: string, values: unknown) => {
+    const allowed = new Set((Array.isArray(values) ? values : []).map(String));
+    syncFilter(filtered.filter(row => allowed.has(String(row?.[column]))));
+    return builder;
+  };
+  builder.not = (column: string, operator: string, value: unknown) => {
+    if (operator !== 'in') return builder;
+    const excluded = new Set(
+      String(value ?? '').replace(/[()"]/g, '').split(',').map(item => item.trim()).filter(Boolean),
+    );
+    syncFilter(filtered.filter(row => !excluded.has(String(row?.[column]))));
+    return builder;
+  };
+  builder.order = (column: string, options?: { ascending?: boolean }) => {
+    orders.push({ column, ascending: options?.ascending !== false });
+    applySort();
+    return builder;
+  };
+  builder.range = (start: number, end: number) => {
+    from = start;
+    to = end;
+    // نطاقات قائمة الإشعارات وحدها (استعلام يحمل عمود المحتوى) تُسجَّل للاختبار.
+    if (columns.includes('content') && typeof window !== 'undefined') {
+      const holder = window as unknown as { __aaniNotificationsShellPages?: Array<{ from: number; to: number }> };
+      if (!Array.isArray(holder.__aaniNotificationsShellPages)) holder.__aaniNotificationsShellPages = [];
+      holder.__aaniNotificationsShellPages.push({ from: start, to: end });
+    }
+    return builder;
+  };
+  builder.limit = (value: number) => {
+    limit = Number(value) > 0 ? Number(value) : null;
+    return builder;
+  };
+  builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+    Promise.resolve(resolveResult()).then(resolve, reject);
+  builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(resolveResult()).catch(reject);
+  builder.finally = (run: () => void) => Promise.resolve(resolveResult()).finally(run);
+  builder.single = () => Promise.resolve({ data: (resolveList()[0] ?? null), error: null });
+  builder.maybeSingle = () => builder.single();
+  return builder;
+}
+
 /** يسجّل نداءات العميل التجريبي للاقتراحات في نافذة الاختبار. */
 function recordSuggestionsShellRpc(params: Record<string, unknown> | undefined): void {
   if (typeof window === 'undefined') return;
@@ -1250,10 +1354,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       if (suggestionsShellFixture) {
         if (table === 'notifications') {
           const rows = suggestionsShellFixture.notifications ?? [];
-          return makeBuilder(
-            { data: rows, error: null, count: rows.length },
-            { data: rows[0] ?? null, error: null },
-          );
+          return suggestionsShellNotificationsBuilder(rows);
         }
         if (table === 'profiles') {
           const rows = suggestionsShellFixture.profiles
