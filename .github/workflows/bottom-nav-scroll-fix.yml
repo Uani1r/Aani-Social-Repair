@@ -7,9 +7,8 @@ name: Bottom nav scroll fix checks
 # but does not turn this focused check red; a new branch-only failure does.
 on:
   push:
-    branches: [fix/bottom-nav-scroll-source, fix/home-root-scroller-source]
+    branches: [fix/bottom-nav-scroll-source]
     paths:
-      - '.github/workflows/bottom-nav-scroll-fix.yml'
       - 'artifacts/aani-social/src/**'
       - 'artifacts/aani-social/tests/**'
       - 'artifacts/aani-social/package.json'
