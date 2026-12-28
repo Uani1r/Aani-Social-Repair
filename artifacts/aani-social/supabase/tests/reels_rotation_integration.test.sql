@@ -216,7 +216,7 @@ values (gen_random_uuid(), '00000000-0000-4000-8000-0000000000ff',
 
 -- 8) الاستدعاء الفعلي بصفة authenticated
 set role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', true);
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', false);
 
 create temp table t_engine_40 as
   select * from public.aani_get_personalized_reels_relevance(40, 40);
