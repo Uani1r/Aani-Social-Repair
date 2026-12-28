@@ -79,7 +79,7 @@ test('الحاظر A يفتح ملف B: زر إلغاء الحظر مكان ال
 
   const unblock = page.getByRole('button', { name: 'إلغاء الحظر' });
   await expect(unblock).toBeVisible();
-  await expect(page.getByText('Account B')).toBeVisible();
+  await expect(page.getByText('Account B', { exact: true }).first()).toBeVisible();
 
   await unblock.click();
   await expect(page.getByRole('button', { name: 'متابعة' })).toBeVisible();
