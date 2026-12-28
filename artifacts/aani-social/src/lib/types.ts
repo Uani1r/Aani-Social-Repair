@@ -26,6 +26,11 @@ export type Profile = {
   show_birth_date?: boolean | null;
   show_post_views?: boolean | null;
   website?: string | null;
+  phone_number?: string | null;
+  show_phone?: boolean | null;
+  show_website?: boolean | null;
+  founder_number?: number | null;
+  show_founder_number?: boolean | null;
   bio: string;
   /** جنس صاحب الملف — يحدد شكل الأيقونة الافتراضية عند غياب صورة شخصية */
   gender?: 'male' | 'female' | null;

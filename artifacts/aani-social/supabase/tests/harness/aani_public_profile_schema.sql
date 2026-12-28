@@ -61,6 +61,7 @@ create table if not exists public.profiles (
   bio text,
   job text,
   website text,
+  phone_number text,
   gender text,
   is_private boolean not null default false,
   is_nearby_visible boolean not null default true,
@@ -79,6 +80,10 @@ create table if not exists public.profiles (
   show_city boolean not null default true,
   show_job boolean not null default false,
   show_birth_date boolean not null default false,
+  show_phone boolean not null default false,
+  show_website boolean not null default true,
+  founder_number integer not null default 0,
+  show_founder_number boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

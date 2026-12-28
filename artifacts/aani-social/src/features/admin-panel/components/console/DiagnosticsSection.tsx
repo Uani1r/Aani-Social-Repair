@@ -13,6 +13,7 @@ import { RefreshCw } from 'lucide-react';
 import type { AdminSystemHealth } from '../../console/types';
 import { FINAL_DELETE_DISABLED_REASON, MESSAGE_REVIEW_DISABLED_REASON, formatAdminDate } from '../../console/format';
 import { consoleSystemHealth } from '../../services/console';
+import { adminFounderNumbersSetEnabled, adminFounderNumbersState } from '../../services/rpc';
 import {
   ConsoleButton,
   EmptyState,
@@ -20,6 +21,7 @@ import {
   Notice,
   ResultLine,
   StatusPill,
+  Toggle,
 } from './ui';
 
 const notAvailable = 'غير متاح';
@@ -37,6 +39,32 @@ export default function DiagnosticsSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
+
+  const [founderEnabled, setFounderEnabled] = useState(false);
+  const [founderLastNumber, setFounderLastNumber] = useState(0);
+  const [founderLoading, setFounderLoading] = useState(true);
+  const [founderSaving, setFounderSaving] = useState(false);
+  const [founderMessage, setFounderMessage] = useState<string | null>(null);
+  const [founderError, setFounderError] = useState<string | null>(null);
+
+  const loadFounder = useCallback(async () => {
+    setFounderLoading(true);
+    setFounderError(null);
+    const result = await adminFounderNumbersState();
+    if (result.ok) {
+      if (result.data) {
+        setFounderEnabled(result.data.enabled);
+        setFounderLastNumber(result.data.lastFounderNumber);
+      }
+    } else {
+      setFounderError(result.error ?? 'تعذّر تحميل إعداد الرقم التأسيسي.');
+    }
+    setFounderLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadFounder();
+  }, [loadFounder]);
 
   const run = useCallback(async () => {
     setLoading(true);
@@ -59,6 +87,24 @@ export default function DiagnosticsSection() {
 
   const failed = health?.outbox.failed ?? 0;
   const pending = health?.outbox.pending ?? 0;
+
+  const toggleFounder = useCallback(async (next: boolean) => {
+    if (founderSaving) return;
+    setFounderSaving(true);
+    setFounderMessage(null);
+    setFounderError(null);
+    const result = await adminFounderNumbersSetEnabled(next);
+    if (result.ok) {
+      if (result.data) {
+        setFounderEnabled(result.data.enabled);
+        setFounderLastNumber(result.data.lastFounderNumber);
+        setFounderMessage(result.data.enabled ? 'تم تشغيل الرقم التأسيسي.' : 'تم إيقاف الرقم التأسيسي.');
+      }
+    } else {
+      setFounderError(result.error ?? 'تعذّر تغيير إعداد الرقم التأسيسي.');
+    }
+    setFounderSaving(false);
+  }, [founderSaving]);
 
   return (
     <div className="aani-console-section">
@@ -132,6 +178,27 @@ export default function DiagnosticsSection() {
             </div>
             <Notice>{MESSAGE_REVIEW_DISABLED_REASON}</Notice>
             <Notice>{FINAL_DELETE_DISABLED_REASON}</Notice>
+          </div>
+
+          <div className="aani-console-card">
+            <h3 className="aani-console-card__title">الرقم التأسيسي</h3>
+            <div className="aani-console-inline" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>تفعيل منح أرقام تسلسلية للحسابات الجديدة</span>
+              <Toggle
+                checked={founderEnabled}
+                onChange={(next) => void toggleFounder(next)}
+                label="الرقم التأسيسي"
+                disabled={founderLoading || founderSaving}
+              />
+            </div>
+            {founderLoading ? <LoadingLine text="جارٍ تحميل الإعداد…" /> : null}
+            {founderError ? <Notice tone="strong">{founderError}</Notice> : null}
+            {founderMessage ? <ResultLine>{founderMessage}</ResultLine> : null}
+            <Notice>
+              الحالة: {founderEnabled ? 'مفعّل' : 'مطفأ'} — آخر رقم مخصص:{' '}
+              {new Intl.NumberFormat('ar').format(founderLastNumber)}. إيقاف الميزة لا يصفر
+              العداد ولا يغيّر الأرقام المخصصة.
+            </Notice>
           </div>
 
           <a href="/admin/notification-diagnostics" className="aani-console-button aani-console-button--ghost aani-console-button--block">

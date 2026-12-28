@@ -92,8 +92,9 @@ declare
   v_columns text;
   v_expected constant text :=
     'avatar_url, bio, birth_date, city, cover_position_x, cover_position_y, cover_url, '
-    || 'created_at, display_name, full_name, gender, id, is_deactivated, is_private, '
-    || 'job, location, show_birth_date, show_city, show_job, updated_at, username, website';
+    || 'created_at, display_name, founder_number, full_name, gender, id, is_deactivated, is_private, '
+    || 'job, location, phone_number, show_birth_date, show_city, show_founder_number, show_job, '
+    || 'show_phone, show_website, updated_at, username, website';
   v_reason text;
 begin
   if to_regprocedure('public.aani_public_profile(uuid)') is null then

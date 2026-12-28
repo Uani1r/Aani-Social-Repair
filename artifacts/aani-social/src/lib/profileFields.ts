@@ -21,9 +21,10 @@ import type { Profile } from '@/lib/types';
 export const PUBLIC_PROFILE_COLUMNS = [
   'id', 'username', 'full_name', 'display_name', 'avatar_url',
   'cover_url', 'cover_position_x', 'cover_position_y',
-  'bio', 'website', 'gender',
+  'bio', 'gender',
   'is_private', 'is_nearby_visible', 'is_deactivated',
   'show_city', 'show_job', 'show_birth_date', 'show_post_views',
+  'show_phone', 'show_website', 'show_founder_number',
   'created_at', 'updated_at',
 ].join(',');
 
@@ -85,7 +86,7 @@ export type PublicProfileRow = Omit<Partial<Profile>, 'job'> & Pick<Profile, 'id
  * وbirth_date بـ show_birth_date، وjob بـ show_job). لا تُقرأ مباشرة من الجدول:
  * يُعيدها aani_public_profile فارغة عندما يختار صاحب الحساب إخفاءها.
  */
-export type ConditionalProfileFields = Pick<Profile, 'city' | 'location' | 'birth_date' | 'job'>;
+export type ConditionalProfileFields = Pick<Profile, 'city' | 'location' | 'birth_date' | 'job' | 'website' | 'phone_number' | 'founder_number'>;
 
 /**
  * يقرأ حقول الملف المشروطة بأعلام الظهور عبر الدالة المصرّح بها.
@@ -106,7 +107,7 @@ export async function fetchConditionalProfileFields(
     }
 
     const row = (Array.isArray(data) ? data[0] : data) as
-      | { city?: unknown; location?: unknown; birth_date?: unknown; job?: unknown }
+      | { city?: unknown; location?: unknown; birth_date?: unknown; job?: unknown; website?: unknown; phone_number?: unknown; founder_number?: unknown }
       | null;
     if (!row) return null;
 
@@ -115,6 +116,9 @@ export async function fetchConditionalProfileFields(
       location: typeof row.location === 'string' ? row.location : null,
       birth_date: typeof row.birth_date === 'string' ? row.birth_date : null,
       job: typeof row.job === 'string' ? row.job : null,
+      website: typeof row.website === 'string' ? row.website : null,
+      phone_number: typeof row.phone_number === 'string' ? row.phone_number : null,
+      founder_number: typeof row.founder_number === 'number' ? row.founder_number : null,
     };
   } catch (error) {
     console.warn('[profile] فشل طلب حقول الملف المشروطة:', error);
