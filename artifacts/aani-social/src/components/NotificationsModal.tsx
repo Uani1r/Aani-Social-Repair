@@ -1233,11 +1233,10 @@ export default function NotificationsModal({
   // الإشعارات قبل الإغلاق كي يعيد الرجوع القسم والقائمة والتمرير نفسها.
   const navigateToProfile = (userId: string, restoreSuggestions = false) => {
     if (!userId) return;
-    const profilePath = `/profile/${encodeURIComponent(userId)}`;
     pendingSuggestionRestore = restoreSuggestions;
-    if (!restoreSuggestions) prepareNotificationsRestore(profilePath);
+    if (!restoreSuggestions) prepareNotificationsRestore(`/profile/${encodeURIComponent(userId)}`);
     releaseOverlayBackForNavigation();
-    setLocation(profilePath);
+    setLocation(`/profile/${encodeURIComponent(userId)}`);
     onClose();
   };
 
