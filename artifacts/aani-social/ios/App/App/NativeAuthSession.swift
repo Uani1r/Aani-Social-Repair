@@ -96,14 +96,15 @@ final class NativeAuthSessionStore {
         return token
     }
 
-    /** الرمز الحالي لا يُعتبر جلسة إلا إذا نجح حفظه ووُضع مؤشر الجلسة. */
+    /** الرمز الحالي لا يُعتبر جلسة إلا إذا نجح حفظه ووُضع مؤشر الجلسة وطابق sub مخزوناً. */
     var accessToken: String? {
         guard defaults.bool(forKey: Self.activeKey),
               let token = rawToken() else { return nil }
-        if let expected = defaults.string(forKey: Self.subjectKey), !expected.isEmpty,
-           Self.tokenSubject(token) != expected {
-            return nil
-        }
+        let subject = Self.tokenSubject(token)
+        guard !subject.isEmpty,
+              let expected = defaults.string(forKey: Self.subjectKey),
+              !expected.isEmpty,
+              subject == expected else { return nil }
         return token
     }
 

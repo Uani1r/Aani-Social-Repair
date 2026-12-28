@@ -45,6 +45,15 @@ private func makeToken(sub: String) -> String {
     return "\(header).\(payload).signature-\(sub)"
 }
 
+private func makeToken(payloadJSON: String) -> String {
+    let header = "eyJhbGciOiJIUzI1NiJ9"
+    let payload = Data(payloadJSON.utf8).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-")
+        .replacingOccurrences(of: "/", with: "_")
+        .replacingOccurrences(of: "=", with: "")
+    return "\(header).\(payload).signature"
+}
+
 final class NativeAuthSessionTests: XCTestCase {
     private var defaults: UserDefaults!
     private var keychain: FakeNativeKeychain!
@@ -86,6 +95,20 @@ final class NativeAuthSessionTests: XCTestCase {
     private func queuePending(_ callId: String) {
         store.queuePendingAction(action: "decline", callId: callId, callerId: "caller")
         store.writeQueue(["hash-\(callId)"])
+    }
+
+    private func forceStoredToken(
+        _ token: String,
+        active: Bool = true,
+        subject: String? = nil
+    ) {
+        keychain.stored = Data(token.utf8)
+        defaults.set(active, forKey: NativeAuthSessionStore.activeKey)
+        if let subject = subject {
+            defaults.set(subject, forKey: NativeAuthSessionStore.subjectKey)
+        } else {
+            defaults.removeObject(forKey: NativeAuthSessionStore.subjectKey)
+        }
     }
 
     func testLogoutSuccessDeletesTokenAndClearsSessionState() {
@@ -224,5 +247,65 @@ final class NativeAuthSessionTests: XCTestCase {
         XCTAssertEqual(store.publicKey, "public-key")
         XCTAssertNotNil(defaults.string(forKey: NativeAuthSessionStore.urlKey))
         XCTAssertNotNil(defaults.string(forKey: NativeAuthSessionStore.keyKey))
+    }
+
+    func testTokenWithoutSubReturnsNilEvenWithActiveMarker() {
+        let token = makeToken(payloadJSON: "{\"role\":\"authenticated\"}")
+        forceStoredToken(token, active: true, subject: "user-a")
+
+        XCTAssertNil(store.accessToken)
+    }
+
+    func testTokenWithInvalidPayloadReturnsNil() {
+        let invalidJSON = makeToken(payloadJSON: "not-json")
+        forceStoredToken(invalidJSON, active: true, subject: "user-a")
+        XCTAssertNil(store.accessToken)
+
+        let malformedJWT = "not-a-jwt"
+        forceStoredToken(malformedJWT, active: true, subject: "user-a")
+        XCTAssertNil(store.accessToken)
+    }
+
+    func testMissingSubjectKeyReturnsNilWithStoredTokenAndActiveMarker() {
+        let oldToken = login("user-a")
+        XCTAssertEqual(store.accessToken, oldToken)
+        defaults.removeObject(forKey: NativeAuthSessionStore.subjectKey)
+        XCTAssertEqual(defaults.bool(forKey: NativeAuthSessionStore.activeKey), true)
+        XCTAssertEqual(keychain.stored.flatMap { String(data: $0, encoding: .utf8) }, oldToken)
+
+        XCTAssertNil(store.accessToken)
+    }
+
+    func testSubjectMismatchDoesNotReturnPreviousAccountToken() {
+        let tokenA = login("user-a")
+        defaults.set("user-b", forKey: NativeAuthSessionStore.subjectKey)
+
+        XCTAssertNotEqual(store.accessToken, tokenA)
+        XCTAssertNil(store.accessToken)
+    }
+
+    func testTokenWithoutSubDoesNotReturnPreviousAccountToken() {
+        let tokenA = login("user-a")
+        let tokenWithoutSub = makeToken(payloadJSON: "{\"session_id\":\"s\"}")
+        forceStoredToken(tokenWithoutSub, active: true, subject: "user-a")
+
+        XCTAssertNotEqual(store.accessToken, tokenA)
+        XCTAssertNil(store.accessToken)
+    }
+
+    func testValidLoginAndRefreshStillReturnMatchingToken() {
+        let tokenA = login("user-a")
+        XCTAssertEqual(store.accessToken, tokenA)
+        XCTAssertEqual(defaults.string(forKey: NativeAuthSessionStore.subjectKey), "user-a")
+
+        let refreshed = makeToken(sub: "user-a")
+        store.setAuthSession(
+            accessToken: refreshed,
+            supabaseUrl: nil,
+            supabaseKey: nil
+        )
+
+        XCTAssertEqual(store.accessToken, refreshed)
+        XCTAssertEqual(defaults.string(forKey: NativeAuthSessionStore.subjectKey), "user-a")
     }
 }
