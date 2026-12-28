@@ -229,22 +229,63 @@ select public.aani_pf_test_assert(
 );
 
 -- 7) عدم حجز رقم عند فشل إنشاء الملف (rollback ذري عبر مسار Trigger).
-do $$
+--    trigger مؤقت يرفض مستخدماً محدداً بعد تخصيص الرقم، للتحقق من تراجع
+--    إدراج auth.users والعداد معاً، ثم تنظيف trigger الاختبار.
+reset role;
+
+create or replace function public.aani_pf_fail_profile_insert()
+returns trigger
+language plpgsql
+as $$
 begin
+  if new.id = 'e0000000-0000-0000-0000-000000000001'::uuid then
+    raise exception 'forced profile insert failure';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists aani_pf_fail_profile_insert_trg on public.profiles;
+create trigger aani_pf_fail_profile_insert_trg
+  before insert on public.profiles
+  for each row execute function public.aani_pf_fail_profile_insert();
+
+-- التأكد من تفعيل الميزة قبل الاختبار.
+update public.aani_founder_number_settings
+set founder_numbers_enabled = true
+where id = 1;
+
+do $$
+declare
+  v_before integer;
+begin
+  select last_founder_number into v_before
+  from public.aani_founder_number_settings where id = 1;
+
   begin
     insert into auth.users (id, email)
     values ('e0000000-0000-0000-0000-000000000001', 'pf_fail@test.local');
-    raise exception 'forced failure after profile creation';
+    raise exception 'ASSERT: expected profile insert failure did not occur';
   exception when others then
     null;
   end;
-end
+
+  if exists (
+    select 1 from auth.users
+    where id = 'e0000000-0000-0000-0000-000000000001'::uuid
+  ) then
+    raise exception 'ASSERT: auth.users insert must roll back on profile failure';
+  end if;
+
+  if (select last_founder_number from public.aani_founder_number_settings where id = 1) <> v_before then
+    raise exception 'ASSERT: a failed profile insert must not reserve a number';
+  end if;
+end;
 $$;
 
-select public.aani_pf_test_assert(
-  (select last_founder_number from public.aani_founder_number_settings where id = 1) = 7,
-  'a failed transaction must not reserve a number'
-);
+-- تنظيف trigger الاختبار.
+drop trigger if exists aani_pf_fail_profile_insert_trg on public.profiles;
+drop function if exists public.aani_pf_fail_profile_insert();
 
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
