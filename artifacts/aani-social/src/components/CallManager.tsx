@@ -260,7 +260,7 @@ function createCallId(): string {
   });
 }
 
-function CallAvatar({ peer, className = '' }: { peer: CallPeer; className?: string }) {
+export function CallAvatar({ peer, className = '' }: { peer: CallPeer; className?: string }) {
   // صورة الطرف الآخر: تُوقَّع وتنفّذ إعادة المحاولة/البديل الموحّد عبر
   // ProfileAvatar، فلا تبقى صورة مكسورة عند غياب الرابط أو فشل تحميلها.
   return (
