@@ -21,7 +21,7 @@ export default defineConfig({
       AANI_TEST_REAL_SIGNED_MEDIA: '1',
       AANI_TEST_PORT: '4182',
     },
-    url: 'http://127.0.0.1:4182/suggestions-avatar-test.html',
+    url: 'http://127.0.0.1:4182/suggestions-shell-test.html',
     reuseExistingServer: false,
     strictPort: true,
     timeout: 120_000,

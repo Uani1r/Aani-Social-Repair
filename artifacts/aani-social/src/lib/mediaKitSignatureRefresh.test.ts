@@ -350,14 +350,14 @@ test('نجاح التجديد: غياب ik-s يصل فعلاً إلى طلب ا�
       json: async () => ({ url: `${IMAGE}?ik-t=4102444800&ik-s=${SIG}`, expire: 4_102_444_800 }),
     }),
   });
-  const raw = `${IMAGE}`;
+  const raw = 'https://ik.imagekit.io/anisocial/aani/u-renew/photo.png';
   try {
     const resolved = await resolveMediaUrl(raw);
     // غياب التوقيع وصل إلى مسار طلب التوقيع الجديد (وليس عرض الرابط كما هو).
     assert.equal(stub.calls.length, 1, 'الطلب الأول لم يصل أو تكرر');
     assert.equal(stub.calls[0].startsWith('/api/media/imagekit-sign?path='), true);
     assert.equal(
-      stub.calls[0].includes(encodeURIComponent('/anisocial/aani/u1/photo.png')),
+      stub.calls[0].includes(encodeURIComponent('/anisocial/aani/u-renew/photo.png')),
       true,
       'المسار ليس هو المطلوب توقيعه',
     );
@@ -369,6 +369,37 @@ test('نجاح التجديد: غياب ik-s يصل فعلاً إلى طلب ا�
   } finally {
     stub.restore();
     forgetMediaFailure(raw);
+  }
+});
+
+test('رابط ImageKit بلا توقيع بعد فشل تحميله: لا يُعاد عرضه قبل الموقّع الجديد', async () => {
+  const missingRaw = 'https://ik.imagekit.io/anisocial/aani/u-missing/profile/avatar.webp';
+  const fresh = `${missingRaw}?ik-t=4102444800&ik-s=${SIG}`;
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 'test-token' } }, error: null }),
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ url: fresh, expire: 4_102_444_800 }),
+    }),
+  });
+  try {
+    assert.equal(imageKitSignatureState(missingRaw), 'missing');
+    // خارج الوضع الصارم يُعرض الرابط المخزّن أولاً (أفضل جهد).
+    assert.equal(resolveMediaUrlSync(missingRaw), missingRaw);
+    // فشل تحميل <img> (403 للرابط غير الموقّع): يُمسح الفشل ويُجبر طلب توقيع.
+    forgetMediaFailure(missingRaw);
+    assert.equal(
+      resolveMediaUrlSync(missingRaw),
+      null,
+      'عاد الرابط غير الموقّع نفسه بعد الفشل قبل وصول الموقّع الجديد',
+    );
+    const resolved = await resolveMediaUrl(missingRaw);
+    assert.equal(stub.calls.length, 1, 'لم يُطلب رابط موقّع من الخادم');
+    assert.equal(resolved, fresh, 'لم يُعرض الرابط الموقّع الجديد');
+  } finally {
+    stub.restore();
+    forgetMediaFailure(missingRaw);
   }
 });
 

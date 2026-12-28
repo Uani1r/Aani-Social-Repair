@@ -37,6 +37,11 @@ const IMAGEKIT_ENDPOINT = "https://ik.imagekit.io/testaccount";
 const IMAGEKIT_PRIVATE_KEY = "integration-imagekit-private-key";
 const OBJECT_PATH = "/community/a0000000/posts/a.jpg";
 const RELATIVE_PATH = "community/a0000000/posts/a.jpg";
+// مسار صورة الحساب الحقيقي الذي يطلبه UserSuggestionCard عبر ImageKit.
+const AVATAR_OWNER_ID = "b0000000-0000-4000-8000-000000000001";
+const ACCOUNT_AVATAR_PATH = `/anisocial/aani/${AVATAR_OWNER_ID}/profile/avatar.webp`;
+const ACCOUNT_AVATAR_ENDPOINT = "https://ik.imagekit.io/anisocial";
+const ACCOUNT_AVATAR_RELATIVE_PATH = `aani/${AVATAR_OWNER_ID}/profile/avatar.webp`;
 
 type FakeState = {
   /** هل رمز الجلسة صالح في خدمة المصادقة البديلة؟ */
@@ -49,6 +54,8 @@ type FakeState = {
   gatedFailureBody: Record<string, unknown>;
   /** القرار القديم الذي لا يفحص تعطيل المستدعي. */
   reviewedDecision: boolean;
+  /** أجسام طلبات البوابة كما وصلت فعلاً إلى RPC. */
+  gatedRequests: Array<Record<string, unknown>>;
 };
 
 const state: FakeState = {
@@ -57,7 +64,29 @@ const state: FakeState = {
   gatedFailureStatus: null,
   gatedFailureBody: {},
   reviewedDecision: true,
+  gatedRequests: [],
 };
+
+/**
+ * نسخة اختبارية من قاعدة استخراج المالك في aani_media_owner_id (20270208000000):
+ * <endpointId>/aani/<userId>/...  ← segments[2]، و/aani/<userId>/... ← segments[1].
+ */
+function extractMediaOwnerFromPath(path: string): string | null {
+  const cleaned = path
+    .split("#")[0]
+    .split("?")[0]
+    .replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/]+/, "");
+  const segments = cleaned
+    .split("/")
+    .filter(segment => segment !== "" && !/^tr:/i.test(segment));
+  let ownerId: string | null = null;
+  if (segments.length >= 3 && segments[1] === "aani") ownerId = segments[2];
+  else if (segments.length >= 2 && segments[0] === "aani") ownerId = segments[1];
+  else if (segments.length >= 1) ownerId = segments[0];
+  return ownerId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ownerId)
+    ? ownerId.toLowerCase()
+    : null;
+}
 
 let fakeSupabase: Server;
 let api: Server;
@@ -78,18 +107,28 @@ function startFakeSupabase(): Promise<Server> {
       return json(res, 200, { id: USER_ID });
     }
     if (url.pathname === "/rest/v1/rpc/aani_can_read_media_object_gated") {
-      if (state.gatedFailureStatus !== null) {
-        return json(res, state.gatedFailureStatus, state.gatedFailureBody);
-      }
-      if (state.gatedDecision === null) {
-        // الترحيل 20271210000000 غير مطبَّق بعد: PostgREST يُعيد 404/PGRST202.
-        return json(res, 404, {
-          code: "PGRST202",
-          message: "function not found",
-          details: "raw postgres detail secret=/private/path",
-        });
-      }
-      return json(res, 200, state.gatedDecision);
+      let rawBody = "";
+      req.on("data", chunk => { rawBody += String(chunk); });
+      req.on("end", () => {
+        try {
+          state.gatedRequests.push(JSON.parse(rawBody) as Record<string, unknown>);
+        } catch {
+          state.gatedRequests.push({});
+        }
+        if (state.gatedFailureStatus !== null) {
+          return json(res, state.gatedFailureStatus, state.gatedFailureBody);
+        }
+        if (state.gatedDecision === null) {
+          // الترحيل 20271210000000 غير مطبَّق بعد: PostgREST يُعيد 404/PGRST202.
+          return json(res, 404, {
+            code: "PGRST202",
+            message: "function not found",
+            details: "raw postgres detail secret=/private/path",
+          });
+        }
+        return json(res, 200, state.gatedDecision);
+      });
+      return;
     }
     if (url.pathname === "/rest/v1/rpc/aani_can_read_media_object") {
       // القرار القديم لا يفحص تعطيل المستدعي — يُختبر أن المسار لا يعتمده.
@@ -188,6 +227,7 @@ beforeEach(() => {
   state.gatedFailureStatus = null;
   state.gatedFailureBody = {};
   state.reviewedDecision = true;
+  state.gatedRequests = [];
   process.env["IMAGEKIT_URL_ENDPOINT"] = IMAGEKIT_ENDPOINT;
   process.env["IMAGEKIT_PRIVATE_KEY"] = IMAGEKIT_PRIVATE_KEY;
 });
@@ -195,6 +235,76 @@ beforeEach(() => {
 after(async () => {
   await new Promise<void>(resolve => api.close(() => resolve()));
   await new Promise<void>(resolve => fakeSupabase.close(() => resolve()));
+});
+
+test("صورة الحساب: استخراج المالك من المسار وقبول البوابة وتوقيع ImageKit", async () => {
+  process.env["IMAGEKIT_URL_ENDPOINT"] = ACCOUNT_AVATAR_ENDPOINT;
+  const { status, body } = await requestSignature(ACCOUNT_AVATAR_PATH);
+  assert.equal(status, 200);
+  assert.equal(body["success"], true);
+
+  const gateBody = state.gatedRequests.at(-1);
+  assert.equal(gateBody?.["p_object_name"], ACCOUNT_AVATAR_PATH, "the exact account avatar path reaches the gate");
+  assert.equal(extractMediaOwnerFromPath(String(gateBody?.["p_object_name"])), AVATAR_OWNER_ID);
+
+  const expire = Number(body["expire"]);
+  assert.ok(Number.isFinite(expire), "expire must be a number");
+  assert.ok(expire > Math.floor(Date.now() / 1000), "the signed URL must not be expired");
+  const url = String(body["url"]);
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, "https://ik.imagekit.io");
+  assert.equal(parsed.pathname, ACCOUNT_AVATAR_PATH);
+  assert.equal(parsed.searchParams.get("ik-t"), String(expire));
+  assert.equal(parsed.searchParams.get("ik-s"), expectedSignature(ACCOUNT_AVATAR_RELATIVE_PATH, expire));
+  assert.ok(!JSON.stringify(body).includes(IMAGEKIT_PRIVATE_KEY));
+});
+
+test("صورة الحساب: رفض البوابة ⇒ 403 بلا رابط أو توقيع", async () => {
+  process.env["IMAGEKIT_URL_ENDPOINT"] = ACCOUNT_AVATAR_ENDPOINT;
+  state.gatedDecision = false;
+  const { status, body, raw } = await requestSignature(ACCOUNT_AVATAR_PATH);
+  assert.equal(status, 403);
+  assert.equal(body["success"], false);
+  assert.equal(body["url"], undefined);
+  assert.equal(state.gatedRequests.at(-1)?.["p_object_name"], ACCOUNT_AVATAR_PATH);
+  assert.equal(extractMediaOwnerFromPath(String(state.gatedRequests.at(-1)?.["p_object_name"])), AVATAR_OWNER_ID);
+  assert.ok(!raw.includes("ik-s="), `a signature leaked: ${raw}`);
+  assert.ok(!raw.includes(ACCOUNT_AVATAR_PATH), `avatar path leaked: ${raw}`);
+  assert.ok(!raw.includes(AVATAR_OWNER_ID), `avatar owner leaked: ${raw}`);
+});
+
+test("صورة الحساب: غياب الجلسة 401 وفشل البوابة 503 بلا توقيع", async () => {
+  process.env["IMAGEKIT_URL_ENDPOINT"] = ACCOUNT_AVATAR_ENDPOINT;
+
+  const missing = await requestSignature(ACCOUNT_AVATAR_PATH, null);
+  assert.equal(missing.status, 401);
+  assert.equal(missing.body["url"], undefined);
+  assert.ok(!missing.raw.includes("ik-s="), "no signature without a session");
+
+  state.userValid = false;
+  const invalid = await requestSignature(ACCOUNT_AVATAR_PATH);
+  assert.equal(invalid.status, 401);
+  assert.equal(invalid.body["url"], undefined);
+  assert.equal(state.gatedRequests.length, 0, "the gate is not called with an invalid session");
+
+  state.userValid = true;
+  state.gatedFailureStatus = 500;
+  state.gatedFailureBody = { code: "XX000", message: "raw postgres detail secret=/private/path" };
+  const unavailable = await requestSignature(ACCOUNT_AVATAR_PATH);
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.body["code"], "media_access_gate_unavailable");
+  assert.equal(unavailable.body["url"], undefined);
+  assert.ok(!unavailable.raw.includes("ik-s="), "no signature when the gate fails");
+  assert.equal(unavailable.raw.includes("XX000"), false, "raw service code leaked");
+
+  state.gatedFailureStatus = null;
+  state.gatedFailureBody = {};
+  state.gatedDecision = null;
+  const missingGate = await requestSignature(ACCOUNT_AVATAR_PATH);
+  assert.equal(missingGate.status, 503);
+  assert.equal(missingGate.body["code"], "media_access_gate_missing");
+  assert.equal(missingGate.body["url"], undefined);
+  assert.ok(!missingGate.raw.includes("ik-s="), "no signature when the gate is missing");
 });
 
 test("حساب طبيعي: توقيع صالح يُتحقَّق منه بالمفتاح", async () => {

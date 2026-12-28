@@ -123,11 +123,11 @@ test('«تحميل المزيد» في الاقتراحات لا يشغّل تح
 });
 
 test('بطاقة الاقتراح: صورة موقّعة، اسم في سطر واحد، @اسم، سبب، متابعة وتخطٍّ', () => {
-  assert.match(CARD, /import \{ SignedImage \} from '@\/components\/SignedMedia';/);
+  assert.match(CARD, /import \{ forgetMediaFailure, useMediaUrlState \} from '@\/lib\/mediaAccess';/);
   assert.match(CARD, /import FitSingleLineName from '@\/components\/FitSingleLineName';/);
   assert.match(CARD, /import FollowButton from '@\/components\/FollowButton';/);
-  assert.equal(/<img\b/.test(CARD), false, 'لا صورة مباشرة لروابط وسائط التطبيق');
-  assert.match(CARD, /<SignedImage/);
+  assert.match(CARD, /<img\b/);
+  assert.match(CARD, /src=\{resolvedAvatarUrl \?\? undefined\}/);
   assert.match(CARD, /<FitSingleLineName/);
   assert.match(CARD, /@\{username\}/, 'اسم المستخدم مسبوقاً بـ@');
   assert.match(CARD, /suggestionReasonLabel\(user\)/, 'سبب الاقتراح');
@@ -161,7 +161,7 @@ test('إزالة البطاقة بعد تأكيد النجاح وحده، لا �
   // البطاقة لا تراقب followState: الإخفاء من onFollowSuccess فقط.
   assert.equal(CARD.includes('subscribeToFollowState'), false, 'لا اشتراك مستقل في followState');
   assert.equal(CARD.includes('getFollowState'), false, 'لا قراءة لحالة المتابعة');
-  assert.equal(CARD.includes('useEffect'), false, 'لا مراقبة جانبية للحالة');
+  assert.equal(CARD.includes('useFollowState'), false, 'لا مراقبة جانبية لحالة المتابعة');
   assert.match(CARD, /onFollowSuccess=\{\(\) => onResolved\(user\.id\)\}/, 'الإزالة عبر callback النجاح');
   assert.match(MODAL, /onResolved=\{dismissSuggestion\}/);
   assert.match(MODAL, /const next = new Set\(previous\);\s*\n\s*next\.add\(userId\);/);
@@ -404,20 +404,20 @@ test('بطاقة الاقتراح تعرض شارة التوثيق من is_verif
   assert.match(added, /ordered\.is_verified/);
 });
 
-test('بطاقة الاقتراح: الصورة تمر عبر SignedImage الحالي ويعود البديل عند الفشل', () => {
-  const signed = read('../components/SignedMedia.tsx');
-  // المصدر يُقصّ ويُتحقق منه، ويُمرَّر كاملاً إلى SignedImage (لا تحميل موازٍ).
+test('بطاقة الاقتراح: الصورة تستخدم مسار صور الحسابات المعتمد ويعود البديل عند الفشل', () => {
+  // نفس مسار Avatar/ProfilePage: useMediaUrlState + forgetMediaFailure ومحاولة ثانية.
   assert.match(CARD, /const avatarUrl = typeof user\.avatar_url === 'string' \? user\.avatar_url\.trim\(\) : '';/);
-  assert.match(CARD, /const showAvatar = avatarUrl\.length > 0 && failedAvatarUrl !== avatarUrl;/);
-  assert.match(CARD, /\{showAvatar \? \(\s*\n\s*<SignedImage\s*\n\s*src=\{avatarUrl\}/);
-  assert.match(CARD, /onFinalError=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
-  assert.match(CARD, /onUnavailable=\{\(\) => setFailedAvatarUrl\(avatarUrl\)\}/);
+  assert.match(CARD, /const \{ url: resolvedAvatarUrl, settled \} = useMediaUrlState\(avatarUrl \|\| null, avatarRetryCount\);/);
+  assert.match(CARD, /if \(avatarRetryCount === 0\) \{/);
+  assert.match(CARD, /forgetMediaFailure\(avatarUrl\);/);
+  assert.match(CARD, /setAvatarRetryCount\(value => value \+ 1\);/);
+  assert.match(CARD, /setAvatarFailed\(true\);/);
+  assert.match(CARD, /data-aani-media-state="ready"/);
   assert.equal(CARD.includes('<UserRound size={22} strokeWidth={2.5} />'), true, 'البديل الحالي باقٍ');
-  // لا <img> مباشر في البطاقة (منظومة الوسائط الحالية وحدها).
-  assert.equal(/<img\b/.test(CARD), false);
-  // SignedImage يعيد المحاولة بعنصر صورة جديد فعلاً (وإلا لا يصل الخطأ الثاني
-  // فلا يُعلن onFinalError ولا يظهر البديل عند فشل التحميل).
-  assert.match(signed, /key=\{`aani-signed-image-\$\{nonce\}`\}/);
+  // لا يستخدم SignedImage ذات منطق إعادة المحاولة المزدوج ولا <img> لرابط خام
+  // قبل التوقيع: src هو resolvedAvatarUrl وحده.
+  assert.equal(CARD.includes('SignedImage'), false);
+  assert.match(CARD, /src=\{resolvedAvatarUrl \?\? undefined\}/);
 });
 
 test('الرجوع من ملف شخصي فُتح من بطاقة اقتراح يستعيد سياق الاقتراحات نفسه', () => {
@@ -440,6 +440,17 @@ test('الرجوع من ملف شخصي فُتح من بطاقة اقتراح ي
   assert.match(MODAL, /if \(restoreSuggestionsSession\) return undefined;/);
   assert.match(MODAL, /suggestionsSessionByUser\.delete\(currentUserId\);/);
   assert.match(MODAL, /useOverlayBack\(isOpen, onClose, \{ replaceHistory: restoreSuggestionsSession === true \}\);/);
+  // احتياط WebView: الرجوع من مسار الملف الشخصي يعيد الفتح حتى لو فُقد
+  // aaniOverlayRestore من history.state، دون أن يتغير فتح بقية التبويبات.
+  assert.match(MODAL, /let pendingSuggestionRestore = false;/);
+  assert.match(MODAL, /if \(stateRestore\) return;/);
+  assert.match(MODAL, /if \(window\.location\.pathname\.startsWith\('\/profile'\)\) return;/);
+  assert.match(MODAL, /pendingSuggestionRestore = false;/);
+  assert.match(MODAL, /navigateToProfile\(userId, true\);/);
+  // المسار المتزامن يعكس نتائج forgetMediaFailure فوراً (بلا إعادة طلب الرابط الفاشل).
+  const mediaAccess = read('./mediaAccess.ts');
+  assert.match(mediaAccess, /if \(state\.key !== key\) \{/);
+  assert.match(mediaAccess, /signatureState === 'valid' \|\| signatureState === 'video' \|\| signatureState === 'missing'/);
   // النافذة المستعادة بـreplaceHistory لم تدفع مدخل تاريخ جديداً، فإغلاق X
   // برمجياً لا يستدعي history.back() ولا يستهلك المدخل السابق.
   const overlayBack = read('./overlayBack.ts');
