@@ -30,6 +30,16 @@ final class AaniCallState {
         }
     }
 
+    /** يمسح الإجراء المعلّق في الذاكرة عند تسجيل الخروج أو تبديل الحساب. */
+    static void clearPendingAction() {
+        synchronized (LOCK) {
+            pendingAction = null;
+            pendingCallId = null;
+            pendingCallerId = null;
+            pendingUrl = null;
+        }
+    }
+
     static boolean hasPendingAction() {
         synchronized (LOCK) {
             return pendingAction != null || pendingUrl != null;

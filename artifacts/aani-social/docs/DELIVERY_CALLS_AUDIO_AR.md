@@ -285,3 +285,25 @@ CI: `.github/workflows/ci.yml` (تشغيل `test:call-delivery` واختبار A
 - اختبارات Deno لـAPNs تشمل غياب البيئة وقيمتها الخاطئة وSandbox/Production وBadDeviceToken/Unregistered والمهلة وفشل النقل.
 - اختبار SQL/RLS يتحقق من حالات ICE النصية ورفض غير المشارك.
 - **لم تُجرَ بعد اختبارات أجهزة Android/iPhone الحقيقية** (الرسائل والمكالمات والتطبيق مغلق/في الخلفية/مُنهى بواسطة النظام/مغلق قسرياً، CallKit وملء الشاشة، السماعة وسماعة الأذن، APNs/PushKit والتوقيع). النتائج الفعلية على الأجهزة شرط لإعلان اكتمال الميزة.
+
+---
+
+## تحديث مراجعة ثانية (إصلاح تسريب جلسة iOS)
+
+### 1) تسجيل الخروج بقيمة `null` أو نص فارغ على iOS
+- `NativeSupabase.setAuthSession` كان يتجاهل `accessToken == nil` فلا يمسح رمز Keychain عند تسجيل الخروج (لأن `nativeCallBridge.ts` يرسل `null`). صار `(accessToken ?? "")` بعد trim، وكل من `nil` والنص الفارغ/المسافات يسلك فرع `trimmed.isEmpty` الذي يمسح:
+  - رمز Keychain،
+  - `aani_native_access_token_sub`،
+  - `aani_native_pending_call_action`،
+  - `aani_delivery_pending_hashes`،
+  - والإجراء المعلّق في ذاكرة `NativeCallPlugin` عبر `clearPendingAction()`.
+- لا تُمس إعدادات Supabase العامة (`aani_native_supabase_url` و`aani_native_supabase_key`).
+- عند تبديل الحساب (`sub` مختلف، أو وجود جلسة سابقة بلا `sub`) تُمسح إجراءات الحساب السابق وطابوره قبل حفظ الرمز الجديد، و`writeToken` يحذف عنصر Keychain القديم أولاً ثم يتحقق من نجاح `SecItemAdd`؛ عند الفشل يُمسح الرمز والمعرّف فلا يُعتبر رمز قديم جلسة صالحة.
+- `NativeCallPlugin.setAuthSession` يحوّل `nil` القادم من JavaScript إلى `""` صراحةً، و`NativeSupabase` نفسه يعالج `nil` أيضاً.
+- Android محفوظ السلوك (يمسح عند `null`) مع مسح الإجراء المعلّق في ذاكرة `AaniCallState` أيضاً عند تسجيل الخروج أو تبديل الحساب.
+
+### 2) اختبارات المنع
+- في `src/lib/nativeAppPermissions.test.ts`: اختبارات مصدرية صريحة لفرع `nil`/النص الفارغ في Swift، وتبديل الحساب A→B (مسح قبل الحفظ وحذف عنصر Keychain القديم)، وفشل حفظ الرمز، وعدم بقاء إجراء مكالمة معلّق لحساب سابق، وعدم مسح إعدادات Supabase العامة، ومسار Android عند `null`.
+
+### 3) فشل أساسي سابق في `main`
+- `tests/browser/profile-cinematic-entry.spec.ts:681` (توقيتان متساويان بدل كون أحدهما أكبر) فشل في `main` عند `5079857` قبل تعديلات المكالمات، ولم يُعدَّل الاختبار ولم يُضف إصلاح غير متعلق بالمكالمات إلى PR #342؛ يُعالج في مسار مستقل إن لزم أن تكون كل فحوص الفرع خضراء قبل الدمج.

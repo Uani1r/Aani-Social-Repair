@@ -45,6 +45,13 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /** يمسح الإجراء المعلّق في الذاكرة عند تسجيل الخروج أو تبديل الحساب. */
+    static func clearPendingAction() {
+        lock.lock()
+        pendingAction = nil
+        lock.unlock()
+    }
+
     @objc func resolveCallAnswer(_ call: CAPPluginCall) {
         let callId = call.getString("callId") ?? ""
         let accepted = call.getBool("accepted") ?? false
@@ -53,8 +60,9 @@ public class NativeCallPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func setAuthSession(_ call: CAPPluginCall) {
+        // null من JavaScript يصل nil هنا، وsetAuthSession يعامله كتسجيل خروج صريح.
         NativeSupabase.setAuthSession(
-            accessToken: call.getString("accessToken"),
+            accessToken: call.getString("accessToken") ?? "",
             supabaseUrl: call.getString("supabaseUrl"),
             supabaseKey: call.getString("supabaseKey")
         )

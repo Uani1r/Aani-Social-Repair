@@ -17,6 +17,7 @@ enum NativeSupabase {
     private static let keyKey = "aani_native_supabase_key"
     private static let queueKey = "aani_delivery_pending_hashes"
     private static let pendingActionKey = "aani_native_pending_call_action"
+    private static let subjectKey = "aani_native_access_token_sub"
     private static let tokenService = "com.aani.social.nativecall"
     private static let tokenAccount = "access_token"
     private static let defaultUrl = "https://auqqqwfjxrxizlmeweka.supabase.co"
@@ -43,13 +44,14 @@ enum NativeSupabase {
         return sub.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func writeToken(_ token: String) {
+    private static func writeToken(_ token: String) -> Bool {
         let data = Data(token.utf8)
+        // امسح القديم أولاً: إن فشلت الإضافة فلا يبقى رمز سابق صالحاً بالخطأ.
         var query = keychainQuery()
         SecItemDelete(query as CFDictionary)
         query[kSecValueData as String] = data
         query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(query as CFDictionary, nil)
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
     }
 
     private static func readToken() -> String? {
@@ -68,25 +70,41 @@ enum NativeSupabase {
         SecItemDelete(keychainQuery() as CFDictionary)
     }
 
+    /** مسح ما يخص جلسة المستخدم فقط (ليس عنوان Supabase ولا مفتاحه العام). */
+    private static func clearSession() {
+        deleteToken()
+        defaults.removeObject(forKey: subjectKey)
+        defaults.removeObject(forKey: pendingActionKey)
+        defaults.removeObject(forKey: queueKey)
+        NativeCallPlugin.clearPendingAction()
+    }
+
     static func setAuthSession(accessToken: String?, supabaseUrl: String?, supabaseKey: String?) {
-        if let token = accessToken {
-            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                // تسجيل خروج: امسح الرمز والإجراءات والطابور.
-                deleteToken()
+        // غياب الرمز (nil من JavaScript) والنص الفارغ كلاهما تسجيل خروج صريح:
+        // يجب ألا يبقى رمز الحساب السابق أو إجراءاته معلّقاً.
+        let trimmed = (accessToken ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            clearSession()
+        } else {
+            let subject = tokenSubject(trimmed)
+            let previous = defaults.string(forKey: subjectKey) ?? ""
+            let hadSession = readToken() != nil || !previous.isEmpty
+            if hadSession && subject != previous {
+                // حساب آخر: لا تنفّذ إجراء أو تأكيداً عائداً إلى الحساب السابق.
                 defaults.removeObject(forKey: pendingActionKey)
                 defaults.removeObject(forKey: queueKey)
-                defaults.removeObject(forKey: "aani_native_access_token_sub")
-            } else {
-                let subject = tokenSubject(trimmed)
-                let previous = defaults.string(forKey: "aani_native_access_token_sub") ?? ""
-                if !subject.isEmpty && !previous.isEmpty && subject != previous {
-                    // مستخدم جديد: لا تنفّذ إجراء مستخدم سابق.
-                    defaults.removeObject(forKey: pendingActionKey)
-                    defaults.removeObject(forKey: queueKey)
+                NativeCallPlugin.clearPendingAction()
+            }
+            if writeToken(trimmed) {
+                if subject.isEmpty {
+                    defaults.removeObject(forKey: subjectKey)
+                } else {
+                    defaults.set(subject, forKey: subjectKey)
                 }
-                writeToken(trimmed)
-                if !subject.isEmpty { defaults.set(subject, forKey: "aani_native_access_token_sub") }
+            } else {
+                // فشل حفظ الرمز: لا يبقى رمز/معرّف قديم يُعتبر جلسة صالحة.
+                deleteToken()
+                defaults.removeObject(forKey: subjectKey)
             }
         }
         if let url = supabaseUrl, url.hasPrefix("https://") {

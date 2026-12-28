@@ -125,13 +125,18 @@ final class AaniSupabase {
             editor.remove(KEY_TOKEN_SUB);
             editor.remove(KEY_PENDING_ACTION);
             editor.remove(KEY_QUEUE);
+            AaniCallState.clearPendingAction();
         } else {
             String subject = tokenSubject(trimmed);
             String previousSubject = prefs(context).getString(KEY_TOKEN_SUB, "");
-            if (!subject.isEmpty() && !previousSubject.isEmpty() && !subject.equals(previousSubject)) {
+            boolean hadSession = !previousSubject.isEmpty()
+                || prefs(context).contains(KEY_TOKEN_CIPHER)
+                || !prefs(context).getString(KEY_TOKEN_LEGACY, "").isEmpty();
+            if (hadSession && !subject.equals(previousSubject)) {
                 // مستخدم جديد: لا تنفّذ إجراء أو تأكيداً عائداً إلى حساب سابق.
                 editor.remove(KEY_PENDING_ACTION);
                 editor.remove(KEY_QUEUE);
+                AaniCallState.clearPendingAction();
             }
             String encrypted = encryptToken(trimmed);
             if (!encrypted.isEmpty()) {
