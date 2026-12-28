@@ -130,7 +130,7 @@ test('الرجوع المتكرر مع فقدان aaniOverlayRestore يستعي�
   }
 });
 
-test('فتح حساب من تبويب الإشعارات الآخر لا يتغير: الرجوع لا يفتح الاقتراحات', async ({ page }) => {
+test('فتح حساب من تبويب الإشعارات الآخر: الرجوع يعيد الإشعارات على قسمها ولا يفتح الاقتراحات', async ({ page }) => {
   await installSuggestionsShellFixture(page, buildShellFixture());
   await openShell(page);
   await openNotificationsFromShell(page);
@@ -143,10 +143,15 @@ test('فتح حساب من تبويب الإشعارات الآخر لا يتغ�
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   await page.goBack();
+  // الرجوع من وجهة فُتحت من إشعار يعيد شاشة الإشعارات على قسمها نفسه
+  // («الكل») بلا تحويلها إلى «الاقتراحات»: سياق الاقتراحات لا يُمسّ.
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'الكل' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'الاقتراحات' })).toHaveAttribute('aria-selected', 'false');
+  await expect(cardsOf(page).first()).toContainText('متابع تجريبي');
   await expect(page.getByTestId('feed-route')).toBeVisible();
-  await page.waitForTimeout(350);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('profile-route')).toHaveCount(0);
+  expect(await suggestionCalls(page)).toEqual([]);
 });
 
 test('إغلاق X بعد الاستعادة يغلق فقط ولا يرجع لصفحة سابقة ولا يعيد فتح النافذة', async ({ page }) => {
