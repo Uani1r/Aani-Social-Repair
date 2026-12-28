@@ -225,8 +225,10 @@ export async function dropOverlayRestoreOnReplaceState(page: Page): Promise<void
 }
 
 export async function openNotificationsFromShell(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'الإشعارات' }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  const notificationsButton = page.getByRole('button', { name: 'الإشعارات' });
+  await expect(notificationsButton).toBeVisible();
+  await notificationsButton.click();
+  await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10_000 });
 }
 
 export function cardsOf(page: Page): Locator {
