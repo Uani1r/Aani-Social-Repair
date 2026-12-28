@@ -60,4 +60,12 @@ jobs:
 
       - name: Run the notifications restore browser tests
         working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/notifications-restore.spec.ts --config=playwright.notifications-restore.config.ts --project=chromium --project=webkit
+        shell: bash
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/notifications-restore.spec.ts --config=playwright.notifications-restore.config.ts --project=chromium --project=webkit --reporter=line > /tmp/pw.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -nE "^  [0-9]+\) |Error:|Expected:|Received:|at .*notifications-restore.spec.ts" /tmp/pw.log | head -160
+          fi
+          exit "$status"

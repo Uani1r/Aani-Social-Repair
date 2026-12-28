@@ -1267,8 +1267,10 @@ export default function NotificationsModal({
    */
   const markNotificationsRestoreEntry = (targetPath: string) => {
     const token = savedNotificationsTokenRef.current;
+    // المقارنة تُجرى على المسار وحده (بلا استعلام/هاش) لأن مسار Wouter هو pathname.
+    const targetPathname = targetPath.split(/[?#]/)[0] || targetPath;
     pendingNotificationsRestore = true;
-    pendingNotificationsRestoreTarget = targetPath;
+    pendingNotificationsRestoreTarget = targetPathname;
     pendingNotificationsRestoreUserId = currentUserId;
     pendingNotificationsRestoreToken = token;
     try {
