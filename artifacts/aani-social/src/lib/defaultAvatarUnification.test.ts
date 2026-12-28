@@ -89,3 +89,30 @@ test('الصور الحقيقية تبقى دون تغيير (Avatar يستخد�
   assert.equal(AVATAR.includes('src={avatarUrl}'), true);
   assert.equal(AVATAR.includes('onError'), true);
 });
+
+test('ProfileAvatar: مسافة بادئة/منتهية في src تُعامل كغياب → DefaultAvatar (React)', () => {
+  (globalThis as { React?: typeof React }).React = React;
+  const html = renderToStaticMarkup(createElement(ProfileAvatar, { src: '   ', alt: 'avatar' }));
+  assert.match(html, /viewBox="0 0 100 100"/);
+  assert.doesNotMatch(html, /<img/);
+});
+
+test('ProfileAvatar: فشل SignedImage النهائي ينتقل إلى DefaultAvatar (عقود + React)', () => {
+  // العقد: onFinalError و onUnavailable يضعان failed=true، والفرع (!url || failed)
+  // يعرض DefaultAvatar. التصيير (React) للغياب (src=null) يثبت الفرع (DefaultAvatar).
+  assert.equal(PROFILE_AVATAR_SRC.includes('onFinalError={() => setFailed(true)}'), true);
+  assert.equal(PROFILE_AVATAR_SRC.includes('onUnavailable={() => setFailed(true)}'), true);
+  assert.equal(PROFILE_AVATAR_SRC.includes('if (!url || failed)'), true);
+  (globalThis as { React?: typeof React }).React = React;
+  const html = renderToStaticMarkup(createElement(ProfileAvatar, { src: null, alt: 'avatar' }));
+  assert.match(html, /viewBox="0 0 100 100"/);
+  assert.doesNotMatch(html, /<img/);
+});
+
+test('FollowRequestsSection: صورة صاحب طلب المتابعة فاشلة — بديل SVG (عقود)', () => {
+  assert.equal(FOLLOW_REQUESTS.includes('ProfileAvatar'), true);
+  assert.equal(FOLLOW_REQUESTS.includes('UserRound'), false);
+  assert.equal(PROFILE_AVATAR_SRC.includes('onFinalError'), true);
+  assert.equal(PROFILE_AVATAR_SRC.includes('onUnavailable'), true);
+  assert.equal(PROFILE_AVATAR_SRC.includes('DefaultAvatar'), true);
+});
