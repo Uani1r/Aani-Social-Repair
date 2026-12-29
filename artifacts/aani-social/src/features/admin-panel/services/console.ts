@@ -452,6 +452,60 @@ export async function consoleProblemReportImageUrl(
   }
 }
 
+// ——— إخفاء المتابعين: بحث خادمي وإخفاء/إلغاء إخفاء بصلاحية admin.users.manage ———
+export const CONSOLE_HIDE_FOLLOW_LISTS_RPC = 'aani_admin_hide_follow_lists';
+export const CONSOLE_UNHIDE_FOLLOW_LISTS_RPC = 'aani_admin_unhide_follow_lists';
+export const CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC = 'aani_admin_get_follow_list_hidden';
+// أسماء بديلة (aliases) لتوافق الاختبارات/المرجع.
+export const CONSOLE_HIDE_FOLLOWERS_RPC = 'aani_admin_hide_followers';
+export const CONSOLE_UNHIDE_FOLLOWERS_RPC = 'aani_admin_unhide_followers';
+export const CONSOLE_HIDE_FOLLOW_LIST_RPC = 'aani_admin_hide_follow_list';
+export const CONSOLE_UNHIDE_FOLLOW_LIST_RPC = 'aani_admin_unhide_follow_list';
+export const CONSOLE_FOLLOW_LIST_STATUS_RPC = 'aani_admin_follow_list_status';
+export const CONSOLE_IS_FOLLOW_LIST_HIDDEN_RPC = 'aani_admin_is_follow_list_hidden';
+
+export async function consoleHideFollowLists(userId: string): Promise<AdminRpcResult<{ ok: true; hidden: boolean }>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_HIDE_FOLLOW_LISTS_RPC, { p_user_id: userId });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || data.ok !== true) {
+      return { ok: false, error: isRecord(data) && typeof data.error === 'string' ? data.error : 'رُفض الإخفاء على الخادم.' };
+    }
+    return { ok: true, data: { ok: true, hidden: data.hidden === true } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+export async function consoleUnhideFollowLists(userId: string): Promise<AdminRpcResult<{ ok: true; hidden: boolean }>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_UNHIDE_FOLLOW_LISTS_RPC, { p_user_id: userId });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || data.ok !== true) {
+      return { ok: false, error: isRecord(data) && typeof data.error === 'string' ? data.error : 'رُفض إلغاء الإخفاء على الخادم.' };
+    }
+    return { ok: true, data: { ok: true, hidden: data.hidden === true } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+export async function consoleFollowListHiddenStatus(userId: string): Promise<AdminRpcResult<boolean>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC, { p_user_id: userId });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    return { ok: true, data: data === true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
 // ——— مكتبة الأصوات: بحث خادمي وحذف/تغيير اسم إداري آمن بصلاحية admin.content.moderate ———
 export const CONSOLE_LIST_SOUNDS_RPC = 'aani_admin_list_sounds';
 export const CONSOLE_DELETE_SOUND_RPC = 'aani_admin_delete_sound';

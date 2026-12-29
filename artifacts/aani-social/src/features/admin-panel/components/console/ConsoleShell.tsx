@@ -38,6 +38,7 @@ import AuditSection from './AuditSection';
 import DiagnosticsSection from './DiagnosticsSection';
 import AdsSection from './AdsSection';
 import SoundLibrarySection from './SoundLibrarySection';
+import HideFollowListsSection from './HideFollowListsSection';
 import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
@@ -229,6 +230,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'ads' ? <AdsSection /> : null}
               {openId === 'broadcast' ? <AdminBroadcastSection /> : null}
               {openId === 'sounds' ? <SoundLibrarySection panel={panel} /> : null}
+              {openId === 'hide-follow-lists' ? <HideFollowListsSection /> : null}
             </>
           ) : (
             <Notice tone="strong">

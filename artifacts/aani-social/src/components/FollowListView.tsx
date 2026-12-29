@@ -58,7 +58,40 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
       ? cachedSession.lists
       : { followers: null, following: null },
   );
+  // حالة إخفاء قوائم الحساب المستهدف: null = جارٍ التحقق (لا تحميل)،
+  // true = مخفية، false = ظاهرة.
+  const [hidden, setHidden] = useState<boolean | null>(null);
   const [viewerFollowingIds, setViewerFollowingIds] = useState<Set<string>>(new Set());
+
+  // التحقق من حالة إخفاء قوائم الحساب المستهدف قبل أي تحميل.
+  // فشل التحقق => hidden يبقى null (منع عرض القائمة، لا افتراض ظهور).
+  useEffect(() => {
+    if (!supabaseConfigured || !targetUserId) {
+      setHidden(false);
+      return undefined;
+    }
+    let active = true;
+    setHidden(null);
+    void supabase
+      .rpc('aani_is_follow_list_hidden', { p_user_id: targetUserId })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setHidden(null);
+          return;
+        }
+        const isHidden = data === true;
+        setHidden(isHidden);
+        if (isHidden) {
+          // مسح القوائم والكاش (لا بيانات قديمة)
+          setLists({ followers: null, following: null });
+          sessionCacheByTarget.delete(targetUserId);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [targetUserId]);
   const [, navigate] = useLocation();
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const backGestureRef = useRef<{ x: number; y: number } | null>(null);
@@ -103,6 +136,7 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
 
   // جلب كسول لكل تبويب مع تخزين القائمة في الذاكرة للتنقل السريع بينهما
   useEffect(() => {
+    if (hidden !== false) return undefined;
     if (lists[activeKind] !== null) return undefined;
     let active = true;
     void (async () => {
@@ -146,7 +180,7 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
       }
     })();
     return () => { active = false; };
-  }, [activeKind, lists, targetUserId]);
+  }, [activeKind, lists, targetUserId, hidden]);
 
   // حالات متابعة المستخدم الحالي (لزر المتابعة/إلغاء المتابعة)
   useEffect(() => {
@@ -268,10 +302,15 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
       </header>
 
       <div ref={listScrollRef} onScroll={handleListScroll} className="min-h-0 flex-1 overflow-y-auto">
-        {activeList === null && <ListSkeleton count={6} avatarClass="h-12 w-12" className="px-4 py-2" />}
-        {activeList === 'failed' && <EmptyState className="min-h-64" />}
-        {Array.isArray(activeList) && activeList.length === 0 && <EmptyState className="min-h-64" />}
-        {Array.isArray(activeList) && activeList.length > 0 && (
+        {hidden === true && (
+          <div className="flex min-h-64 items-center justify-center px-4 text-center text-zinc-400">
+            لا يمكن الوصول إلى متابعين هذا المستخدم
+          </div>
+        )}
+        {hidden !== true && activeList === null && <ListSkeleton count={6} avatarClass="h-12 w-12" className="px-4 py-2" />}
+        {hidden !== true && activeList === 'failed' && <EmptyState className="min-h-64" />}
+        {hidden !== true && Array.isArray(activeList) && activeList.length === 0 && <EmptyState className="min-h-64" />}
+        {hidden !== true && Array.isArray(activeList) && activeList.length > 0 && (
           <ul>
             {activeList.map(person => {
               return (

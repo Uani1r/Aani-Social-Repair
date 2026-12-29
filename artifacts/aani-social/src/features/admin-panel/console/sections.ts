@@ -20,7 +20,8 @@ export type ConsoleSectionId =
   | 'problem-reports'
   | 'ads'
   | 'broadcast'
-  | 'sounds';
+  | 'sounds'
+  | 'hide-follow-lists';
 
 export interface ConsoleSectionDef {
   id: ConsoleSectionId;
@@ -44,6 +45,7 @@ export const CONSOLE_SECTIONS: ReadonlyArray<ConsoleSectionDef> = Object.freeze(
   { id: 'ads', order: 10, label: 'إدارة الإعلانات', permission: 'admin.ads.manage' },
   { id: 'broadcast', order: 11, label: 'إرسال إشعار', permission: 'admin.system.diagnostics' },
   { id: 'sounds', order: 12, label: 'مكتبة الأصوات', permission: 'admin.content.moderate' },
+  { id: 'hide-follow-lists', order: 13, label: 'إخفاء المتابعين', permission: 'admin.users.manage' },
 ]);
 
 export const CONSOLE_SECTION_BY_ID: ReadonlyMap<ConsoleSectionId, ConsoleSectionDef> = new Map(
