@@ -1,14 +1,19 @@
 /**
- * طبقة الترجمة الداخلية لتطبيق آني.
+ * طبقة الترجمة لتطبيق آني — مبنية على i18next وreact-i18next.
  *
- * تعتمد على ملفات JSON محلية (ar/ckb/en) بلا أي نداء شبكي وقت التشغيل ولا
- * اعتماد خارجي جديد: العربية (`ar`) مصدر المفاتيح والافتراضية، والكردية
- * السورانية (`ckb`) ترجمة كاملة، والإنجليزية (`en`) محفوظة، و`fallbackLng`
- * هو العربية. المفاتيح منظّمة حسب المجالات (common / navigation / settings …).
+ * الموارد مضمّنة محلياً (ar/ckb/en) بلا أي نداء شبكي وقت التشغيل:
+ * العربية (`ar`) مصدر المفاتيح والافتراضية و`fallbackLng = 'ar'`، والكردية
+ * السورانية (`ckb`) ترجمة كاملة بالحروف العربية، والإنجليزية (`en`) محفوظة.
+ * المفاتيح منظّمة حسب المجالات (common / navigation / settings …).
+ *
+ * كل ما يستخدمه التطبيق من دوالّ (`t`, `translateIn`, `useTranslation`,
+ * `setLanguage`, `initLanguage`, `syncLanguageFromAccount`) معرَّف هنا فوق
+ * نسخة i18next نفسها، فلا توجد ترجمة موازية خارجها.
  */
-import { useSyncExternalStore } from 'react';
+import i18next from 'i18next';
+import { initReactI18next, useTranslation as useReactI18nextTranslation } from 'react-i18next';
 
-import { DEFAULT_LANGUAGE, FALLBACK_LANGUAGE, RESOURCES } from './config';
+import { DEFAULT_LANGUAGE, FALLBACK_LANGUAGE, RESOURCES, SUPPORTED_LANGUAGE_CODES } from './config';
 import {
   applyDocumentLanguage,
   normalizeLanguage,
@@ -16,7 +21,7 @@ import {
   resolveLanguage,
   writeStoredLanguage,
 } from './language';
-import type { LanguageCode, TranslationParams, TranslationResources } from './types';
+import type { LanguageCode, TranslationParams } from './types';
 
 export { DEFAULT_LANGUAGE, FALLBACK_LANGUAGE, LANGUAGE_STORAGE_KEY, LANGUAGES, RESOURCES } from './config';
 export {
@@ -30,38 +35,38 @@ export {
 } from './language';
 export type { LanguageCode, LanguageDirection, LanguageMeta, TranslationParams } from './types';
 
-type Listener = () => void;
+let initialized = false;
 
-let activeLanguage: LanguageCode = DEFAULT_LANGUAGE;
-const listeners = new Set<Listener>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
-
-function lookup(resources: TranslationResources, key: string): unknown {
-  return key.split('.').reduce<unknown>((node, part) => {
-    if (node && typeof node === 'object' && !Array.isArray(node)) {
-      return (node as Record<string, unknown>)[part];
-    }
-    return undefined;
-  }, resources);
-}
-
-function pluralCategory(language: LanguageCode, count: number): string {
-  try {
-    return new Intl.PluralRules(language).select(count);
-  } catch {
-    return count === 1 ? 'one' : 'other';
-  }
-}
-
-function interpolate(template: string, params: TranslationParams | undefined): string {
-  if (!params) return template;
-  return template.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (match, name: string) => {
-    const value = params[name];
-    return value === undefined || value === null ? match : String(value);
+/** تهيئة i18next مرة واحدة بمصادر مضمّنة (بلا شبكة) وبالعربية fallback. */
+function ensureI18next(): typeof i18next {
+  if (initialized) return i18next;
+  initialized = true;
+  void i18next.use(initReactI18next).init({
+    resources: RESOURCES,
+    lng: DEFAULT_LANGUAGE,
+    fallbackLng: FALLBACK_LANGUAGE,
+    supportedLngs: [...SUPPORTED_LANGUAGE_CODES],
+    defaultNS: 'translation',
+    ns: ['translation'],
+    keySeparator: '.',
+    nsSeparator: ':',
+    // الموارد مضمّنة، فالتهيئة فورية بلا Promise ولا انتظار backend.
+    initAsync: false,
+    returnNull: false,
+    returnEmptyString: false,
+    interpolation: { escapeValue: false },
+    react: { useSuspense: false },
   });
+  return i18next;
+}
+
+ensureI18next();
+
+/** التوقيع المختصر الذي يستخدمه التطبيق: مفتاح + وسائط {var} وcount. */
+type TranslateFn = (key: string, params?: TranslationParams) => string;
+
+function fixedT(language: LanguageCode): TranslateFn {
+  return ensureI18next().getFixedT(language, 'translation') as unknown as TranslateFn;
 }
 
 /** قراءة نص من لغة محددة مع الرجوع إلى العربية ثم إلى المفتاح نفسه. */
@@ -70,47 +75,28 @@ export function translateIn(
   key: string,
   params?: TranslationParams,
 ): string {
-  const candidates = language === FALLBACK_LANGUAGE
-    ? [language]
-    : [language, FALLBACK_LANGUAGE];
-
-  const raw = (() => {
-    for (const code of candidates) {
-      const resources = RESOURCES[code];
-      if (params && typeof params.count === 'number') {
-        const plural = lookup(resources, `${key}_${pluralCategory(code, params.count)}`);
-        if (typeof plural === 'string' && plural) return plural;
-      }
-      const value = lookup(resources, key);
-      if (typeof value === 'string' && value) return value;
-      if (params && typeof params.count === 'number') {
-        const other = lookup(resources, `${key}_other`);
-        if (typeof other === 'string' && other) return other;
-      }
-    }
-    return key;
-  })();
-
-  return interpolate(raw, params);
+  const value = fixedT(language)(key, params ?? {}) as unknown;
+  return typeof value === 'string' ? value : key;
 }
 
 /** الترجمة باللغة النشطة الحالية. */
 export function t(key: string, params?: TranslationParams): string {
-  return translateIn(activeLanguage, key, params);
+  return translateIn(currentLanguage(), key, params);
 }
 
 export function currentLanguage(): LanguageCode {
-  return activeLanguage;
+  return normalizeLanguage(ensureI18next().language) ?? DEFAULT_LANGUAGE;
 }
 
 /** تبديل فوري بلا إعادة تحميل: يحدّث الحالة وdocument.documentElement ويُشعر المشتركين. */
 export function setLanguage(language: LanguageCode, options: { persist?: boolean } = {}): LanguageCode {
   const next = normalizeLanguage(language) ?? DEFAULT_LANGUAGE;
-  const changed = next !== activeLanguage;
-  activeLanguage = next;
+  ensureI18next();
+  if (currentLanguage() !== next) {
+    void i18next.changeLanguage(next);
+  }
   applyDocumentLanguage(next);
   if (options.persist) writeStoredLanguage(next);
-  if (changed) emit();
   return next;
 }
 
@@ -126,20 +112,27 @@ export function syncLanguageFromAccount(accountPreference: unknown): LanguageCod
   return setLanguage(resolved, { persist: false });
 }
 
-export function subscribeLanguage(listener: Listener): () => void {
-  listeners.add(listener);
+export function subscribeLanguage(listener: () => void): () => void {
+  ensureI18next();
+  const handler = () => listener();
+  i18next.on('languageChanged', handler);
   return () => {
-    listeners.delete(listener);
+    i18next.off('languageChanged', handler);
   };
 }
 
-/** خطاف React يعيد التصيير فوراً عند تبديل اللغة. */
+/**
+ * خطاف React يعيد التصيير فوراً عند تبديل اللغة.
+ * الاشتراك والإعادة عبر react-i18next، والترجمة من نسخة i18next نفسها.
+ */
 export function useTranslation(): {
   t: (key: string, params?: TranslationParams) => string;
   i18n: { language: LanguageCode };
   language: LanguageCode;
 } {
-  const language = useSyncExternalStore(subscribeLanguage, currentLanguage, () => DEFAULT_LANGUAGE);
+  ensureI18next();
+  const { i18n } = useReactI18nextTranslation();
+  const language = normalizeLanguage(i18n.language) ?? DEFAULT_LANGUAGE;
   return {
     t: (key: string, params?: TranslationParams) => translateIn(language, key, params),
     i18n: { language },
