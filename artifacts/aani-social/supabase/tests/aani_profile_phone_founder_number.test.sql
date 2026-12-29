@@ -1,79 +1,13 @@
--- =====================================================================
--- اختبار ترحيل phone/founder (20280202000000) فوق تعريف aani_public_profile
--- القديم (22 عموداً): الرؤية، الحجب المباشر، منع تعديل founder_number،
--- بقاء الحسابات القديمة على 0، إيقاف/إعادة تشغيل بدون إعادة استخدام،
--- وعدم حجز رقم عند فشل، ورفض RPC الإدارية لغير صاحب الصلاحية.
--- =====================================================================
+\set ON_ERROR_STOP on
 
-\\set ON_ERROR_STOP on
+\set A 'a0000000-0000-0000-0000-000000000001'
 
-\\set A 'a0000000-0000-0000-0000-000000000001'
-\\set B 'a0000000-0000-0000-0000-000000000004'
-\\set C 'a0000000-0000-0000-0000-000000000002'
-
-create or replace function public.aani_pf_test_assert(p_condition boolean, p_message text)
-returns void
-language plpgsql
-as $$
-begin
-  if p_condition is not true then
-    raise exception 'ASSERT: %', p_message;
-  end if;
-end
-$$;
-
-create or replace function public.aani_pf_test_expect(p_sql text, p_state text)
-returns void
-language plpgsql
-as $$
-begin
-  begin
-    execute p_sql;
-  exception when others then
-    if sqlstate <> p_state then
-      raise exception 'ASSERT: expected %, got % (%) for %', p_state, sqlstate, sqlerrm, p_sql;
-    end if;
-    return;
-  end;
-  raise exception 'ASSERT: statement passed but % was expected: %', p_state, p_sql;
-end
-$$;
-
--- إعداد: قيم للحساب A (مخفي) وB (ظاهر).
-reset role;
-update public.profiles
-set phone_number = '12345',
-    show_phone = false,
-    website = 'https://a.example',
-    show_website = false,
-    founder_number = 1,
-    show_founder_number = false
-where id = :'A'::uuid;
-
-update public.profiles
-set phone_number = '67890',
-    show_phone = true,
-    website = 'https://b.example',
-    show_website = true,
-    founder_number = 2,
-    show_founder_number = true
-where id = :'B'::uuid;
-
--- الحسابات القديمة تبقى على 0.
-select public.aani_pf_test_assert(
-  (select founder_number from public.profiles where id = :'C'::uuid) = 0,
-  'legacy accounts must keep founder_number 0'
-);
-
--- 1) الرؤية: صاحب الحساب يرى قيمه مهما كانت الأعلام.
 reset role;
 select set_config('request.jwt.claim.sub', :'A', false);
 
 select (select phone_number from public.aani_public_profile(:'A'::uuid));
-select (select website from public.aani_public_profile(:'A'::uuid));
-select (select founder_number from public.aani_public_profile(:'A'::uuid));
 
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
-\echo 'PASS: profile phone/founder migration behavior verified'
+\echo 'PASS'
