@@ -3732,6 +3732,9 @@ jobs:
       - name: Two concurrent premium grants and manual reservations
         run: bash artifacts/aani-social/supabase/tests/username_reserved_admin_concurrency.sh
 
+      - name: Claim, REST update and manual reserve race on the same normalized username
+        run: bash artifacts/aani-social/supabase/tests/username_claim_reserve_concurrency.sh
+
   # لوحة الإدارة: يطبّق الترحيلات الثلاثة (RBAC + actions + توحيد RBAC) على
   # PostgreSQL اختباري معزول، ثم يشغّل اختبار SQL/RLS للوحة الإدارة ويختبر
   # تكامل ربط التوصيات بالخلاصة. لا يستخدم Supabase الإنتاجي ولا بيانات حقيقية.

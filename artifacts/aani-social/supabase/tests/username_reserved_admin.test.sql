@@ -160,6 +160,33 @@ begin
     raise exception 'ASSERT: the hidden lists must not be executable by anon';
   end if;
 
+  -- قفل الاسم الذرّي: دوال داخلية بلا وصول للعميل، definer وبsearch_path فارغ.
+  if has_function_privilege('authenticated', 'public._aani_username_lock_name(text)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public._aani_username_lock_pair(text, text)', 'EXECUTE')
+     or has_function_privilege('anon', 'public._aani_username_lock_name(text)', 'EXECUTE')
+     or has_function_privilege('anon', 'public._aani_username_lock_pair(text, text)', 'EXECUTE') then
+    raise exception 'ASSERT: the username advisory lock helpers must not be executable by clients';
+  end if;
+  if not exists (
+    select 1 from pg_proc p
+    where p.oid = 'public._aani_username_lock_name(text)'::regprocedure
+      and p.prosecdef
+      and exists (
+        select 1 from unnest(coalesce(p.proconfig, array[]::text[])) as cfg(value)
+        where cfg.value ~ '^search_path=(""|''''|)$'
+      )
+  ) or not exists (
+    select 1 from pg_proc p
+    where p.oid = 'public._aani_username_lock_pair(text, text)'::regprocedure
+      and p.prosecdef
+      and exists (
+        select 1 from unnest(coalesce(p.proconfig, array[]::text[])) as cfg(value)
+        where cfg.value ~ '^search_path=(""|''''|)$'
+      )
+  ) then
+    raise exception 'ASSERT: the username advisory lock helpers must be security definer with an empty search_path';
+  end if;
+
   -- سياق المنح: جدول داخلي محمي بـRLS وبلا أي صلاحية لدور عميل.
   if not (select relrowsecurity from pg_class where oid = 'public.aani_username_grant_context'::regclass) then
     raise exception 'ASSERT: row level security must be enabled on the grant context';
@@ -1152,5 +1179,387 @@ begin
 end $$;
 
 reset role;
+
+-- =====================================================================
+-- 11) دورة حياة سجل التدقيق: كل انتقال حقيقي يُسجَّل، وإعادة المنح بعد
+--     الفقد تُسجَّل من جديد، وإعادة الحفظ/المنح الحالي idempotent بلا تكرار،
+--     وسجلات التدقيق التاريخية لا تُمسّ.
+-- =====================================================================
+insert into auth.users (id, email) values
+  ('a2a2a2a2-0000-4000-8000-000000000001', 'lifecycle_owner@example.com'),
+  ('a2a2a2a2-0000-4000-8000-000000000002', 'lifecycle_other@example.com'),
+  ('a2a2a2a2-0000-4000-8000-000000000003', 'lifecycle_new@example.com')
+on conflict (id) do nothing;
+
+insert into public.profiles (id, username, full_name) values
+  ('a2a2a2a2-0000-4000-8000-000000000001', 'lifecycle_owner', 'Lifecycle Owner'),
+  ('a2a2a2a2-0000-4000-8000-000000000002', 'lifecycle_other', 'Lifecycle Other'),
+  ('a2a2a2a2-0000-4000-8000-000000000003', 'lifecycle_new', 'Lifecycle New')
+on conflict (id) do nothing;
+
+create table if not exists public.aani_test_audit_baseline (
+  label text primary key,
+  max_id bigint not null,
+  row_count bigint not null,
+  fingerprint text not null
+);
+revoke all on table public.aani_test_audit_baseline from public, anon, authenticated;
+
+do $$
+declare
+  v_max bigint;
+  v_count bigint;
+  v_fp text;
+begin
+  select coalesce(max(id), 0), count(*) into v_max, v_count
+  from public.username_registry_audit;
+  select coalesce(md5(string_agg(row_to_json(t)::text, '|' order by t.id)), '')
+    into v_fp
+  from public.username_registry_audit as t
+  where t.id <= v_max;
+  insert into public.aani_test_audit_baseline (label, max_id, row_count, fingerprint)
+  values ('pre_lifecycle', v_max, v_count, v_fp)
+  on conflict (label) do update
+    set max_id = excluded.max_id,
+        row_count = excluded.row_count,
+        fingerprint = excluded.fingerprint;
+end $$;
+
+-- (أ) منح أول مرة لاسم عادي + إعادة حفظ الاسم نفسه بلا تكرار.
+select set_config('request.jwt.claim.sub', 'a2a2a2a2-0000-4000-8000-000000000001', false);
+set role authenticated;
+do $$
+declare
+  v_owner constant uuid := 'a2a2a2a2-0000-4000-8000-000000000001';
+begin
+  if public.aani_claim_username('lifecycle_first') <> 'lifecycle_first' then
+    raise exception 'ASSERT: the first claim must succeed';
+  end if;
+  -- إعادة المطالبة وإعادة حفظ الاسم نفسه: ليستا انتقالاً جديداً.
+  perform public.aani_claim_username('lifecycle_first');
+  update public.profiles set username = 'lifecycle_first' where id = v_owner;
+end $$;
+reset role;
+
+do $$
+declare
+  v_owner constant uuid := 'a2a2a2a2-0000-4000-8000-000000000001';
+begin
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_first' and new_state = 'claimed'
+        and new_user_id = v_owner and previous_state is null
+        and previous_user_id is null and actor_kind = 'system' and actor_id = v_owner) <> 1 then
+    raise exception 'ASSERT: the first claim must add exactly one correct audit row';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_first' and new_state = 'claimed') <> 1 then
+    raise exception 'ASSERT: re-saving the same held username must not duplicate the audit row';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_owner' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_owner and new_user_id is null) <> 1 then
+    raise exception 'ASSERT: releasing the previous username on the first claim must be audited once';
+  end if;
+  if (select state from public.username_registry where username = 'lifecycle_first') <> 'claimed'
+     or (select user_id from public.username_registry where username = 'lifecycle_first') is distinct from v_owner then
+    raise exception 'ASSERT: lifecycle_first must be claimed by its owner';
+  end if;
+  if (select state from public.username_registry where username = 'lifecycle_owner') <> 'available' then
+    raise exception 'ASSERT: the previous ordinary username must be released';
+  end if;
+end $$;
+
+-- (ب) تحرير الاسم بتغيير الاسم، ثم إعادة منحه للمالك نفسه بعد الفقد: سطر جديد.
+select set_config('request.jwt.claim.sub', 'a2a2a2a2-0000-4000-8000-000000000001', false);
+set role authenticated;
+do $$
+declare
+  v_owner constant uuid := 'a2a2a2a2-0000-4000-8000-000000000001';
+begin
+  update public.profiles set username = 'lifecycle_second' where id = v_owner;
+  update public.profiles set username = 'lifecycle_first' where id = v_owner;
+end $$;
+reset role;
+
+do $$
+declare
+  v_owner constant uuid := 'a2a2a2a2-0000-4000-8000-000000000001';
+begin
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_first' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_owner and actor_id = v_owner and actor_kind = 'system'
+        and reason = 'username released by rename') <> 1 then
+    raise exception 'ASSERT: releasing lifecycle_first must be audited exactly once';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_second' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_owner) <> 1 then
+    raise exception 'ASSERT: releasing lifecycle_second must be audited exactly once';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_first' and new_state = 'claimed' and new_user_id = v_owner) <> 2 then
+    raise exception 'ASSERT: re-granting a previously held name to the same owner must add a new claim audit row';
+  end if;
+  if (select count(distinct id) from public.username_registry_audit
+      where username = 'lifecycle_first' and new_state = 'claimed' and new_user_id = v_owner) <> 2 then
+    raise exception 'ASSERT: the two claim audit rows must be distinct genuine events';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_second' and new_state = 'claimed' and new_user_id = v_owner) <> 1 then
+    raise exception 'ASSERT: the intermediate claim must be audited once';
+  end if;
+end $$;
+
+-- (ج) منح اسم مميز إداريًا: تحرير الاسم السابق بـactor_kind=admin والسبب الإداري.
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+set role authenticated;
+do $$
+declare
+  v_result jsonb;
+begin
+  v_result := public.aani_admin_grant_premium_username('g', 'lifecycle_other', 'سبب اختباري للمنح');
+  if (v_result ->> 'ok') is distinct from 'true'
+     or (v_result ->> 'changed')::boolean is not true
+     or (v_result ->> 'previousUsername') <> 'lifecycle_other' then
+    raise exception 'ASSERT: the lifecycle premium grant must succeed (%)', v_result;
+  end if;
+end $$;
+reset role;
+
+do $$
+declare
+  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_other constant uuid := 'a2a2a2a2-0000-4000-8000-000000000002';
+begin
+  if (select state || ':' || coalesce(user_id::text, '') from public.username_registry where username = 'g')
+     is distinct from 'claimed:' || v_other then
+    raise exception 'ASSERT: g must be claimed by lifecycle_other';
+  end if;
+  if (select state from public.username_registry where username = 'lifecycle_other') <> 'available' then
+    raise exception 'ASSERT: the previous ordinary name must be released by the premium grant';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_other' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_other and new_user_id is null
+        and actor_kind = 'admin' and actor_id = v_admin
+        and reason = 'username released by rename: سبب اختباري للمنح') <> 1 then
+    raise exception 'ASSERT: the released previous name must record previous/actor/reason correctly';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'g' and previous_state = 'reserved' and new_state = 'claimed'
+        and previous_user_id is null and new_user_id = v_other
+        and actor_kind = 'admin' and actor_id = v_admin
+        and reason = 'سبب اختباري للمنح') <> 1 then
+    raise exception 'ASSERT: the premium grant must record the new owner, admin actor and reason';
+  end if;
+end $$;
+
+-- (د) إعادة منح g للمالك الحالي: idempotent بلا أي سطر تدقيق إضافي.
+insert into public.aani_test_counts (label, registry_count, admin_count)
+select 'lifecycle_before_idempotent_grant',
+       (select count(*) from public.username_registry_audit),
+       (select count(*) from public.aani_admin_audit_log)
+on conflict (label) do update
+  set registry_count = excluded.registry_count,
+      admin_count = excluded.admin_count;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+set role authenticated;
+do $$
+declare
+  v_result jsonb;
+begin
+  v_result := public.aani_admin_grant_premium_username('g', 'g');
+  if (v_result ->> 'ok') is distinct from 'true' or (v_result ->> 'changed')::boolean is not false then
+    raise exception 'ASSERT: re-granting the held premium name must be idempotent (%)', v_result;
+  end if;
+end $$;
+reset role;
+do $$
+declare
+  v_other constant uuid := 'a2a2a2a2-0000-4000-8000-000000000002';
+  v_before jsonb;
+begin
+  select to_jsonb(t) into v_before
+  from public.aani_test_counts as t
+  where t.label = 'lifecycle_before_idempotent_grant';
+  if (select count(*) from public.username_registry_audit) <> (v_before ->> 'registry_count')::bigint
+     or (select count(*) from public.aani_admin_audit_log) <> (v_before ->> 'admin_count')::bigint then
+    raise exception 'ASSERT: the idempotent re-grant must not add any audit row';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'g' and new_state = 'claimed' and new_user_id = v_other) <> 1 then
+    raise exception 'ASSERT: the held premium name must still have exactly one claim audit row';
+  end if;
+end $$;
+
+-- (هـ) المالك يترك الاسم المميز: يبقى reserved، ثم يُعاد منحه للمالك نفسه بعد الفقد
+--      فيُسجَّل حدث منح جديد (سطر ثانٍ) بلا أي ازدواج.
+select set_config('request.jwt.claim.sub', 'a2a2a2a2-0000-4000-8000-000000000002', false);
+set role authenticated;
+do $$
+declare
+  v_other constant uuid := 'a2a2a2a2-0000-4000-8000-000000000002';
+begin
+  update public.profiles set username = 'lifecycle_other2' where id = v_other;
+end $$;
+reset role;
+
+do $$
+declare
+  v_other constant uuid := 'a2a2a2a2-0000-4000-8000-000000000002';
+begin
+  if (select state from public.username_registry where username = 'g') <> 'reserved'
+     or (select user_id from public.username_registry where username = 'g') is not null
+     or (select reserved_until from public.username_registry where username = 'g') is not null then
+    raise exception 'ASSERT: a premium name left by its owner must stay permanently reserved';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'g' and previous_state = 'claimed' and new_state = 'reserved'
+        and previous_user_id = v_other and new_user_id is null) <> 1 then
+    raise exception 'ASSERT: leaving the premium name must be audited once as a release';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'g' and new_state = 'claimed' and new_user_id = v_other) <> 1 then
+    raise exception 'ASSERT: leaving the premium name must not duplicate its claim audit';
+  end if;
+end $$;
+
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+set role authenticated;
+do $$
+declare
+  v_result jsonb;
+begin
+  v_result := public.aani_admin_grant_premium_username('g', 'lifecycle_other2', 'إعادة منح اختبارية');
+  if (v_result ->> 'ok') is distinct from 'true'
+     or (v_result ->> 'changed')::boolean is not true
+     or (v_result ->> 'previousUsername') <> 'lifecycle_other2' then
+    raise exception 'ASSERT: re-granting the premium name after loss must succeed (%)', v_result;
+  end if;
+end $$;
+reset role;
+
+do $$
+declare
+  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_other constant uuid := 'a2a2a2a2-0000-4000-8000-000000000002';
+begin
+  if (select state || ':' || coalesce(user_id::text, '') from public.username_registry where username = 'g')
+     is distinct from 'claimed:' || v_other then
+    raise exception 'ASSERT: g must be claimed by its original owner again';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'g' and previous_state = 'reserved' and new_state = 'claimed'
+        and new_user_id = v_other and actor_kind = 'admin' and actor_id = v_admin
+        and reason = 'إعادة منح اختبارية') <> 1 then
+    raise exception 'ASSERT: the re-grant after loss must add a new admin claim audit row';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'g' and new_state = 'claimed' and new_user_id = v_other) <> 2 then
+    raise exception 'ASSERT: g must hold exactly two genuine claim events for the same owner';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_other2' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_other and actor_kind = 'admin' and actor_id = v_admin
+        and reason = 'username released by rename: إعادة منح اختبارية') <> 1 then
+    raise exception 'ASSERT: the re-grant must record the released previous name correctly';
+  end if;
+  if (select count(*) from public.aani_admin_audit_log
+      where action = 'grant_premium_username' and ref_id = 'g' and result = 'ok') <> 2 then
+    raise exception 'ASSERT: two real grants must add exactly two admin audit rows';
+  end if;
+end $$;
+
+-- (و) منح الاسم المميز لمستخدم جديد، ثم مطالبة مستخدم آخر باسم عادي سبق لغيره.
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+set role authenticated;
+do $$
+declare
+  v_result jsonb;
+begin
+  v_result := public.aani_admin_grant_premium_username('h', 'lifecycle_new', 'منح مستخدم جديد');
+  if (v_result ->> 'ok') is distinct from 'true'
+     or (v_result ->> 'changed')::boolean is not true
+     or (v_result ->> 'previousUsername') <> 'lifecycle_new' then
+    raise exception 'ASSERT: granting a premium name to a new account must succeed (%)', v_result;
+  end if;
+end $$;
+reset role;
+
+do $$
+declare
+  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_other constant uuid := 'a2a2a2a2-0000-4000-8000-000000000002';
+  v_new constant uuid := 'a2a2a2a2-0000-4000-8000-000000000003';
+begin
+  if (select count(*) from public.username_registry_audit
+      where username = 'h' and previous_state = 'reserved' and new_state = 'claimed'
+        and previous_user_id is null and new_user_id = v_new
+        and actor_kind = 'admin' and actor_id = v_admin
+        and reason = 'منح مستخدم جديد') <> 1 then
+    raise exception 'ASSERT: the grant to a new owner must record the new owner and reason';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_new' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_new and actor_kind = 'admin' and actor_id = v_admin) <> 1 then
+    raise exception 'ASSERT: the new owner''s previous name must be released and recorded';
+  end if;
+  -- lifecycle_other2 سبق أنه كان لـlifecycle_other ثم صار متاحاً: منحه لمستخدم
+  -- آخر يسجل المالك السابق في سطر التحرير والمالك الجديد في سطر المطالبة.
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_other2' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_other) <> 1 then
+    raise exception 'ASSERT: the previous owner of lifecycle_other2 must be recorded';
+  end if;
+end $$;
+
+select set_config('request.jwt.claim.sub', 'a2a2a2a2-0000-4000-8000-000000000001', false);
+set role authenticated;
+do $$
+declare
+  v_owner constant uuid := 'a2a2a2a2-0000-4000-8000-000000000001';
+begin
+  update public.profiles set username = 'lifecycle_other2' where id = v_owner;
+end $$;
+reset role;
+
+do $$
+declare
+  v_owner constant uuid := 'a2a2a2a2-0000-4000-8000-000000000001';
+begin
+  if (select count(*) from public.username_registry_audit
+      where username = 'lifecycle_other2' and previous_state = 'available' and new_state = 'claimed'
+        and previous_user_id is null and new_user_id = v_owner
+        and actor_kind = 'system' and actor_id = v_owner) <> 1 then
+    raise exception 'ASSERT: claiming a previously owned free name must record the new owner once';
+  end if;
+  if (select username from public.profiles where id = v_owner) <> 'lifecycle_other2' then
+    raise exception 'ASSERT: the new owner must hold lifecycle_other2';
+  end if;
+end $$;
+
+-- (ز) سجلات التدقيق التاريخية لم تُحذف ولم تتغير قيمها.
+do $$
+declare
+  v_baseline public.aani_test_audit_baseline%rowtype;
+  v_count bigint;
+  v_fp text;
+begin
+  select * into v_baseline from public.aani_test_audit_baseline where label = 'pre_lifecycle';
+  if not found then
+    raise exception 'ASSERT: the audit baseline snapshot is missing';
+  end if;
+  select count(*), coalesce(md5(string_agg(row_to_json(t)::text, '|' order by t.id)), '')
+    into v_count, v_fp
+  from public.username_registry_audit as t
+  where t.id <= v_baseline.max_id;
+  if v_count <> v_baseline.row_count or v_fp <> v_baseline.fingerprint then
+    raise exception 'ASSERT: historical audit rows must stay unchanged (count % vs %, fingerprint % vs %)',
+      v_count, v_baseline.row_count, v_fp, v_baseline.fingerprint;
+  end if;
+  if (select count(*) from public.username_registry_audit) <= v_baseline.row_count then
+    raise exception 'ASSERT: the lifecycle must add audit rows without deleting old ones';
+  end if;
+end $$;
 
 \echo 'username_reserved_admin: all assertions passed'

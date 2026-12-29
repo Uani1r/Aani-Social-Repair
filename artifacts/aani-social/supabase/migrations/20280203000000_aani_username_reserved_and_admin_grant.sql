@@ -40,6 +40,13 @@
 --     المميزة (صفوف reserved دائمة) منفصلة دلالياً ولا تخلط بينها الاستجابات.
 --   * القائمة C تحتوي الحرف 'x' وهو أيضاً من الأسماء المميزة الـ36؛ الأسبقية
 --     للأسماء المميزة في المنح، والحارس يعتبره محمياً/محجوزاً في كل الأحوال.
+--   * التزامن: كل مسارات الاسم (المطالبة، الحارس على REST، الحجز اليدوي، المنح،
+--     حذف الحساب) تأخذ قفل advisory واحداً للمعاملة على الاسم المطبَّع عبر
+--     _aani_username_lock_name/_pair قبل أي فحص أو إدراج أو تحديث، بترتيب ثابت
+--     للاسمين عند التغيير؛ فلا سباق حتى لو لم يكن للاسم صف بعد في السجل.
+--   * التدقيق: كل انتقال حقيقي إلى claimed أو تحرير يُسجَّل سطراً جديداً؛ إعادة
+--     حفظ الاسم المملوك حالياً أو إعادة منحه لمالكه الحالي idempotent بلا سطر
+--     مكرر، وإعادة منحه لمالكه بعد فقدانه سطر جديد. لا يُحذف سجل تاريخي.
 -- =====================================================================
 
 begin;
@@ -169,6 +176,67 @@ as $$
     false);
 $$;
 
+-- =====================================================================
+-- 1ب) قفل ذرّي على مستوى الاسم المطبَّع (transaction-scoped advisory lock)
+-- =====================================================================
+-- مفتاح واحد ثابت لكل اسم بعد aani_normalize_username، تستخدمه كل المسارات
+-- المتنافسة قبل فحص التوفر أو الإدراج أو التحديث:
+--   * aani_admin_reserve_username (الحجز اليدوي)
+--   * aani_claim_username (المطالبة العادية)
+--   * aani_profiles_username_guard (أي UPDATE/INSERT مباشر عبر REST أو غيره)
+--   * aani_admin_grant_premium_username (المنح الإداري)
+--   * aani_retain_premium_username_on_account_delete (الاحتفاظ عند الحذف)
+-- القفل داخل المعاملة نفسها، ولا يعتمد على وجود صف مسبق في username_registry،
+-- ولا على GUC أو متغيّر جلسة يمكن للعميل ضبطه. الاسم المغيّر يقفل الاسمين
+-- (القديم والجديد) بترتيب ثابت (الأصغر فالأكبر) منعاً للجمود.
+create or replace function public._aani_username_lock_name(p_username text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_name text := public.aani_normalize_username(p_username);
+begin
+  if v_name is null then
+    return;
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('aani:username:' || v_name, 0));
+end;
+$$;
+
+create or replace function public._aani_username_lock_pair(p_first text, p_second text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_first text := public.aani_normalize_username(p_first);
+  v_second text := public.aani_normalize_username(p_second);
+begin
+  if v_first is null then
+    if v_second is not null then
+      perform public._aani_username_lock_name(v_second);
+    end if;
+    return;
+  end if;
+  if v_second is null or v_first = v_second then
+    perform public._aani_username_lock_name(v_first);
+    return;
+  end if;
+  -- ترتيب ثابت للأسماء يمنع الجمود عند تبادل اسمين أو تغييرهما معاً.
+  if v_first < v_second then
+    perform public._aani_username_lock_name(v_first);
+    perform public._aani_username_lock_name(v_second);
+  else
+    perform public._aani_username_lock_name(v_second);
+    perform public._aani_username_lock_name(v_first);
+  end if;
+end;
+$$;
+
 -- لا وصول للعميل إلى القوائم المخفية: تُسحب صلاحية التنفيذ من anon وauthenticated
 -- فلا يمكن قراءتها عبر RPC مباشرة، وتبقى متاحة لدوال security definer وحدها.
 revoke all on function public._aani_username_official_list() from public, anon, authenticated;
@@ -178,6 +246,8 @@ revoke all on function public._aani_username_protected_list() from public, anon,
 revoke all on function public._aani_username_is_protected(text) from public, anon, authenticated;
 revoke all on function public._aani_username_is_premium(text) from public, anon, authenticated;
 revoke all on function public._aani_username_premium_names() from public, anon, authenticated;
+revoke all on function public._aani_username_lock_name(text) from public, anon, authenticated;
+revoke all on function public._aani_username_lock_pair(text, text) from public, anon, authenticated;
 
 do $$
 begin
@@ -189,6 +259,8 @@ begin
     execute 'grant execute on function public._aani_username_is_protected(text) to service_role';
     execute 'grant execute on function public._aani_username_is_premium(text) to service_role';
     execute 'grant execute on function public._aani_username_premium_names() to service_role';
+    execute 'grant execute on function public._aani_username_lock_name(text) to service_role';
+    execute 'grant execute on function public._aani_username_lock_pair(text, text) to service_role';
   end if;
 end $$;
 
@@ -296,7 +368,6 @@ where r.username = any (public._aani_username_premium_names())
     select 1 from public.username_registry_audit as audit
     where audit.username = r.username
       and audit.new_state = 'reserved'
-      and audit.previous_user_id is null
   );
 
 -- =====================================================================
@@ -310,6 +381,7 @@ set search_path = ''
 as $$
 declare
   candidate text := public.aani_normalize_username(new.username);
+  v_previous text;
   registry public.username_registry%rowtype;
 begin
   if new.username is null then
@@ -321,6 +393,13 @@ begin
   end if;
 
   new.username := candidate;
+
+  -- قفل الاسم القديم والجديد (بترتيب ثابت) قبل أي فحص أو تحديث، حتى لا يتسابق
+  -- UPDATE مباشر عبر REST مع الحجز اليدوي أو المطالبة أو المنح على الاسم نفسه.
+  if tg_op = 'UPDATE' then
+    v_previous := public.aani_normalize_username(old.username);
+  end if;
+  perform public._aani_username_lock_pair(v_previous, candidate);
 
   -- إعادة حفظ الاسم نفسه: لا مطالبة جديدة، فلا يُقفل الملف بسبب حجز لاحق.
   if tg_op = 'UPDATE' and old.username is not distinct from new.username then
@@ -381,7 +460,10 @@ declare
   v_reason text := 'username claimed';
   v_context public.aani_username_grant_context%rowtype;
   v_released_state text;
+  v_release_reason text;
   v_previous_state text;
+  v_previous_owner uuid;
+  v_already_owned boolean := false;
 begin
   if tg_op = 'UPDATE' then
     previous_name := public.aani_normalize_username(old.username);
@@ -407,6 +489,11 @@ begin
       when previous_name = any (public._aani_username_premium_names()) then 'reserved'
       else 'available'
     end;
+    v_release_reason := case
+      when v_actor_kind = 'admin'
+        then 'username released by rename: ' || v_reason
+      else 'username released by rename'
+    end;
 
     update public.username_registry
     set state = v_released_state,
@@ -414,7 +501,7 @@ begin
         reserved_until = null,
         actor_id = v_actor,
         actor_kind = v_actor_kind,
-        reason = 'username released by rename',
+        reason = v_release_reason,
         updated_at = now()
     where username = previous_name and state = 'claimed' and user_id = new.id;
     if found then
@@ -422,34 +509,40 @@ begin
         (username, previous_state, new_state, previous_user_id, actor_id, actor_kind, reason)
       values
         (previous_name, 'claimed', v_released_state, new.id, v_actor, v_actor_kind,
-         'username released by rename');
+         v_release_reason);
     end if;
   end if;
 
-  select state into v_previous_state
+  -- صف الاسم الجديد (إن وُجد) يُقرأ مقفولاً: إعادة حفظ الاسم المملوك حالياً لنفس
+  -- الحساب ليست انتقالاً جديداً فلا تُنتج سجلاً مكرراً. أما أي انتقال حقيقي إلى
+  -- claimed — بما فيه إعادة منح اسم سبق لهذا الحساب امتلاكه ثم فقده — فيُسجَّل
+  -- دائماً سجلاً جديداً، بلا الاعتماد على وجود سجل تاريخي سابق.
+  select state, user_id into v_previous_state, v_previous_owner
   from public.username_registry
-  where username = new.username;
+  where username = new.username
+  for update;
 
-  insert into public.username_registry (username, state, user_id, actor_id, actor_kind, reason)
-  values (new.username, 'claimed', new.id, v_actor, v_actor_kind, v_reason)
-  on conflict (username) do update
-    set state = 'claimed',
-        user_id = excluded.user_id,
-        reserved_until = null,
-        actor_id = excluded.actor_id,
-        actor_kind = excluded.actor_kind,
-        reason = excluded.reason,
-        updated_at = now();
+  if v_previous_state = 'claimed' and v_previous_owner = new.id then
+    v_already_owned := true;
+  end if;
 
-  insert into public.username_registry_audit
-    (username, previous_state, new_state, new_user_id, actor_id, actor_kind, reason)
-  select new.username, v_previous_state, 'claimed', new.id, v_actor, v_actor_kind, v_reason
-  where not exists (
-    select 1 from public.username_registry_audit as audit
-    where audit.username = new.username
-      and audit.new_state = 'claimed'
-      and audit.new_user_id = new.id
-  );
+  if not v_already_owned then
+    insert into public.username_registry (username, state, user_id, actor_id, actor_kind, reason)
+    values (new.username, 'claimed', new.id, v_actor, v_actor_kind, v_reason)
+    on conflict (username) do update
+      set state = 'claimed',
+          user_id = excluded.user_id,
+          reserved_until = null,
+          actor_id = excluded.actor_id,
+          actor_kind = excluded.actor_kind,
+          reason = excluded.reason,
+          updated_at = now();
+
+    insert into public.username_registry_audit
+      (username, previous_state, new_state, previous_user_id, new_user_id, actor_id, actor_kind, reason)
+    values
+      (new.username, v_previous_state, 'claimed', v_previous_owner, new.id, v_actor, v_actor_kind, v_reason);
+  end if;
 
   return null;
 end;
@@ -529,6 +622,7 @@ declare
   candidate text := public.aani_normalize_username(p_username);
   registry public.username_registry%rowtype;
   has_profile boolean := false;
+  v_previous text;
 begin
   if caller is null then
     raise exception 'authentication required' using errcode = '42501';
@@ -537,6 +631,11 @@ begin
   if candidate is null then
     raise exception 'invalid_username' using errcode = '22023';
   end if;
+
+  -- قفل الاسم المطلوب واسم المستدعي الحالي (إن وُجد) بترتيب ثابت قبل أي فحص:
+  -- المطالبة والحجز اليدوي وتحديث REST والمنح كلها تتسلسل على الاسم نفسه.
+  select username into v_previous from public.profiles where id = caller;
+  perform public._aani_username_lock_pair(v_previous, candidate);
 
   -- القوائم المحمية: لا مطالبة بها لمستخدم، ومالكها الحالي يحتفظ بها.
   if public._aani_username_is_protected(candidate)
@@ -601,6 +700,8 @@ begin
       and r.state = 'claimed'
       and r.username = any (public._aani_username_premium_names())
   loop
+    -- القفل نفسه المستخدم في كل مسارات الاسم قبل تعديل السجل.
+    perform public._aani_username_lock_name(retained);
     update public.username_registry
     set state = 'reserved',
         user_id = null,
@@ -757,6 +858,9 @@ begin
     return jsonb_build_object('ok', false, 'error', 'اسم المستخدم المستهدف غير صالح.');
   end if;
 
+  -- قفل الاسم المميز واسم الحساب المستهدف (بترتيب ثابت) قبل أي فحص أو تعديل.
+  perform public._aani_username_lock_pair(v_name, v_target_name);
+
   -- صف الاسم المميز مضمون من الترحيل؛ يُنشأ احتياطاً إن غاب ثم يُقفل.
   insert into public.username_registry (username, state, user_id, actor_kind, reason)
   values (v_name, 'reserved', null, 'system', 'premium username reserved')
@@ -877,6 +981,9 @@ begin
   if v_name is null then
     return jsonb_build_object('ok', false, 'error', 'اسم المستخدم غير صالح.');
   end if;
+
+  -- قفل الاسم قبل أي فحص أو إدخال: يمنع سباق الحجز مع مطالبة أو تحديث REST.
+  perform public._aani_username_lock_name(v_name);
 
   -- الأسماء المميزة تُمنح بآلية المنح وحدها، والقوائم المحمية لا تُحجز يدوياً.
   if public._aani_username_is_premium(v_name) then
