@@ -37,12 +37,23 @@ export type { LanguageCode, LanguageDirection, LanguageMeta, TranslationParams }
 
 let initialized = false;
 
+/**
+ * موارد i18next بالشكل الذي تتوقعه: `{ lng: { translation: {...} } }`، لأن
+ * مجلدات الترجمة عندنا ({@link RESOURCES}) مسطّحة بالمفاتيح حسب المجال.
+ */
+const I18NEXT_RESOURCES = {
+  ar: { translation: RESOURCES.ar },
+  ckb: { translation: RESOURCES.ckb },
+  en: { translation: RESOURCES.en },
+};
+
 /** تهيئة i18next مرة واحدة بمصادر مضمّنة (بلا شبكة) وبالعربية fallback. */
 function ensureI18next(): typeof i18next {
   if (initialized) return i18next;
   initialized = true;
   void i18next.use(initReactI18next).init({
-    resources: RESOURCES,
+    // الموارد محلية ومحقونة في الحزمة، فالأنواع هنا للتحقق من الشكل فقط.
+    resources: I18NEXT_RESOURCES as never,
     lng: DEFAULT_LANGUAGE,
     fallbackLng: FALLBACK_LANGUAGE,
     supportedLngs: [...SUPPORTED_LANGUAGE_CODES],
