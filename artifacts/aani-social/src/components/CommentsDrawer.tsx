@@ -2,13 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { MessageCircle, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { useLocation } from 'wouter';
 
 import CommentComposer from './comments/CommentComposer';
 import CommentsList from './comments/CommentsList';
-import type { CommentFollowInfo } from './CommentItem';
-import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
-import { setFollowState } from '@/lib/followState';
 import { CommentsSkeleton } from './Skeletons';
 import type { CommentComposerProfile, MentionCandidate } from './comments/types';
 import {
@@ -177,9 +173,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
 }) => {
   // زر الرجوع (الهاتف/المتصفح) يغلق نافذة التعليقات دون مغادرة الصفحة
   useOverlayBack(isOpen, onClose);
-  const [, navigateTo] = useLocation();
   const [comments, setComments] = useState<CommentWithDetails[]>([]);
-  const [commentFollowInfo, setCommentFollowInfo] = useState<Record<string, CommentFollowInfo>>({});
   const [postOwnerId, setPostOwnerId] = useState<string | null>(null);
   const [restrictedUserIds, setRestrictedUserIds] = useState<Set<string>>(new Set());
   const [blockedUserIds, setBlockedUserIds] = useState<Set<string>>(new Set());
@@ -629,85 +623,6 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
     () => filterHiddenComments(comments, blockedUserIds),
     [blockedUserIds, comments],
   );
-
-  // فتح الملف الشخصي لصاحب التعليق من الدرج: تحرير مدخل حرس الرجوع أولاً حتى لا
-  // يُستهلك عند الإغلاق فيبطل التنقل، ثم التنقل ثم الإغلاق.
-  const openCommentProfile = useCallback((userId: string) => {
-    if (!userId) return;
-    releaseOverlayBackForNavigation();
-    navigateTo(`/profile/${encodeURIComponent(userId)}`);
-    onClose();
-  }, [navigateTo, onClose]);
-
-  // أصحاب التعليقات (الرئيسية والردود بكل المستويات) لتحميل علاقة المتابعة الحقيقية.
-  const commentAuthorIdsKey = useMemo(() => {
-    const ids = new Set<string>();
-    const visit = (items: CommentWithDetails[]) => {
-      items.forEach(item => {
-        if (item.user_id && item.user_id !== currentUserId) ids.add(item.user_id);
-        if (item.replies) visit(item.replies);
-      });
-    };
-    visit(comments);
-    return Array.from(ids).sort().join(',');
-  }, [comments, currentUserId]);
-
-  useEffect(() => {
-    if (!isOpen || !currentUserId || !supabaseConfigured) return;
-    const authorIds = commentAuthorIdsKey ? commentAuthorIdsKey.split(',') : [];
-    if (authorIds.length === 0) {
-      setCommentFollowInfo({});
-      return;
-    }
-    let active = true;
-    void (async () => {
-      const privateById = new Map<string, boolean>();
-      const followingIds = new Set<string>();
-      const followerIds = new Set<string>();
-      const pendingRequestIds = new Set<string>();
-      for (let offset = 0; offset < authorIds.length; offset += 200) {
-        const chunk = authorIds.slice(offset, offset + 200);
-        const [profilesResult, followsResult, followersResult, requestsResult] = await Promise.all([
-          supabase.from('profiles').select('id, is_private').in('id', chunk),
-          supabase.from('follows').select('following_id').eq('follower_id', currentUserId).in('following_id', chunk),
-          supabase.from('follows').select('follower_id').eq('following_id', currentUserId).in('follower_id', chunk),
-          supabase.from('follow_requests').select('recipient_id').eq('requester_id', currentUserId).in('recipient_id', chunk),
-        ]);
-        if (profilesResult.error) throw profilesResult.error;
-        if (followsResult.error) throw followsResult.error;
-        if (followersResult.error) throw followersResult.error;
-        if (requestsResult.error) throw requestsResult.error;
-        (profilesResult.data ?? []).forEach((row: { id?: string; is_private?: boolean }) => {
-          if (typeof row.id === 'string') privateById.set(row.id, row.is_private === true);
-        });
-        (followsResult.data ?? []).forEach((row: { following_id: string }) => followingIds.add(row.following_id));
-        (followersResult.data ?? []).forEach((row: { follower_id: string }) => followerIds.add(row.follower_id));
-        (requestsResult.data ?? []).forEach((row: { recipient_id: string }) => pendingRequestIds.add(row.recipient_id));
-      }
-      if (!active) return;
-      const next: Record<string, CommentFollowInfo> = {};
-      authorIds.forEach(userId => {
-        next[userId] = {
-          isPrivate: privateById.get(userId) === true,
-          following: followingIds.has(userId),
-          followsMe: followerIds.has(userId),
-          requestPending: pendingRequestIds.has(userId),
-        };
-        // زرع الحالة في المخزن الموحد ليتزامن زر المتابعة عبر الشاشات.
-        setFollowState(userId, {
-          following: followingIds.has(userId),
-          requestSent: pendingRequestIds.has(userId),
-        });
-      });
-      setCommentFollowInfo(next);
-    })().catch(error => {
-      console.warn('[comments] تعذر تحميل علاقات المتابعة لأصحاب التعليقات:', error);
-      if (active) setCommentFollowInfo({});
-    });
-    return () => {
-      active = false;
-    };
-  }, [commentAuthorIdsKey, currentUserId, isOpen]);
 
   // قائمة مرشّحي المنشن: المتابَعون/المتابِعون + أصحاب التعليقات الحالية
   const mentionCandidates = useMemo(() => {
@@ -1480,8 +1395,6 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
             onTogglePin={handleTogglePin}
             onBlock={handleBlockCommentAuthor}
             onToggleRestriction={handleToggleRestriction}
-            onOpenProfile={openCommentProfile}
-            commentFollowInfo={commentFollowInfo}
           />
         ) : (
           <div className="flex flex-1 items-center justify-center px-8 text-center text-xs leading-6 text-zinc-400">

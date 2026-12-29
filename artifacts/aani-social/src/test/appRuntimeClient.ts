@@ -544,29 +544,6 @@ function readBlockFixture(): BlockFixture | null {
   return fixture as BlockFixture;
 }
 
-/**
- * بيانات اختبار التعليقات والإعجابات وروابط الملفات الشخصية
- * (`__aaniInteractionsFixture`): صفوف مصغّرة لجداول التفاعلات فقط، بنفس
- * مُصفّي الاستعلامات المستخدم في اختبار الحظر. لا شبكة ولا قاعدة.
- */
-type InteractionsFixture = {
-  profiles?: AnyRecord[];
-  posts?: AnyRecord[];
-  comments?: AnyRecord[];
-  likes?: AnyRecord[];
-  commentLikes?: AnyRecord[];
-  commentDislikes?: AnyRecord[];
-  follows?: AnyRecord[];
-  followRequests?: AnyRecord[];
-};
-
-function readInteractionsFixture(): InteractionsFixture | null {
-  if (typeof window === 'undefined') return null;
-  const fixture = (window as unknown as { __aaniInteractionsFixture?: unknown }).__aaniInteractionsFixture;
-  if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) return null;
-  return fixture as InteractionsFixture;
-}
-
 function blockFixtureBuilder(rows: AnyRecord[]): AnyRecord {
   let filtered = [...rows];
   let limit: number | null = null;
@@ -1333,35 +1310,6 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
     }
     return { data: true, error: null };
   }
-  // ميزة «زوار الملف»: صلاحية الميزة وقائمة الزوار وتسجيل الزيارة (اختبار المتصفح).
-  const visitorsFixture = typeof window !== 'undefined'
-    ? (window as unknown as {
-      __aaniProfileVisitorsFixture?: { allowed?: boolean; rows?: AnyRecord[]; error?: boolean };
-    }).__aaniProfileVisitorsFixture
-    : undefined;
-  if (name === 'aani_admin_has_permission' && params?.p_permission === 'profile.visitors.read') {
-    return { data: visitorsFixture?.allowed === true, error: null };
-  }
-  if (name === 'aani_record_profile_visit') {
-    if (typeof window !== 'undefined') {
-      const holder = window as unknown as { __aaniRecordedProfileVisits?: string[] };
-      if (!Array.isArray(holder.__aaniRecordedProfileVisits)) holder.__aaniRecordedProfileVisits = [];
-      holder.__aaniRecordedProfileVisits.push(String(params?.p_profile_owner_id ?? ''));
-    }
-    return { data: { ok: true }, error: null };
-  }
-  if (name === 'aani_profile_visitors' && visitorsFixture) {
-    if (visitorsFixture.error === true) {
-      return { data: { ok: false, error: 'test: visitors load failed' }, error: null };
-    }
-    const all = Array.isArray(visitorsFixture.rows) ? visitorsFixture.rows : [];
-    const limit = Number(params?.p_limit ?? 30);
-    const offset = Number(params?.p_offset ?? 0);
-    return {
-      data: { ok: true, total: all.length, limit, offset, rows: all.slice(offset, offset + limit) },
-      error: null,
-    };
-  }
   return { data: null, error: null };
 }
 
@@ -1703,26 +1651,6 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         })();
         const built = blockFixtureBuilder(tableRows);
         return table === 'profiles' ? trackProfileUpdate(built) : built;
-      }
-      const interactionsFixture = readInteractionsFixture();
-      if (interactionsFixture) {
-        const rowsForTable = (() => {
-          switch (table) {
-            case 'profiles': return interactionsFixture.profiles ?? null;
-            case 'posts': return interactionsFixture.posts ?? null;
-            case 'comments': return interactionsFixture.comments ?? null;
-            case 'likes': return interactionsFixture.likes ?? null;
-            case 'comment_likes': return interactionsFixture.commentLikes ?? null;
-            case 'comment_dislikes': return interactionsFixture.commentDislikes ?? null;
-            case 'follows': return interactionsFixture.follows ?? null;
-            case 'follow_requests': return interactionsFixture.followRequests ?? null;
-            default: return null;
-          }
-        })();
-        if (rowsForTable) {
-          const built = blockFixtureBuilder(rowsForTable);
-          return table === 'profiles' ? trackProfileUpdate(built) : built;
-        }
       }
       const failure = takeNextQueryFailure(table) ?? takeTableFailure(table);
       if (failure) {

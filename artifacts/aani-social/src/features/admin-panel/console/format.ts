@@ -329,8 +329,6 @@ export interface ConsolePermissionGroup {
     | 'delegation'
     | 'treasury'
     | 'gifts'
-    /** صلاحية ميزة الملف الشخصي (زوار الملف) — مستقلة عن الصلاحيات الإدارية. */
-    | 'profile-visitors'
     /** استحقاق مستقل (ليس مفتاح صلاحية): حركة الدخول السينمائية للملف الشخصي. */
     | 'cinematic-entry';
   label: string;
@@ -453,13 +451,6 @@ export const PERMISSION_SECTIONS: ReadonlyArray<ConsolePermissionGroup> = Object
     label: 'منح الهدايا',
     description: 'السماح للحساب بإرسال الهدايا مجاناً دون خصم العملات أو مشاهدة الإعلانات.',
     permissions: ['admin.gifts.grant'],
-    delegable: true,
-  },
-  {
-    id: 'profile-visitors',
-    label: 'زوار الملف',
-    description: 'إتاحة شاشة «زوار الملف» لصاحب الحساب ليرى من زار ملفه الشخصي. مستقلة ولا تمنح أي صلاحية إدارية أو وصولاً للوحة.',
-    permissions: ['profile.visitors.read'],
     delegable: true,
   },
 ] as ReadonlyArray<ConsolePermissionGroup>);
