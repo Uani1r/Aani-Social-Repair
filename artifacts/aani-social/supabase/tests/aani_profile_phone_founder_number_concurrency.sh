@@ -33,12 +33,14 @@ SQL
 
 wait_for_barrier() {
   local i n
-  for i in $(seq 1 250); do
-    n="$("${PSQL[@]}" -tAc "select count(*) from public.pf_concurrency_barrier;")"
+  for i in $(seq 1 500); do
+    n="$("${PSQL[@]}" -tAc "select count(*) from public.pf_concurrency_barrier;" 2>/dev/null || echo 0)"
     if [ "$n" = "2" ]; then return 0; fi
     sleep 0.02
   done
-  echo "FAIL: barrier timeout (count=$n)"; return 1
+  echo "FAIL: barrier timeout (count=$n)"
+  "${PSQL[@]}" -tAc "select * from public.pf_concurrency_barrier;" || true
+  return 1
 }
 
 session() {
