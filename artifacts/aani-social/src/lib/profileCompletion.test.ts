@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
+import {
+  ProfileFormFields,
+  buildBirthDate,
+  parseBirthDateParts,
+} from '../components/auth/ProfileFormFields';
 import { ONBOARDING_TERMS_VERSION } from './onboarding';
 import {
   PROFILE_COMPLETION_MESSAGES,
@@ -172,4 +182,126 @@ test('أخطاء الخادم تُترجم: مأخوذ، محجوز، ممنوع
   const throwing = await completeOnboarding(VALID, makeClient({ throws: true }), TODAY);
   assert.equal(throwing.ok, false);
   assert.equal(throwing.ok === false && throwing.message, PROFILE_COMPLETION_MESSAGES.saveFailed);
+});
+
+/**
+ * حقول تاريخ الميلاد والجنس في المكوّن المشترك: ثلاث قوائم منسدلة (يوم،
+ * شهر رقمي، سنة) وقائمة جنس واحدة بلا اختيار افتراضي. الصيغة المرسلة تبقى
+ * YYYY-MM-DD والتحقق التقويمي يبقى في validateProfileDraft.
+ */
+
+function renderFields(draft: Partial<ProfileDraft> = {}): string {
+  return renderToStaticMarkup(createElement(ProfileFormFields, {
+    draft: {
+      fullName: '',
+      username: '',
+      birthDate: '',
+      gender: null,
+      termsAccepted: true,
+      ...draft,
+    },
+    onChange: () => {},
+  }));
+}
+
+function optionsOf(markup: string, id: string): Array<{ value: string; label: string }> {
+  const select = new RegExp(`<select[^>]*id="${id}"[^>]*>([\\s\\S]*?)</select>`).exec(markup);
+  assert.notEqual(select, null, `select #${id} must render`);
+  const options = [...(select?.[1] ?? '').matchAll(/<option[^>]*value="([^"]*)"[^>]*>([^<]*)<\/option>/g)];
+  return options.map(match => ({ value: match[1], label: match[2] }));
+}
+
+test('حقل تاريخ الميلاد: أيام 1–31، أشهر 1–12 بالأرقام، وسنوات من الحالية إلى 1900', () => {
+  const markup = renderFields();
+  assert.equal(/<input[^>]*type="date"/.test(markup), false, 'the native date input is replaced');
+
+  const days = optionsOf(markup, 'auth-birth-day').filter(option => option.value !== '');
+  assert.deepEqual(days.map(option => option.value), Array.from({ length: 31 }, (_, index) => String(index + 1)));
+  assert.deepEqual(days.map(option => option.label), days.map(option => option.value));
+
+  const months = optionsOf(markup, 'auth-birth-month').filter(option => option.value !== '');
+  assert.deepEqual(months.map(option => option.value), Array.from({ length: 12 }, (_, index) => String(index + 1)));
+  assert.deepEqual(months.map(option => option.label), months.map(option => option.value));
+
+  const currentYear = new Date().getFullYear();
+  const years = optionsOf(markup, 'auth-birth-year').filter(option => option.value !== '');
+  assert.equal(years[0]?.value, String(currentYear));
+  assert.equal(years[years.length - 1]?.value, '1900');
+  assert.equal(years.length, currentYear - 1899);
+
+  // ترتيب RTL: اليوم ثم الشهر ثم السنة، وفاصل بين الأول والثاني فقط.
+  assert.ok(markup.indexOf('id="auth-birth-day"') < markup.indexOf('id="auth-birth-month"'));
+  assert.ok(markup.indexOf('id="auth-birth-month"') < markup.indexOf('id="auth-birth-year"'));
+  assert.equal(/id="auth-birth-year"[^>]*style="[^"]*border-left:.?none/.test(markup), true, 'no separator after the year');
+});
+
+test('تحويل الاختيارات إلى YYYY-MM-DD وعدم إرسال تاريخ ناقص', () => {
+  assert.equal(buildBirthDate({ day: '9', month: '3', year: '2005' }), '2005-03-09');
+  assert.equal(buildBirthDate({ day: '31', month: '12', year: '1900' }), '1900-12-31');
+  assert.equal(buildBirthDate({ day: '9', month: '3', year: '' }), '');
+  assert.equal(buildBirthDate({ day: '', month: '3', year: '2005' }), '');
+  assert.equal(buildBirthDate({ day: '9', month: '', year: '2005' }), '');
+  assert.equal(buildBirthDate({ day: '', month: '', year: '' }), '');
+
+  assert.deepEqual(parseBirthDateParts('2005-03-09'), { year: '2005', month: '3', day: '9' });
+  assert.deepEqual(parseBirthDateParts(''), { year: '', month: '', day: '' });
+  assert.deepEqual(parseBirthDateParts('9-3-2005'), { year: '', month: '', day: '' });
+
+  // تاريخ ناقص لا يُقبل في النموذج.
+  for (const birthDate of ['', '2005-03', '2005-3-9']) {
+    const result = validateProfileDraft({ ...VALID, birthDate }, TODAY);
+    assert.equal(result.ok, false, birthDate);
+    assert.equal(result.ok === false && result.field, 'birthDate', birthDate);
+  }
+});
+
+test('التحقق التقويمي يبقى في validateProfileDraft: 31 فبراير وتاريخ مستقبلي مرفوضان', () => {
+  for (const birthDate of ['1995-02-31', '2000-02-30', '2026-11-29', '2027-01-01']) {
+    const result = validateProfileDraft({ ...VALID, birthDate }, TODAY);
+    assert.equal(result.ok, false, birthDate);
+    assert.equal(result.ok === false && result.field, 'birthDate', birthDate);
+  }
+  const leap = validateProfileDraft({ ...VALID, birthDate: '2000-02-29' }, TODAY);
+  assert.equal(leap.ok, true);
+  assert.equal(leap.ok && leap.value.birthDate, '2000-02-29');
+});
+
+test('حقل الجنس: قائمة واحدة بلا اختيار افتراضي، والقيم male وfemale فقط', () => {
+  const markup = renderFields();
+  const genderOptions = optionsOf(markup, 'auth-gender');
+  assert.deepEqual(genderOptions, [
+    { value: '', label: 'اختر الجنس...' },
+    { value: 'male', label: 'ذكر' },
+    { value: 'female', label: 'أنثى' },
+  ]);
+  assert.equal(/aria-pressed/.test(markup), false, 'the old gender cards are gone');
+
+  const empty = validateProfileDraft({ ...VALID, gender: null }, TODAY);
+  assert.equal(empty.ok, false);
+  assert.equal(empty.ok === false && empty.field, 'gender');
+
+  for (const gender of ['male', 'female'] as const) {
+    const result = validateProfileDraft({ ...VALID, gender }, TODAY);
+    assert.equal(result.ok, true, gender);
+    assert.equal(result.ok && result.value.gender, gender);
+  }
+
+  const other = validateProfileDraft({ ...VALID, gender: 'ذكر' as unknown as 'male' }, TODAY);
+  assert.equal(other.ok, false);
+  assert.equal(other.ok === false && other.field, 'gender');
+});
+
+test('نفس المكوّن المشترك مستخدم في التسجيل بالبريد وإكمال تسجيل Google', () => {
+  const srcDir = join(fileURLToPath(new URL('.', import.meta.url)), '..');
+  const authPage = readFileSync(join(srcDir, 'pages', 'AuthPage.tsx'), 'utf8');
+  const onboardingPage = readFileSync(join(srcDir, 'pages', 'OnboardingPage.tsx'), 'utf8');
+
+  for (const [name, source] of [['AuthPage', authPage], ['OnboardingPage', onboardingPage]]) {
+    assert.equal(
+      /import\s*\{\s*ProfileFormFields\s*\}\s*from\s*'@\/components\/auth\/ProfileFormFields'/.test(source),
+      true,
+      `${name} must import the shared fields component`,
+    );
+    assert.equal(/<ProfileFormFields\b/.test(source), true, `${name} must render the shared fields component`);
+  }
 });

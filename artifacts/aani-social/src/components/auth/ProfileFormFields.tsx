@@ -1,6 +1,5 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 
-import { FemaleDefaultAvatar, MaleDefaultAvatar } from '@/components/DefaultAvatar';
 import { PRIVACY_PATH, TERMS_PATH } from '@/lib/onboarding';
 import { USERNAME_HINT, USERNAME_MAX_LENGTH } from '@/lib/usernameRules';
 import type { ProfileDraft, ProfileGender } from '@/lib/profileCompletion';
@@ -26,6 +25,35 @@ export type ProfileFormFieldsProps = {
   heading?: string;
 };
 
+type BirthDateParts = {
+  day: string;
+  month: string;
+  year: string;
+};
+const EMPTY_BIRTH_DATE_PARTS: BirthDateParts = {
+  day: '',
+  month: '',
+  year: '',
+};
+export function parseBirthDateParts(value: string): BirthDateParts {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+  if (!match) return EMPTY_BIRTH_DATE_PARTS;
+  return {
+    year: match[1],
+    month: String(Number(match[2])),
+    day: String(Number(match[3])),
+  };
+}
+export function buildBirthDate(parts: BirthDateParts): string {
+  const { day, month, year } = parts;
+  if (!day || !month || !year) return '';
+  return [
+    year,
+    month.padStart(2, '0'),
+    day.padStart(2, '0'),
+  ].join('-');
+}
+
 export function ProfileFormFields({
   draft,
   onChange,
@@ -34,6 +62,31 @@ export function ProfileFormFields({
   usernameNoticeTone = 'neutral',
   heading,
 }: ProfileFormFieldsProps) {
+  const [birthDateParts, setBirthDateParts] = useState<BirthDateParts>(
+    () => parseBirthDateParts(draft.birthDate),
+  );
+  useEffect(() => {
+    if (draft.birthDate) {
+      setBirthDateParts(parseBirthDateParts(draft.birthDate));
+    }
+  }, [draft.birthDate]);
+  const currentYear = new Date().getFullYear();
+  const birthYears = Array.from(
+    { length: currentYear - 1899 },
+    (_, index) => String(currentYear - index),
+  );
+  const updateBirthDatePart = (
+    key: keyof BirthDateParts,
+    value: string,
+  ) => {
+    const nextParts: BirthDateParts = {
+      ...birthDateParts,
+      [key]: value,
+    };
+    setBirthDateParts(nextParts);
+    onChange({ birthDate: buildBirthDate(nextParts) });
+  };
+
   const noticeColor = usernameNoticeTone === 'ok'
     ? '#28553a'
     : usernameNoticeTone === 'error'
@@ -97,43 +150,132 @@ export function ProfileFormFields({
       </div>
 
       <div style={styles.formGroup}>
-        <label style={styles.label} htmlFor="auth-birth-date">تاريخ الميلاد</label>
-        <input
-          id="auth-birth-date"
-          type="date"
-          required
-          min="1900-01-01"
-          max={new Date().toISOString().slice(0, 10)}
-          value={draft.birthDate}
-          onChange={event => onChange({ birthDate: event.target.value })}
-          style={styles.input}
-          disabled={disabled}
-        />
+        <label style={styles.label} htmlFor="auth-birth-date">
+          تاريخ الميلاد
+        </label>
+        <div
+          dir="rtl"
+          style={styles.birthDateGroup}
+          role="group"
+          aria-label="تاريخ الميلاد"
+        >
+          <div style={styles.birthDateSegment}>
+            <label
+              htmlFor="auth-birth-day"
+              style={styles.birthDateFloatingLabel}
+            >
+              اليوم
+            </label>
+            <select
+              id="auth-birth-day"
+              name="dob_day"
+              required
+              value={birthDateParts.day}
+              onChange={event =>
+                updateBirthDatePart('day', event.target.value)
+              }
+              style={styles.birthDateSelect}
+              disabled={disabled}
+              aria-label="يوم الميلاد"
+            >
+              <option value="" disabled>—</option>
+              {Array.from({ length: 31 }, (_, index) => {
+                const value = String(index + 1);
+                return (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          <div style={styles.birthDateSegment}>
+            <label
+              htmlFor="auth-birth-month"
+              style={styles.birthDateFloatingLabel}
+            >
+              الشهر
+            </label>
+            <select
+              id="auth-birth-month"
+              name="dob_month"
+              required
+              value={birthDateParts.month}
+              onChange={event =>
+                updateBirthDatePart('month', event.target.value)
+              }
+              style={styles.birthDateSelect}
+              disabled={disabled}
+              aria-label="شهر الميلاد"
+            >
+              <option value="" disabled>—</option>
+              {Array.from({ length: 12 }, (_, index) => {
+                const value = String(index + 1);
+                return (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          <div style={{ ...styles.birthDateSegment, borderLeft: 'none' }}>
+            <label
+              htmlFor="auth-birth-year"
+              style={styles.birthDateFloatingLabel}
+            >
+              السنة
+            </label>
+            <select
+              id="auth-birth-year"
+              name="dob_year"
+              required
+              value={birthDateParts.year}
+              onChange={event =>
+                updateBirthDatePart('year', event.target.value)
+              }
+              style={styles.birthDateSelect}
+              disabled={disabled}
+              aria-label="سنة الميلاد"
+            >
+              <option value="" disabled>—</option>
+              {birthYears.map(year => (
+                <option key={year} value={year}>
+                  {year}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
       </div>
 
       <div style={styles.formGroup}>
-        <span style={styles.label}>الجنس</span>
-        <div style={styles.genderRow}>
-          <button
-            type="button"
-            onClick={() => selectGender('male')}
-            style={{ ...styles.genderCard, borderColor: draft.gender === 'male' ? '#6266C7' : '#d8dfdb' }}
-            aria-pressed={draft.gender === 'male'}
+        <label
+          style={styles.label}
+          htmlFor="auth-gender"
+        >
+          الجنس
+        </label>
+        <div style={styles.genderSelectWrap}>
+          <select
+            id="auth-gender"
+            name="gender"
+            required
+            value={draft.gender ?? ''}
+            onChange={event => {
+              const value = event.target.value;
+              if (value === 'male' || value === 'female') {
+                selectGender(value);
+              }
+            }}
+            style={styles.genderSelect}
             disabled={disabled}
+            aria-label="اختر الجنس"
           >
-            <MaleDefaultAvatar className="h-20 w-20" />
-            <span style={styles.genderLabel}>ذكر</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => selectGender('female')}
-            style={{ ...styles.genderCard, borderColor: draft.gender === 'female' ? '#6266C7' : '#d8dfdb' }}
-            aria-pressed={draft.gender === 'female'}
-            disabled={disabled}
-          >
-            <FemaleDefaultAvatar className="h-20 w-20" />
-            <span style={styles.genderLabel}>أنثى</span>
-          </button>
+            <option value="">اختر الجنس...</option>
+            <option value="male">ذكر</option>
+            <option value="female">أنثى</option>
+          </select>
         </div>
       </div>
 
@@ -219,6 +361,72 @@ const styles: Record<string, CSSProperties> = {
     color: '#65716c',
   },
   genderRow: { display: 'flex', gap: '12px' },
+  birthDateGroup: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+    width: '100%',
+    overflow: 'hidden',
+    border: '1px solid #d8dfdb',
+    borderRadius: '12px',
+    backgroundColor: '#ffffff',
+    boxSizing: 'border-box',
+    transition: 'border-color .18s ease, box-shadow .18s ease',
+  },
+  birthDateSegment: {
+    display: 'flex',
+    minWidth: 0,
+    flexDirection: 'column',
+    justifyContent: 'center',
+    padding: '7px 10px 5px',
+    boxSizing: 'border-box',
+    borderLeft: '1px solid #d8dfdb',
+  },
+  birthDateFloatingLabel: {
+    display: 'block',
+    paddingInline: '2px',
+    marginBottom: '1px',
+    color: '#56806c',
+    fontSize: '11px',
+    lineHeight: 1.5,
+    fontWeight: 700,
+  },
+  birthDateSelect: {
+    display: 'block',
+    width: '100%',
+    minWidth: 0,
+    minHeight: '27px',
+    padding: '0 2px',
+    border: 'none',
+    outline: 'none',
+    backgroundColor: 'transparent',
+    color: '#243b35',
+    fontSize: '14px',
+    fontWeight: 700,
+    fontFamily: "'Tajawal', sans-serif",
+    cursor: 'pointer',
+    boxSizing: 'border-box',
+  },
+  genderSelectWrap: {
+    position: 'relative',
+    width: '100%',
+  },
+  genderSelect: {
+    display: 'block',
+    width: '100%',
+    minHeight: '48px',
+    padding: '12px 14px',
+    border: '1px solid #d8dfdb',
+    borderRadius: '12px',
+    outline: 'none',
+    backgroundColor: '#ffffff',
+    color: '#243b35',
+    fontSize: '14px',
+    fontWeight: 700,
+    fontFamily: "'Tajawal', sans-serif",
+    boxSizing: 'border-box',
+    cursor: 'pointer',
+    transition: 'border-color .18s ease, box-shadow .18s ease',
+  },
   genderCard: {
     flex: 1,
     display: 'flex',
