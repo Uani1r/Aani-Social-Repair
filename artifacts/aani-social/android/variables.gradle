@@ -20,4 +20,7 @@ ext {
     playServicesLocationVersion = '21.3.0'
     userMessagingPlatformVersion = '4.0.0'
     androidxCoreKTXVersion = '1.15.0'
+    // إصدار firebase-messaging نفسه الذي تستخدمه @capacitor/push-notifications 8.1.4،
+    // مطلوب مباشرةً لخدمة AaniMessagingService التي ترث خدمة الإضافة.
+    firebaseMessagingVersion = '25.0.1'
 }

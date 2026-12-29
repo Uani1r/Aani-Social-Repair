@@ -1,4 +1,4 @@
-import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { supabase, supabaseConfigured, supabasePublicKey, supabaseUrl } from '@/lib/supabase';
 import type { DeviceSignOutDeps } from '@/lib/pushSignOut';
 import {
   buildRegistrationInput,
@@ -375,6 +375,10 @@ export async function registerPushNotifications(
   try {
     const serviceWorkerUrl = new URL('/firebase-messaging-sw.js', window.location.origin);
     Object.entries(firebaseConfig).forEach(([key, value]) => serviceWorkerUrl.searchParams.set(key, value));
+    // عنوان Supabase ومفتاحه العام (publishable) ليؤكد عامل الخدمة وصول الإشعار
+    // عبر aani_confirm_message_delivery بلا جلسة مستخدم وبلا أي سر خادم.
+    if (supabaseUrl) serviceWorkerUrl.searchParams.set('supabaseUrl', supabaseUrl);
+    if (supabasePublicKey) serviceWorkerUrl.searchParams.set('supabaseAnonKey', supabasePublicKey);
     await navigator.serviceWorker.register(serviceWorkerUrl.href, { scope: '/' });
     const serviceWorkerRegistration = await navigator.serviceWorker.ready;
     const [appSdk, messagingSdk] = await loadFirebaseSdk();
@@ -494,6 +498,36 @@ export async function registerPushNotificationsForNative(
   if (!afterUserId) return { ok: false, message: 'تعذر التحقق من الحساب النشط بعد التسجيل. أعد المحاولة.' };
   if (afterUserId !== userId) return { ok: false, message: 'تغيّر الحساب النشط أثناء التسجيل. أعد المحاولة.' };
   return result;
+}
+
+/**
+ * تسجيل رمز PushKit (VoIP) لهذا الجهاز على الخادم بـaani_register_device_token
+ * نفسه (provider = 'pushkit')، بجلسة المستخدم الحالية وبمعرّف التثبيت نفسه.
+ * يُستدعى عندما يصل رمز VoIP من الأصلية أو عند فتح التطبيق مجدداً.
+ */
+export async function registerVoipTokenForNative(
+  userId: string,
+  token: string,
+  platform: NativePlatform,
+): Promise<PushRegistrationResult> {
+  if (!userId) return { ok: false, message: 'سجّل الدخول أولاً لتفعيل إشعارات المكالمات.' };
+  if (!supabaseConfigured) return { ok: false, message: 'قاعدة البيانات غير مهيأة.' };
+  const trimmed = typeof token === 'string' ? token.trim() : '';
+  if (!trimmed) return { ok: false, message: 'لم يصل رمز VoIP صالح من النظام.' };
+  const sessionUserId = await readSessionUserId();
+  if (!sessionUserId || sessionUserId !== userId) {
+    return { ok: false, message: 'الحساب النشط لا يطابق هذا الجهاز. أعد تسجيل الدخول.' };
+  }
+  const installationId = readOrCreateInstallationId(browserStorage());
+  const input = buildRegistrationInput({
+    token: trimmed,
+    userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    installationId,
+    platform,
+    provider: 'pushkit',
+    surface: 'native',
+  });
+  return registerDeviceTokenViaRpc(input, 'native');
 }
 
 /**

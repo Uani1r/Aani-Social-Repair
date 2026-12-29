@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="true"
@@ -43,6 +44,30 @@
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_stat_aani" />
 
+        <!-- خدمة FCM الأصلية: ترث خدمة @capacitor/push-notifications نفسها
+             وتستبدلها على فلتر MESSAGING_EVENT (لا خدمتان متنافستان)، فتعرض
+             الإشعار وتؤكد التسليم وتعالج المكالمة الواردة والتطبيق مغلق. -->
+        <service
+            android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
+            tools:node="remove" />
+        <service
+            android:name=".AaniMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- خدمة مكالمة أمامية أثناء رنين المكالمة الواردة: الإشعار نفسه يحمل
+             full-screen intent وأزرار القبول/الرفض، ولا يُنشأ إشعار ثانٍ. -->
+        <service
+            android:name=".AaniCallService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall" />
+        <receiver
+            android:name=".AaniCallActionReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -75,6 +100,17 @@
          إشعارات التطبيق (push عبر الـservice worker وغيره)، فيبدو الوصول
          صامتاً. يُطلب وقت التشغيل عند تفعيل الإشعارات من صفحة الإعدادات. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- إشعار اتصال وارد بملء الشاشة على Android 10+: إذن USE_FULL_SCREEN_INTENT
+         عادي حتى Android 13، وعلى Android 14+ يمكن للمستخدم سحبه؛ الخدمة تفحص
+         canUseFullScreenIntent وتُظهر إشعاراً عالي الأولوية على أي حال. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- خدمة أمامية من نوع phoneCall أثناء رنين المكالمة (Android 9+ تحتاج
+         FOREGROUND_SERVICE، وAndroid 14+ تحتاج نوع phoneCall وربطه بالصلاحية). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- الكاميرا والميكروفون غير إلزاميين: لا يُمنع تثبيت التطبيق على جهاز
          بلا كاميرا. لا أذونات تخزين: اختيار الصور والفيديو يمر عبر منتقي
