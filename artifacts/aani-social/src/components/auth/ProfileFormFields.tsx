@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 import { PRIVACY_PATH, TERMS_PATH } from '@/lib/onboarding';
 import { USERNAME_HINT, USERNAME_MAX_LENGTH } from '@/lib/usernameRules';
@@ -66,10 +66,16 @@ export function ProfileFormFields({
   const [birthDateParts, setBirthDateParts] = useState<BirthDateParts>(
     () => parseBirthDateParts(draft.birthDate),
   );
+  const previousBirthDate = useRef(draft.birthDate);
   useEffect(() => {
     if (draft.birthDate) {
       setBirthDateParts(parseBirthDateParts(draft.birthDate));
+    } else if (previousBirthDate.current) {
+      // تغيير النموذج من تاريخ مكتمل إلى فارغ يعيد القوائم الثلاث إلى الفراغ،
+      // بينما تبقى الاختيارات الجزئية ما دام النموذج فارغاً منذ البداية.
+      setBirthDateParts(EMPTY_BIRTH_DATE_PARTS);
     }
+    previousBirthDate.current = draft.birthDate;
   }, [draft.birthDate]);
   const currentYear = new Date().getFullYear();
   const birthYears = Array.from(
@@ -80,6 +86,7 @@ export function ProfileFormFields({
     key: keyof BirthDateParts,
     value: string,
   ) => {
+    if (disabled) return;
     const nextParts: BirthDateParts = {
       ...birthDateParts,
       [key]: value,
@@ -94,7 +101,7 @@ export function ProfileFormFields({
       ? '#74442e'
       : '#65716c';
 
-  const selectGender = (gender: ProfileGender) => {
+  const selectGender = (gender: ProfileGender | null) => {
     if (disabled) return;
     onChange({ gender });
   };
@@ -151,14 +158,14 @@ export function ProfileFormFields({
       </div>
 
       <div style={styles.formGroup}>
-        <label style={styles.label} htmlFor="auth-birth-date">
+        <label id="auth-birth-date-label" style={styles.label}>
           تاريخ الميلاد
         </label>
         <div
           dir="rtl"
           style={styles.birthDateGroup}
           role="group"
-          aria-label="تاريخ الميلاد"
+          aria-labelledby="auth-birth-date-label"
         >
           <div style={styles.birthDateSegment}>
             <label
@@ -267,6 +274,8 @@ export function ProfileFormFields({
               const value = event.target.value;
               if (value === 'male' || value === 'female') {
                 selectGender(value);
+              } else if (value === '') {
+                selectGender(null);
               }
             }}
             style={styles.genderSelect}
@@ -361,7 +370,6 @@ const styles: Record<string, CSSProperties> = {
     lineHeight: 1.6,
     color: '#65716c',
   },
-  genderRow: { display: 'flex', gap: '12px' },
   birthDateGroup: {
     display: 'grid',
     gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
@@ -428,19 +436,6 @@ const styles: Record<string, CSSProperties> = {
     cursor: 'pointer',
     transition: 'border-color .18s ease, box-shadow .18s ease',
   },
-  genderCard: {
-    flex: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    gap: '10px',
-    padding: '16px 8px',
-    border: '2px solid #d8dfdb',
-    borderRadius: '12px',
-    backgroundColor: '#ffffff',
-    cursor: 'pointer',
-  },
-  genderLabel: { fontSize: '14px', fontWeight: 700, color: '#243b35' },
   consentRow: {
     display: 'flex',
     alignItems: 'flex-start',
