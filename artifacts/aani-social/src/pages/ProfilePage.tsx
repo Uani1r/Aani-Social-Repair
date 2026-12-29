@@ -3269,7 +3269,7 @@ export default function ProfilePage({
                     >
                       <span className="flex items-center gap-2">
                         <FileChartColumn size={18} aria-hidden="true" />
-                        <span>تقرير الجرد المالي</span>
+                        <span>{t('settings.financialReport')}</span>
                       </span>
                       <ChevronLeft size={18} aria-hidden="true" />
                     </Link>
@@ -3283,7 +3283,7 @@ export default function ProfilePage({
                     >
                       <span className="flex items-center gap-2">
                         <ShieldCheck size={18} aria-hidden="true" />
-                        <span>الإدارة</span>
+                        <span>{t('settings.admin')}</span>
                       </span>
                       <ChevronLeft size={18} aria-hidden="true" />
                     </Link>
@@ -3310,7 +3310,7 @@ export default function ProfilePage({
                     >
                       <span className="flex items-center gap-2">
                         <CreditCard size={18} aria-hidden="true" />
-                        <span>شراء العملات والإضافات</span>
+                        <span>{t('settings.buyCoins')}</span>
                       </span>
                       <ChevronLeft size={18} aria-hidden="true" />
                     </Link>
