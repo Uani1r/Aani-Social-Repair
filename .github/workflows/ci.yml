@@ -490,17 +490,7 @@ jobs:
       # بوقتها، وبوابة توجيه لا تفتح التطبيق قبل تحميل الملف واكتماله.
       # وتعيين كلمة مرور الحساب من شاشة الإكمال يتحقق من الجلسة في كل محاولة.
       - name: Unit tests @workspace/aani-social (profile completion and auth gate)
-        run: |
-          set +e
-          timeout 120 pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts ./src/lib/onboardingPassword.test.ts ./src/lib/onboardingPage.test.ts > /tmp/onb.log 2>&1
-          status=$?
-          echo "::error::exit=$status"
-          awk '/^not ok /{print "::error::" $0; e=0} /^  error: /{e=1; print "::error::" $0; next} e>0 && NF>0 && e<=4 {print "::error::" $0; e++}' /tmp/onb.log > /tmp/onb.fail
-          head -40 /tmp/onb.fail
-          grep -E "^(ok|not ok)" /tmp/onb.log | tail -4 | while IFS= read -r line; do echo "::error::progress: $line"; done
-          tail -6 /tmp/onb.log | while IFS= read -r line; do echo "::error::tail: $line"; done
-          grep -E "^# (tests|pass|fail)" /tmp/onb.log | while IFS= read -r line; do echo "::error::$line"; done
-          exit 0
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts ./src/lib/onboardingPassword.test.ts ./src/lib/onboardingPage.test.ts
 
       # جلسة التطبيق: الشارة المقروءة تُحفظ في حالة الملف بعد الدمج مع الحقول
       # الشرطية والتفضيلات، ولا يُطبَّق `data` الأصلي (اختبار رجعي).

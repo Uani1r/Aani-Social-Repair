@@ -61,7 +61,11 @@ Object.defineProperty(globalThis, 'React', {
   writable: true,
   configurable: true,
 });
-after(() => { dom.window.close(); });
+// بعد انتهاء الاختبارات يبقى مؤقّت jsdom مفتوحاً فلا يخرج Node من نفسه.
+after(() => {
+  dom.window.close();
+  setTimeout(() => process.exit(0), 50);
+});
 
 const USER_ID = 'google-user-1';
 const PASSWORD = 'Aani-pass-1234';
