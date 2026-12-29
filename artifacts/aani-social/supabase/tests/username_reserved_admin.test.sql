@@ -807,7 +807,7 @@ set role authenticated;
 do $$
 declare
   v_result jsonb;
-  v_target_two constant uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  v_account_c constant uuid := '33333333-3333-3333-3333-333333333333';
 begin
   -- idempotent: المنح نفسه للمالك نفسه يعيد changed=false.
   v_result := public.aani_admin_grant_premium_username('b', 'b');
@@ -852,7 +852,7 @@ begin
   if (v_result ->> 'ok') is distinct from 'true' then
     raise exception 'ASSERT: granting a premium name that is also listed as protected must work (%)', v_result;
   end if;
-  if (select username from public.profiles where id = v_target_two) <> 'x' then
+  if (select username from public.profiles where id = v_account_c) <> 'x' then
     raise exception 'ASSERT: the target must own the granted premium name';
   end if;
 
@@ -882,7 +882,7 @@ begin
   end if;
   if (select state from public.username_registry where username = 'x') <> 'claimed'
      or (select user_id from public.username_registry where username = 'x')
-        is distinct from 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' then
+        is distinct from '33333333-3333-3333-3333-333333333333' then
     raise exception 'ASSERT: the granted premium name must be claimed by its new owner';
   end if;
   if (select count(*) from public.aani_username_grant_context) <> 0 then
