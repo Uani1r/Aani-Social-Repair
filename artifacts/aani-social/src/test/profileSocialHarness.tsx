@@ -4,9 +4,10 @@
  * appRuntimeClient الوهمي (لا شبكة ولا قاعدة). يُختار العرض بـ?view=.
  */
 
-import { useState } from 'react';
+import { Component, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Route, Router, Switch, useLocation } from 'wouter';
+import { Toaster } from 'sonner';
 
 import ProfileVisitorsScreen from '@/features/profile-visitors/ProfileVisitorsScreen';
 import CommentsDrawer from '@/components/CommentsDrawer';
@@ -92,6 +93,43 @@ function Harness() {
   );
 }
 
+/**
+ * حدود خطأ الهارنس: تُظهر خطأ الرسم في الصفحة نفسها (`harness-error`) وتسجّله
+ * في `window.__aaniHarnessError`، فتعرض الاختبارات السبب بدل صفحة بيضاء.
+ */
+class HarnessBoundary extends Component<{ children: ReactNode }, { message: string | null }> {
+  state: { message: string | null } = { message: null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { message: error instanceof Error ? error.message : String(error) };
+  }
+
+  componentDidCatch(error: unknown) {
+    const text = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
+    (window as unknown as { __aaniHarnessError?: string }).__aaniHarnessError = text;
+  }
+
+  render() {
+    if (this.state.message) {
+      return (
+        <pre data-testid="harness-error" dir="ltr" style={{ color: '#fca5a5', padding: 12, whiteSpace: 'pre-wrap', fontSize: 12 }}>
+          {this.state.message}
+        </pre>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+window.addEventListener('error', event => {
+  const holder = window as unknown as { __aaniHarnessError?: string };
+  if (!holder.__aaniHarnessError) holder.__aaniHarnessError = `window.error: ${event.message}`;
+});
+window.addEventListener('unhandledrejection', event => {
+  const holder = window as unknown as { __aaniHarnessError?: string };
+  if (!holder.__aaniHarnessError) holder.__aaniHarnessError = `unhandledrejection: ${String(event.reason)}`;
+});
+
 // مسار البداية يُضبط قبل الرسم الأول (history.replaceState) حتى تعمل المسارات.
 {
   const params = new URLSearchParams(window.location.search);
@@ -101,4 +139,11 @@ function Harness() {
 }
 
 const container = document.getElementById('root');
-if (container) createRoot(container).render(<Harness />);
+if (container) {
+  createRoot(container).render(
+    <HarnessBoundary>
+      <Toaster />
+      <Harness />
+    </HarnessBoundary>,
+  );
+}

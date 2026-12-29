@@ -122,6 +122,19 @@ async function openSocialHarness(
   await page.goto(`/profile-social-test.html?${search}`, { waitUntil: 'domcontentloaded' });
 }
 
+/** خطأ الهارنس إن وقع: نصّه يظهر في رسالة الفشل بدل صفحة بيضاء بلا سبب. */
+async function harnessErrorText(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const fromWindow = (window as unknown as { __aaniHarnessError?: string | null }).__aaniHarnessError ?? null;
+    const fromDom = document.querySelector('[data-testid="harness-error"]')?.textContent ?? null;
+    return fromWindow ?? fromDom;
+  });
+}
+
+async function expectNoHarnessError(page: Page): Promise<void> {
+  await expect.poll(() => harnessErrorText(page), { timeout: 3000 }).toBeNull();
+}
+
 test.describe('شاشة زوار الملف الكاملة', () => {
   test('حالة الخطأ مع إعادة المحاولة، ثم الأحمال بالصفحات بلا تكرار', async ({ page }) => {
     await openSocialHarness(page, 'visitors', { visitors: { error: true, rows: [] } });
@@ -167,6 +180,7 @@ test.describe('التعليقات وفتح الملفات الشخصية', () =>
 
   test('الضغط على اسم/صورة صاحب التعليق والرد يفتح الملف الشخصي، وزر المتابعة لا يفتحه', async ({ page }) => {
     await openSocialHarness(page, 'comments', { interactions }, '/profile');
+    await expectNoHarnessError(page);
     await expect(page.getByText('تعليق رئيسي')).toBeVisible();
     // زر المتابعة بحالة «أتابع» لصاحب التعليق الرئيسي.
     const rootComment = page.locator('#comment-comment-root');
@@ -192,6 +206,7 @@ test.describe('التعليقات وفتح الملفات الشخصية', () =>
 
   test('فتح الملف من صورة صاحب الرد (رد متداخل) يعمل أيضاً', async ({ page }) => {
     await openSocialHarness(page, 'comments', { interactions }, '/profile');
+    await expectNoHarnessError(page);
     const rootComment = page.locator('#comment-comment-root');
     await rootComment.getByRole('button', { name: 'عرض ردّ واحد' }).click();
     const reply = page.locator('#comment-comment-reply');
@@ -218,6 +233,7 @@ test.describe('قائمة الإعجابات', () => {
 
   test('الصورة/الاسم رابط الملف، والمتابعة مستقلة، والإغلاق يعمل', async ({ page }) => {
     await openSocialHarness(page, 'likes', { interactions }, '/profile');
+    await expectNoHarnessError(page);
     const sheet = page.getByRole('dialog', { name: 'الإعجابات' });
     await expect(sheet).toBeVisible();
     const first = sheet.locator('li', { hasText: 'معجب أول' });
