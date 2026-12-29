@@ -107,6 +107,19 @@ create policy aani_public_profile_update on public.profiles
 grant select, insert on public.profiles to anon, authenticated;
 grant select, insert, update on public.profiles to service_role;
 
+-- كما في الإنتاج بعد 20271201000005 و20271232000100: UPDATE على مستوى الجدول
+-- مسحوب، وUPDATE على أعمدة الملف المسموحة ممنوح لـauthenticated فقط (باستثناء
+-- is_verified وis_deactivated والمعرّف وأعمدة الوقت). الحقول الحساسة الجديدة
+-- (phone_number وfounder_number) لا تُمنح هنا؛ ترحيل الميزة هو من يسحب ويضبط منحها.
+grant update (
+  username, full_name, display_name, avatar_url, cover_url,
+  cover_position_x, cover_position_y, bio, job, website, gender,
+  is_private, is_nearby_visible, notification_settings,
+  appearance_preference, language_preference, hd_uploads, data_saver,
+  font_preference, fcm_token, birth_date, city, city_key, location,
+  show_city, show_job, show_birth_date
+) on public.profiles to authenticated;
+
 -- الجداول التي يلمسها الترحيل: follows (شرط مسبق) و posts (سياسة الحجب).
 create table if not exists public.follows (
   follower_id uuid not null,

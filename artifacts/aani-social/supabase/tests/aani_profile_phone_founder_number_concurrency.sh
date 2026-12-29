@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # اختبار تزامن تخصيص الرقم التأسيسي: جلستان متزامنتان تُنشئان حسابين.
+# حماية: يغيّر Trigger التسجيل والعداد وبيانات حسابات؛ لا يعمل إلا على قاعدة اختبارية.
 set -euo pipefail
 
 DB_URL="${1:-}"
@@ -10,7 +11,21 @@ PSQL+=(-v ON_ERROR_STOP=1 -q)
 U1='c1000000-0000-0000-0000-000000000001'
 U2='c1000000-0000-0000-0000-000000000002'
 OUT_DIR="$(mktemp -d)"
-trap 'rm -rf "$OUT_DIR"' EXIT
+DB_NAME="$("${PSQL[@]}" -tAc "select current_database();" | tr -d '[:space:]')"
+case "$DB_NAME" in
+  *test*) ;;
+  *) echo "FAIL: refusing to run concurrency test on non-test database: $DB_NAME"; exit 1 ;;
+esac
+
+cleanup() {
+  "${PSQL[@]}" >/dev/null 2>&1 <<SQL || true
+delete from public.profiles where id in ('$U1','$U2');
+delete from auth.users where id in ('$U1','$U2');
+drop table if exists public.pf_concurrency_barrier;
+SQL
+  rm -rf "$OUT_DIR"
+}
+trap cleanup EXIT
 
 echo "== setup =="
 "${PSQL[@]}" <<SQL

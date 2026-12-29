@@ -89,13 +89,24 @@ export type PublicProfileRow = Omit<Partial<Profile>, 'job'> & Pick<Profile, 'id
 export type ConditionalProfileFields = Pick<Profile, 'city' | 'location' | 'birth_date' | 'job' | 'website' | 'phone_number' | 'founder_number'>;
 
 /**
+ * نتيجة قراءة الحقول المشروطة: حالة صريحة تميّز نجاح القراءة (حتى لو كانت
+ * القيم null) عن فشلها. الفشل ليس «قيمة فارغة» ولا يجوز أن يمحو قيماً سابقة.
+ */
+export type ConditionalProfileFieldsResult =
+  | { ok: true; fields: ConditionalProfileFields }
+  | { ok: false; error: string };
+
+/**
  * يقرأ حقول الملف المشروطة بأعلام الظهور عبر الدالة المصرّح بها.
- * تُعيد null عند فشل الطلب أو غياب الجلسة، فلا يعرض العميل قيمة مخفية.
+ * تُعيد { ok: true, fields } عند نجاح القراءة، و{ ok: false, error } عند فشل
+ * الطلب أو غياب الجلسة، فلا يعرض العميل قيمة مخفية ولا يفسّر الفشل كفراغ.
  */
 export async function fetchConditionalProfileFields(
   userId: string,
-): Promise<ConditionalProfileFields | null> {
-  if (!supabaseConfigured || !userId) return null;
+): Promise<ConditionalProfileFieldsResult> {
+  if (!supabaseConfigured || !userId) {
+    return { ok: false, error: 'لا جلسة صالحة لقراءة حقول الملف.' };
+  }
 
   try {
     const { data, error } = await supabase.rpc('aani_public_profile', { p_user_id: userId });
@@ -103,26 +114,29 @@ export async function fetchConditionalProfileFields(
       if (error.code !== '42883' && error.code !== 'PGRST202') {
         console.warn('[profile] تعذر تحميل حقول الملف المشروطة:', error.message);
       }
-      return null;
+      return { ok: false, error: error.message || 'تعذر قراءة حقول الملف.' };
     }
 
     const row = (Array.isArray(data) ? data[0] : data) as
       | { city?: unknown; location?: unknown; birth_date?: unknown; job?: unknown; website?: unknown; phone_number?: unknown; founder_number?: unknown }
       | null;
-    if (!row) return null;
+    if (!row) return { ok: false, error: 'لم تُرجِع الدالة بيانات الملف.' };
 
     return {
-      city: typeof row.city === 'string' ? row.city : null,
-      location: typeof row.location === 'string' ? row.location : null,
-      birth_date: typeof row.birth_date === 'string' ? row.birth_date : null,
-      job: typeof row.job === 'string' ? row.job : null,
-      website: typeof row.website === 'string' ? row.website : null,
-      phone_number: typeof row.phone_number === 'string' ? row.phone_number : null,
-      founder_number: typeof row.founder_number === 'number' ? row.founder_number : null,
+      ok: true,
+      fields: {
+        city: typeof row.city === 'string' ? row.city : null,
+        location: typeof row.location === 'string' ? row.location : null,
+        birth_date: typeof row.birth_date === 'string' ? row.birth_date : null,
+        job: typeof row.job === 'string' ? row.job : null,
+        website: typeof row.website === 'string' ? row.website : null,
+        phone_number: typeof row.phone_number === 'string' ? row.phone_number : null,
+        founder_number: typeof row.founder_number === 'number' ? row.founder_number : null,
+      },
     };
   } catch (error) {
     console.warn('[profile] فشل طلب حقول الملف المشروطة:', error);
-    return null;
+    return { ok: false, error: 'فشل طلب حقول الملف.' };
   }
 }
 

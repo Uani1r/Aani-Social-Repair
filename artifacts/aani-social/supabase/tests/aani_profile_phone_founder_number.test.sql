@@ -1,11 +1,22 @@
 -- =====================================================================
--- اختبار ترحيل phone/founder (20280202000000) فوق تعريف aani_public_profile
+-- اختبار ترحيل phone/founder (20280202000001) فوق تعريف aani_public_profile
 -- القديم (22 عموداً): الرؤية، الحجب المباشر، منع تعديل founder_number،
 -- بقاء الحسابات القديمة على 0، إيقاف/إعادة تشغيل بدون إعادة استخدام،
 -- وعدم حجز رقم عند فشل، ورفض RPC الإدارية لغير صاحب الصلاحية.
 -- =====================================================================
 
 \set ON_ERROR_STOP on
+
+-- حماية: هذا الاختبار يغيّر Triggers وبيانات التسجيل والعداد؛ لا يعمل إلا على قاعدة اختبارية.
+do $$
+begin
+  if current_database() not ilike '%test%' then
+    raise exception 'ASSERT: refusing to run destructive profile test on non-test database %', current_database();
+  end if;
+end
+$$;
+
+begin;
 
 \set A 'a0000000-0000-0000-0000-000000000001'
 \set B 'a0000000-0000-0000-0000-000000000004'
@@ -128,19 +139,67 @@ select public.aani_pf_test_expect(
   '42501'
 );
 
--- تعديل phone_number مسموح.
+-- تعديل phone_number وwebsite وأعلام الظهور مسموح لصاحب الحساب.
 do $$
 declare
   v_count integer;
 begin
-  update public.profiles set phone_number = '99999'
+  update public.profiles
+  set phone_number = '99999',
+      website = 'https://a-updated.example',
+      show_phone = true,
+      show_website = true,
+      show_founder_number = false
   where id = 'a0000000-0000-0000-0000-000000000001';
   get diagnostics v_count = row_count;
   if v_count <> 1 then
-    raise exception 'ASSERT: owner must update its own phone_number';
+    raise exception 'ASSERT: owner must update its own phone_number, website and flags';
   end if;
 end
 $$;
+
+reset role;
+select public.aani_pf_test_assert(
+  (select phone_number = '99999'
+      and website = 'https://a-updated.example'
+      and show_phone = true
+      and show_website = true
+      and show_founder_number = false
+   from public.profiles where id = :'A'::uuid),
+  'the owner update of phone/website/flags must persist'
+);
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+
+-- تكرار رقم تأسيسي موجب مرفوض (فهرس فريد جزئي) حتى من المالك، وتكرار الصفر مسموح.
+reset role;
+select public.aani_pf_test_expect(
+  $sql$update public.profiles set founder_number = 2 where id = 'a0000000-0000-0000-0000-000000000002'$sql$,
+  '23505'
+);
+select public.aani_pf_test_expect(
+  $sql$update public.profiles set founder_number = -1 where id = 'a0000000-0000-0000-0000-000000000002'$sql$,
+  '23514'
+);
+select public.aani_pf_test_assert(
+  (select founder_number from public.profiles where id = :'C'::uuid) = 0,
+  'legacy account must stay at founder_number 0'
+);
+-- تكرار الصفر مسموح: حسابان بقيمة 0 (حساب قديم إضافي).
+insert into auth.users (id, email)
+values ('b0000000-0000-0000-0000-000000000009', 'pf_legacy_zero@test.local')
+on conflict (id) do nothing;
+insert into public.profiles (id, username, full_name, founder_number)
+values ('b0000000-0000-0000-0000-000000000009', 'pf_legacy_zero', 'Legacy Zero', 0)
+on conflict (id) do update set founder_number = 0;
+select public.aani_pf_test_assert(
+  (select count(*) from public.profiles where founder_number = 0) >= 2,
+  'duplicate zero founder_number must remain allowed'
+);
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
 
 -- 5) رفض RPC الإدارية لغير صاحب الصلاحية.
 reset role;
@@ -154,6 +213,43 @@ select public.aani_pf_test_expect(
 select public.aani_pf_test_expect(
   $sql$select public.aani_admin_founder_numbers_set_enabled(true)$sql$,
   '42501'
+);
+
+-- 5ب) نجاح RPC الإدارية للمسؤول صاحب admin.system.diagnostics + التدقيق.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
+
+select public.aani_pf_test_assert(
+  (public.aani_admin_founder_numbers_state() ->> 'ok')::boolean,
+  'admin must read founder number state'
+);
+select public.aani_pf_test_assert(
+  (public.aani_admin_founder_numbers_set_enabled(true) ->> 'enabled')::boolean,
+  'admin must change founder number state'
+);
+
+reset role;
+select public.aani_pf_test_assert(
+  (select founder_numbers_enabled from public.aani_founder_number_settings where id = 1),
+  'admin toggle must persist enabled=true'
+);
+select public.aani_pf_test_assert(
+  exists (
+    select 1 from public.aani_admin_audit_log
+    where actor_user_id = 'a0000000-0000-0000-0000-000000000002'::uuid
+      and action = 'founder_numbers.toggle'
+      and result = 'ok'
+  ),
+  'admin toggle must write an audit log entry'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
+select public.aani_pf_test_assert(
+  (public.aani_admin_founder_numbers_set_enabled(false) ->> 'enabled')::boolean is false,
+  'admin must disable founder number state again'
 );
 
 -- 6) إيقاف/إعادة تشغيل بدون إعادة استخدام الأرقام.
@@ -294,5 +390,7 @@ drop function if exists public.aani_pf_test_reject_profile_insert();
 
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
+
+rollback;
 
 \echo 'PASS: profile phone/founder migration behavior verified'

@@ -31,6 +31,8 @@ export type AppRuntimeConfig = {
   suspensionFixture?: 'suspended' | 'pending' | 'error' | 'suspended-then-fail' | 'suspended-then-clear';
   /** تفضيل خط الحساب في aani_my_preferences: يُختبر الافتراضي القديم والتفضيلات القديمة. */
   fontFixture?: 'alexandria' | 'cairo' | 'tajawal';
+  /** هارنس حقول الملف الجديدة (يُفعَّل بمعطى الصفحة profileFields=1). */
+  profileFieldsFixture?: boolean;
   /** فشل جلب رسائل المحادثة: يُختبر أنّ عطل التحميل لا يُسقط التطبيق. */
   failMessages: boolean;
   /** أسماء طويلة ومختلطة لمحادثات الرسائل: اختبار عرض الاسم الكامل. */
@@ -361,6 +363,145 @@ function readSuggestionsShellFixture(): SuggestionsShellFixture | null {
   const fixture = (window as unknown as { __aaniSuggestionsShellFixture?: unknown }).__aaniSuggestionsShellFixture;
   if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) return null;
   return fixture as SuggestionsShellFixture;
+}
+
+/**
+ * هارنس حقول الملف الجديدة (الهاتف/الموقع/الرقم التأسيسي) اختبار المتصفح وحده:
+ * `window.__aaniProfileFieldsFixture = { profiles: { [id]: row }, readFails?: boolean }`.
+ * يخزّن التحديثات في localStorage (مفتاح العوالم) فتبقى بعد إعادة التحميل،
+ * ويتيح محاكاة فشل aani_public_profile عبر علم في localStorage أو في المعطى.
+ */
+type ProfileFieldsFixture = {
+  profiles?: Record<string, AnyRecord>;
+  readFails?: boolean;
+};
+
+const PROFILE_FIELDS_OVERRIDES_KEY = 'aani-profile-fields-overrides';
+const PROFILE_FIELDS_FAIL_KEY = 'aani-profile-fields-fail-read';
+
+function readProfileFieldsFixture(): ProfileFieldsFixture | null {
+  if (typeof window === 'undefined') return null;
+  const fixture = (window as unknown as { __aaniProfileFieldsFixture?: unknown }).__aaniProfileFieldsFixture;
+  if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) return null;
+  return fixture as ProfileFieldsFixture;
+}
+
+function readProfileFieldsOverrides(): Record<string, AnyRecord> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PROFILE_FIELDS_OVERRIDES_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeProfileFieldsOverrides(overrides: Record<string, AnyRecord>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PROFILE_FIELDS_OVERRIDES_KEY, JSON.stringify(overrides));
+  } catch {
+    // تعذر التخزين في الاختبار لا يُسقط الصفحة.
+  }
+}
+
+function profileFieldsReadFails(fixture: ProfileFieldsFixture): boolean {
+  if (fixture.readFails === true) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(PROFILE_FIELDS_FAIL_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function mergedProfileFields(fixture: ProfileFieldsFixture): Record<string, AnyRecord> {
+  const base = fixture.profiles ?? {};
+  const overrides = readProfileFieldsOverrides();
+  const merged: Record<string, AnyRecord> = {};
+  for (const key of Object.keys(base)) {
+    merged[key] = { ...base[key], ...(overrides[key] ?? {}) };
+  }
+  for (const key of Object.keys(overrides)) {
+    if (!merged[key]) merged[key] = { ...overrides[key] };
+  }
+  return merged;
+}
+
+function profileFieldsTargetId(currentId: string, profiles: Record<string, AnyRecord>): string {
+  if (typeof window === 'undefined') return currentId;
+  const match = /^\/profile\/([^/?#]+)/.exec(window.location.pathname);
+  if (match) {
+    try {
+      const decoded = decodeURIComponent(match[1]);
+      if (profiles[decoded]) return decoded;
+    } catch {
+      // مسار غير مشفّر صالح: يبقى الحساب الحالي.
+    }
+  }
+  return currentId;
+}
+
+// الحقول المشروطة لا تعود من استعلام profiles العام (PUBLIC_PROFILE_COLUMNS):
+// مصدرها الوحيد aani_public_profile، فتُحذف من صف REST المحاكى.
+const CONDITIONAL_ONLY_KEYS = new Set([
+  'city', 'location', 'birth_date', 'job', 'website', 'phone_number', 'founder_number',
+]);
+
+function publicProfileRowFromFixture(raw: AnyRecord): AnyRecord {
+  const row: AnyRecord = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!CONDITIONAL_ONLY_KEYS.has(key)) row[key] = value;
+  }
+  return row;
+}
+
+function profileFieldsFixtureBuilder(
+  fixture: ProfileFieldsFixture,
+  currentId: string,
+): AnyRecord {
+  const profiles = mergedProfileFields(fixture);
+  const targetId = profileFieldsTargetId(currentId, profiles);
+  const rawRow = profiles[targetId] ?? profileRowFor(currentAccountFromId(currentId)) ?? {};
+  const publicRow = publicProfileRowFromFixture(rawRow);
+  let updatedPayload: AnyRecord | null = null;
+
+  const builder: AnyRecord = {};
+  for (const method of CHAINABLE_QUERY_METHODS) builder[method] = () => builder;
+  builder.select = () => builder;
+  builder.eq = () => builder;
+  builder.returns = () => builder;
+  builder.update = (payload: AnyRecord) => {
+    updatedPayload = payload && typeof payload === 'object' ? payload : {};
+    const overrides = readProfileFieldsOverrides();
+    overrides[targetId] = { ...(overrides[targetId] ?? {}), ...(updatedPayload as AnyRecord) };
+    writeProfileFieldsOverrides(overrides);
+    return builder;
+  };
+  const single = (): Promise<StubResult> => Promise.resolve({
+    data: updatedPayload
+      ? { ...publicRow, ...updatedPayload, id: targetId }
+      : publicRow,
+    error: null,
+  });
+  builder.single = single;
+  builder.maybeSingle = single;
+  const listResult = (): StubResult => ({
+    data: [publicRow],
+    error: null,
+    count: 1,
+  });
+  builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
+    Promise.resolve(listResult()).then(resolve, reject);
+  builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(listResult()).catch(reject);
+  builder.finally = (run: () => void) => Promise.resolve(listResult()).finally(run);
+  return builder;
+}
+
+function currentAccountFromId(currentId: string): Account {
+  const match = Object.values(ACCOUNTS).find(account => account.id === currentId);
+  if (match) return match;
+  return { id: currentId, email: '', username: '', fullName: '' };
 }
 
 /**
@@ -969,7 +1110,7 @@ function suspendedPayload(userId: string): StubResult {
   };
 }
 
-function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<StubResult> {
+function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, unknown>): StubResult | Promise<StubResult> {
   const {
     namesFixture,
     currentUserId,
@@ -1091,6 +1232,35 @@ function rpcResult(name: string, fixtures: RpcFixtures): StubResult | Promise<St
     return { data: fixture?.people ?? [], error: null };
   }
   if (name === 'aani_public_profile') {
+    const profileFieldsFixture = readProfileFieldsFixture();
+    if (profileFieldsFixture) {
+      if (profileFieldsReadFails(profileFieldsFixture)) {
+        return { data: null, error: { message: 'test: aani_public_profile failed', code: 'PGRST301' } };
+      }
+      const profiles = mergedProfileFields(profileFieldsFixture);
+      const targetId = typeof params?.p_user_id === 'string' ? params.p_user_id : currentUserId;
+      const raw = profiles[targetId];
+      if (!raw) return { data: [], error: null };
+      const isOwner = targetId === currentUserId;
+      const visible = (flagKey: string, defaultValue: boolean) => (
+        isOwner || (raw[flagKey] === undefined ? defaultValue : raw[flagKey] === true)
+      );
+      const founder = typeof raw.founder_number === 'number' && raw.founder_number > 0
+        ? raw.founder_number
+        : null;
+      return {
+        data: [{
+          city: visible('show_city', true) ? raw.city ?? null : null,
+          location: visible('show_city', true) ? raw.location ?? null : null,
+          birth_date: visible('show_birth_date', false) ? raw.birth_date ?? null : null,
+          job: visible('show_job', false) ? raw.job ?? null : null,
+          website: visible('show_website', true) ? raw.website ?? null : null,
+          phone_number: visible('show_phone', false) ? raw.phone_number ?? null : null,
+          founder_number: visible('show_founder_number', true) ? founder : null,
+        }],
+        error: null,
+      };
+    }
     return { data: [{ city: null, location: null, birth_date: null, job: null }], error: null };
   }
   // استحقاق حركة الدخول السينمائية (`__aaniCinematicEntryFixture`): لا استحقاق
@@ -1526,6 +1696,10 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         }
       }
       if (table === 'profiles') {
+        const profileFieldsFixture = readProfileFieldsFixture();
+        if (profileFieldsFixture) {
+          return trackProfileUpdate(profileFieldsFixtureBuilder(profileFieldsFixture, currentAccount.id));
+        }
         if (config.storiesFixture) {
           const currentRow = profileRowFor(currentAccount);
           const rows = [profileRowFor(ACCOUNTS['account-a']), profileRowFor(ACCOUNTS['account-b'])];
@@ -1772,7 +1946,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         onboardingIncomplete: config.onboardingIncomplete === true,
         suspensionFixture: config.suspensionFixture,
         fontPreference: config.fontFixture ?? 'alexandria',
-      }));
+      }, params));
     },
     channel: (topic?: unknown, options?: unknown) => {
       const created = makeChannel(channelHandlers);

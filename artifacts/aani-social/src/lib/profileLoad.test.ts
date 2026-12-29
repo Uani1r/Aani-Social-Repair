@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { applyLoadedVerification, mergeLoadedProfile, shouldPreserveLoadedProfile } from './profileLoad';
+import type { ConditionalProfileFieldsResult } from './profileFields';
 
 // اختبار رجعي: الشارة المقروءة من `fetchProfileVerification` تُضاف إلى صف الملف
 // (`profileRow`)، ويجب أن تصل إلى حالة الملف بعد الدمج مع الحقول الشرطية
@@ -216,4 +217,40 @@ test('الخطاف لا يُفرّغ الملف عند كل حدث، ويعيد 
   assert.match(source, /if \(!preserveProfile\) \{\s*setProfile\(null\);/);
   assert.match(source, /setProfileReloadToken\(token => token \+ 1\)/);
   assert.match(source, /profileReloadToken/);
+});
+
+test('فشل قراءة الحقول المشروطة لا يكتب null فوق قيم معروفة', () => {
+  const row = { id: 'u1', username: 'a' };
+  const failed: ConditionalProfileFieldsResult = { ok: false, error: 'rpc failed' };
+  const merged = mergeLoadedProfile(row, failed, null);
+  assert.ok(merged);
+  assert.equal((merged as Record<string, unknown>).website, undefined, 'فشل القراءة لا يضع website=null');
+  assert.equal((merged as Record<string, unknown>).phone_number, undefined, 'فشل القراءة لا يضع phone_number=null');
+
+  // نجاح القراءة بقيم فارغة هو المسار الوحيد الذي يضبط null صريحة.
+  const empty: ConditionalProfileFieldsResult = {
+    ok: true,
+    fields: {
+      city: null,
+      location: null,
+      birth_date: null,
+      job: null,
+      website: null,
+      phone_number: null,
+      founder_number: null,
+    },
+  };
+  const cleared = mergeLoadedProfile({ id: 'u1', username: 'a', website: 'https://old.example', phone_number: '123' }, empty, null);
+  assert.ok(cleared);
+  assert.equal((cleared as Record<string, unknown>).website, null, 'النجاح بقيمة فارغة يسمح بالمسح الصريح');
+  assert.equal((cleared as Record<string, unknown>).phone_number, null);
+});
+
+test('صفحة الملف تحفظ القيم السابقة عند فشل القراءة وتمنع الحفظ غير الموثوق', () => {
+  const source = readFileSync(new URL('../pages/ProfilePage.tsx', import.meta.url), 'utf8');
+  assert.match(source, /conditionalFieldsStatus === 'ready'/);
+  assert.match(source, /if \(conditionalFieldsStatus === 'ready'\) \{\s*patch\.website/);
+  assert.match(source, /disabled=\{conditionalFieldsStatus !== 'ready'\}/);
+  assert.match(source, /data-testid="conditional-fields-load-state"/);
+  assert.match(source, /retryConditionalProfileFields/);
 });

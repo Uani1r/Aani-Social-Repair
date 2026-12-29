@@ -1347,6 +1347,42 @@
   color: #d4d4d8;
 }
 
+/* رقم الهاتف في الملف العام: معزول باتجاه LTR فلا ينقلب الرقم ولا يؤثر في الأيقونة. */
+.profile-public-phone {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.profile-edit-fields-load-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 10px;
+  padding: 12px;
+  color: #fecaca;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.profile-edit-fields-load-state button {
+  flex: 0 0 auto;
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.profile-edit-fields-load-state button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .profile-edit-overlay {
     scroll-behavior: auto;

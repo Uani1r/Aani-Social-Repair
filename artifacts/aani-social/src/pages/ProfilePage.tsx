@@ -767,6 +767,14 @@ export default function ProfilePage({
   const [currentSessionLoading, setCurrentSessionLoading] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
+  // حالة قراءة الحقول المشروطة (الهاتف/الموقع/الرقم التأسيسي/المدينة/المهنة/الميلاد):
+  // 'ready' فقط تعني أن القيم موثوقة وتجوز كتابتها. عند الفشل تبقى القيم السابقة
+  // للحساب نفسه ولا يُرسل أي حقل حساس بقيمة null.
+  const [conditionalFieldsStatus, setConditionalFieldsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('loading');
+  const personRef = useRef<Profile | null>(person);
+  useEffect(() => {
+    personRef.current = person;
+  }, [person]);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(person?.avatar_url || null);
   const [coverPreview, setCoverPreview] = useState<string | null>(person?.cover_url || null);
   // صورة الملف والغلاف قد تكونان في bucket خاص: تُحوَّلان إلى رابط موقّع،
@@ -1546,7 +1554,7 @@ export default function ProfilePage({
         // حالة التوثيق تُقرأ منفصلة وبالتوازي: PUBLIC_PROFILE_COLUMNS تستثني
         // is_verified، وsetPerson يستبدل الحالة كلها فيُسقط الشارة المحمّلة.
         // القراءة بـ activeUserId وحده، فتعمل لصاحب الحساب ولغيره.
-        const [preferences, conditionalFields, verifiedFlag, roseState] = await Promise.all([
+        const [preferences, conditionalFieldsResult, verifiedFlag, roseState] = await Promise.all([
           own ? fetchMyPreferences() : Promise.resolve(null),
           fetchConditionalProfileFields(activeUserId),
           fetchProfileVerification(activeUserId),
@@ -1555,6 +1563,27 @@ export default function ProfilePage({
           fetchProfileRoseBadge(activeUserId),
         ]);
         if (!active) return;
+        setConditionalFieldsStatus(conditionalFieldsResult.ok ? 'ready' : 'error');
+        // عند فشل القراءة: تبقى القيم السابقة الصحيحة للحساب نفسه، ولا تُستبدل
+        // بقيم غير معروفة ولا تُعالج كفراغ. لا صف سابق ⇒ لا كتابة فوق الصف.
+        let conditionalFields = conditionalFieldsResult;
+        if (!conditionalFieldsResult.ok) {
+          const previous = personRef.current;
+          if (previous && previous.id === activeUserId) {
+            conditionalFields = {
+              ok: true,
+              fields: {
+                city: previous.city ?? null,
+                location: previous.location ?? null,
+                birth_date: previous.birth_date ?? null,
+                job: previous.job ?? null,
+                website: previous.website ?? null,
+                phone_number: previous.phone_number ?? null,
+                founder_number: previous.founder_number ?? null,
+              },
+            };
+          }
+        }
         // قراءة ناجحة تُحدّث آخر قيمة معروفة، وقراءة فاشلة (null) تُبقيها.
         if (verifiedFlag !== null) lastVerifiedRef.current = verifiedFlag;
         // الحالة المقروءة وحدها تُطبَّق؛ الفشل يُبقي الحالة السابقة بلا وسام مخترع.
@@ -1797,6 +1826,18 @@ export default function ProfilePage({
     setNavStack(previous => (previous.length > 1 ? previous.slice(0, -1) : previous));
   };
 
+  const retryConditionalProfileFields = async () => {
+    setConditionalFieldsStatus('loading');
+    const result = await fetchConditionalProfileFields(activeUserId);
+    if (result.ok) {
+      setConditionalFieldsStatus('ready');
+      setPerson(prev => (prev && prev.id === activeUserId ? { ...prev, ...result.fields } : prev));
+    } else {
+      setConditionalFieldsStatus('error');
+      toast.error('تعذر تحميل رقم الهاتف والموقع الإلكتروني. حاول مرة أخرى.');
+    }
+  };
+
   const startProfileEditing = () => {
     if (!person) return;
     setNameDraft(person.full_name || person.display_name || '');
@@ -1812,6 +1853,7 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person.show_birth_date));
     setShowPhoneDraft(Boolean(person.show_phone));
     setShowWebsiteDraft(person.show_website ?? true);
+    setShowFounderNumberDraft(person.show_founder_number ?? true);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -1842,6 +1884,7 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person.show_birth_date));
     setShowPhoneDraft(Boolean(person.show_phone));
     setShowWebsiteDraft(person.show_website ?? true);
+    setShowFounderNumberDraft(person.show_founder_number ?? true);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -2386,8 +2429,6 @@ export default function ProfilePage({
       location: normalizedCity,
       job: jobDraft.trim() || null,
       birth_date: birthDateDraft || null,
-      website: websiteDraft.trim() || null,
-      phone_number: profilePhoneDraft.trim() || null,
       show_city: showCityDraft,
       show_job: showJobDraft,
       show_birth_date: showBirthDateDraft,
@@ -2397,6 +2438,12 @@ export default function ProfilePage({
       cover_position_x: coverPosition.x,
       cover_position_y: coverPosition.y,
     };
+    // لا يُرسل website أو phone_number إلا بعد قراءة موثوقة ناجحة. فشل القراءة
+    // لا يعني أن القيمة فارغة: إرسال null هنا يمحو القيمة المحفوظة.
+    if (conditionalFieldsStatus === 'ready') {
+      patch.website = websiteDraft.trim() || null;
+      patch.phone_number = profilePhoneDraft.trim() || null;
+    }
 
     try {
       const uploadPendingImage = async (kind: ProfileImageKind, file: File): Promise<string> => {
@@ -2941,14 +2988,14 @@ export default function ProfilePage({
                 </div>
                 <div className="profile-edit-metadata-row">
                   <label htmlFor="profile-edit-phone">رقم الهاتف</label>
-                  <input id="profile-edit-phone" type="tel" value={profilePhoneDraft} onChange={event => setProfilePhoneDraft(event.target.value)} maxLength={40} dir="ltr" placeholder="أضف رقم هاتفك" />
+                  <input id="profile-edit-phone" type="tel" value={profilePhoneDraft} onChange={event => setProfilePhoneDraft(event.target.value)} maxLength={40} dir="ltr" placeholder="أضف رقم هاتفك" disabled={conditionalFieldsStatus !== 'ready'} />
                   <button type="button" role="switch" aria-checked={showPhoneDraft} aria-label="إظهار رقم الهاتف في الملف الشخصي العام" onClick={() => setShowPhoneDraft(value => !value)} className={`profile-edit-visibility-toggle${showPhoneDraft ? ' is-enabled' : ''}`}>
                     {showPhoneDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
                 <div className="profile-edit-metadata-row">
                   <label htmlFor="profile-edit-website">الموقع الإلكتروني</label>
-                  <input id="profile-edit-website" type="url" value={websiteDraft} onChange={event => setWebsiteDraft(event.target.value)} maxLength={200} dir="ltr" placeholder="https://example.com" />
+                  <input id="profile-edit-website" type="url" value={websiteDraft} onChange={event => setWebsiteDraft(event.target.value)} maxLength={200} dir="ltr" placeholder="https://example.com" disabled={conditionalFieldsStatus !== 'ready'} />
                   <button type="button" role="switch" aria-checked={showWebsiteDraft} aria-label="إظهار الموقع الإلكتروني في الملف الشخصي العام" onClick={() => setShowWebsiteDraft(value => !value)} className={`profile-edit-visibility-toggle${showWebsiteDraft ? ' is-enabled' : ''}`}>
                     {showWebsiteDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
@@ -2960,6 +3007,22 @@ export default function ProfilePage({
                     {showFounderNumberDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
+                {conditionalFieldsStatus !== 'ready' && (
+                  <div className="profile-edit-fields-load-state" role="alert" data-testid="conditional-fields-load-state">
+                    <span>
+                      {conditionalFieldsStatus === 'loading'
+                        ? 'جارٍ تحميل رقم الهاتف والموقع الإلكتروني…'
+                        : 'تعذر تحميل رقم الهاتف والموقع الإلكتروني. لا يمكن تعديلهما الآن حفاظاً على القيم المحفوظة.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void retryConditionalProfileFields()}
+                      disabled={conditionalFieldsStatus === 'loading'}
+                    >
+                      إعادة المحاولة
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="profile-reorder-launch">
                 <button
@@ -3947,7 +4010,7 @@ export default function ProfilePage({
                     <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
                   </g>
                 </svg>
-                {profilePhone}
+                <span dir="ltr" className="profile-public-phone">{profilePhone}</span>
               </span>
             )}
             {showPublicFounderNumber && (

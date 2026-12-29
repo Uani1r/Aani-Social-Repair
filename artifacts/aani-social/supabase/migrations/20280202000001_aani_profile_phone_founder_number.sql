@@ -37,6 +37,33 @@ insert into public.aani_founder_number_settings (id)
 values (1)
 on conflict (id) do nothing;
 
+-- قيود سلامة الأرقام: لا قيم سالبة، وفهرس فريد جزئي يمنع تكرار أي رقم موجب
+-- حتى لو جاء من مسار خارج دالة التسجيل. الصفر يبقى مسموحاً ومتكرراً للحسابات القديمة.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.profiles'::regclass
+      and conname = 'profiles_founder_number_nonnegative'
+  ) then
+    alter table public.profiles
+      add constraint profiles_founder_number_nonnegative check (founder_number >= 0);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.aani_founder_number_settings'::regclass
+      and conname = 'aani_founder_number_settings_last_nonnegative'
+  ) then
+    alter table public.aani_founder_number_settings
+      add constraint aani_founder_number_settings_last_nonnegative check (last_founder_number >= 0);
+  end if;
+end
+$$;
+
+create unique index if not exists profiles_founder_number_positive_unique
+  on public.profiles (founder_number)
+  where founder_number > 0;
+
 alter table public.aani_founder_number_settings enable row level security;
 
 revoke all on table public.aani_founder_number_settings from public, anon, authenticated;
@@ -128,43 +155,97 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------
--- 4) حماية الأعمدة: revoke select phone/website/founder_number، revoke update founder_number
+-- 4) حماية الأعمدة: سحب صارم بلا ابتلاع أخطاء
 -- ---------------------------------------------------------------------
-do $$
-declare
-  v_column text;
-begin
-  foreach v_column in array array['phone_number','website','founder_number'] loop
-    begin
-      execute format('revoke select (%I) on table public.profiles from anon', v_column);
-    exception when others then null;
-    end;
-    begin
-      execute format('revoke select (%I) on table public.profiles from authenticated', v_column);
-    exception when others then null;
-    end;
-    begin
-      execute format('revoke select (%I) on table public.profiles from public', v_column);
-    exception when others then null;
-    end;
-  end loop;
-
-  -- founder_number غير قابل للتعديل من المستخدم.
-  begin
-    execute 'revoke update (founder_number) on table public.profiles from anon, authenticated, public';
-  exception when others then null;
-  end;
-end
-$$;
+-- صلاحيات PostgreSQL تراكمية: سحب صلاحية عمود لا يلغي منحاً على مستوى الجدول.
+-- منح الجدول لـSELECT/UPDATE مسحوبان أصلاً في 20270206000000 و20271232000100،
+-- ويُتحقق من ذلك أدناه بفشل صريح. لا يُسحب منح الجدول هنا لأنه في PostgreSQL
+-- يُسقط معه منح الأعمدة المسموحة (bio وcity وغيرها) التي يجب أن تبقى.
+revoke select (phone_number, website, founder_number)
+  on table public.profiles from public, anon, authenticated;
+revoke update (founder_number) on table public.profiles from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------
--- 4ب) منح صريح: UPDATE على phone_number + flags، SELECT على flags
+-- 4ب) منح صريح: UPDATE على phone/website + flags، SELECT على flags
 -- ---------------------------------------------------------------------
-grant update (phone_number, show_phone, show_website, show_founder_number)
+-- website كان ممنوحاً أصلاً ضمن قائمة 20271201000005، ويُعاد تثبيته هنا صراحةً
+-- حتى لا يتأثر بسحب UPDATE على مستوى الجدول.
+grant update (phone_number, website, show_phone, show_website, show_founder_number)
   on table public.profiles to authenticated;
 
 grant select (show_phone, show_website, show_founder_number)
   on table public.profiles to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 4ج) تحقق فعلي بعد التنفيذ: يفشل الترحيل إن لم تتحقق الحماية
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_sensitive text;
+  v_flag text;
+  v_update_column text;
+  v_table_update boolean;
+begin
+  -- لا قراءة مباشرة على الحقول الحساسة لأي من الدورين.
+  foreach v_sensitive in array array['phone_number', 'website', 'founder_number'] loop
+    if has_column_privilege('anon', 'public.profiles', v_sensitive, 'SELECT') then
+      raise exception 'ASSERT: anon still has SELECT on public.profiles.%', v_sensitive;
+    end if;
+    if has_column_privilege('authenticated', 'public.profiles', v_sensitive, 'SELECT') then
+      raise exception 'ASSERT: authenticated still has SELECT on public.profiles.%', v_sensitive;
+    end if;
+  end loop;
+
+  -- لا قراءة على مستوى الجدول تتجاوز حجب الأعمدة.
+  if has_table_privilege('anon', 'public.profiles', 'SELECT') then
+    raise exception 'ASSERT: anon still has table-level SELECT on public.profiles';
+  end if;
+  if has_table_privilege('authenticated', 'public.profiles', 'SELECT') then
+    raise exception 'ASSERT: authenticated still has table-level SELECT on public.profiles';
+  end if;
+
+  -- أعلام الظهور اللازمة للواجهة مقروءة لصاحب الجلسة.
+  foreach v_flag in array array['show_phone', 'show_website', 'show_founder_number'] loop
+    if not has_column_privilege('authenticated', 'public.profiles', v_flag, 'SELECT') then
+      raise exception 'ASSERT: authenticated must read public.profiles.%', v_flag;
+    end if;
+  end loop;
+
+  -- صاحب الحساب يحدّث phone/website والأعلام، ولا يحدّث founder_number.
+  foreach v_update_column in array array['phone_number', 'website', 'show_phone', 'show_website', 'show_founder_number'] loop
+    if not has_column_privilege('authenticated', 'public.profiles', v_update_column, 'UPDATE') then
+      raise exception 'ASSERT: authenticated must update public.profiles.%', v_update_column;
+    end if;
+  end loop;
+  if has_column_privilege('authenticated', 'public.profiles', 'founder_number', 'UPDATE') then
+    raise exception 'ASSERT: authenticated must NOT update public.profiles.founder_number';
+  end if;
+  if has_column_privilege('anon', 'public.profiles', 'founder_number', 'UPDATE') then
+    raise exception 'ASSERT: anon must NOT update public.profiles.founder_number';
+  end if;
+
+  -- لا صلاحية UPDATE على مستوى جدول profiles لأي دور عميل.
+  select exists (
+    select 1
+    from pg_class c
+    cross join lateral aclexplode(coalesce(c.relacl, '{}'::aclitem[])) a
+    left join pg_roles r on r.oid = a.grantee
+    where c.oid = 'public.profiles'::regclass
+      and a.privilege_type = 'UPDATE'
+      and coalesce(r.rolname, 'PUBLIC') in ('PUBLIC', 'anon', 'authenticated')
+  ) into v_table_update;
+  if v_table_update then
+    raise exception 'ASSERT: public.profiles still has table-level UPDATE for a client role';
+  end if;
+
+  -- بقية أعمدة الملف المسموحة لم تتأثر.
+  if not has_column_privilege('authenticated', 'public.profiles', 'bio', 'UPDATE')
+     or not has_column_privilege('authenticated', 'public.profiles', 'city', 'UPDATE')
+     or not has_column_privilege('authenticated', 'public.profiles', 'show_city', 'UPDATE') then
+    raise exception 'ASSERT: existing allowed profile UPDATE grants must stay intact';
+  end if;
+end
+$$;
 
 -- ---------------------------------------------------------------------
 -- 5) إعادة تعريف aani_public_profile (conditional phone/website/founder)
