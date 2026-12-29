@@ -1,9 +1,10 @@
 /**
- * ترتيب أقسام لوحة الإدارة الاثني عشر (مصدر واحد للترتيب والتسميات).
+ * ترتيب أقسام لوحة الإدارة الأربعة عشر (مصدر واحد للترتيب والتسميات).
  *
- * الترتيب (1..12): الحسابات والمستخدمون، الطعن، المحتوى والتوصية والترويج،
+ * الترتيب (1..14): الحسابات والمستخدمون، الطعن، المحتوى والتوصية والترويج،
  * البلاغات، مراجعة الرسائل، الأدوار والصلاحيات، سجلات التدقيق، فحص النظام
- * والإشعارات، بلاغات المشاكل، إدارة الإعلانات، إرسال إشعار، ثم مكتبة الأصوات.
+ * والإشعارات، بلاغات المشاكل، إدارة الإعلانات، إرسال إشعار، مكتبة الأصوات،
+ * الرقم التأسيسي، ثم اليوزرات (الأسماء المميزة الـ36 وحجزها ومنحها).
  */
 
 import type { AdminPermissionKey } from '../types';
@@ -21,11 +22,12 @@ export type ConsoleSectionId =
   | 'ads'
   | 'broadcast'
   | 'sounds'
-  | 'founder-numbers';
+  | 'founder-numbers'
+  | 'usernames';
 
 export interface ConsoleSectionDef {
   id: ConsoleSectionId;
-  /** الموضع 1..12 — الترتيب الحرفي في القائمة العمودية. */
+  /** الموضع 1..14 — الترتيب الحرفي في القائمة العمودية. */
   order: number;
   label: string;
   /** الصلاحية الحقيقية التي تُشتق منها حماية القسم خادمياً. */
@@ -46,6 +48,7 @@ export const CONSOLE_SECTIONS: ReadonlyArray<ConsoleSectionDef> = Object.freeze(
   { id: 'broadcast', order: 11, label: 'إرسال إشعار', permission: 'admin.system.diagnostics' },
   { id: 'sounds', order: 12, label: 'مكتبة الأصوات', permission: 'admin.content.moderate' },
   { id: 'founder-numbers', order: 13, label: 'الرقم التأسيسي', permission: 'admin.system.diagnostics' },
+  { id: 'usernames', order: 14, label: 'اليوزرات', permission: 'admin.users.manage' },
 ]);
 
 export const CONSOLE_SECTION_BY_ID: ReadonlyMap<ConsoleSectionId, ConsoleSectionDef> = new Map(
