@@ -28,6 +28,12 @@ import {
   CONSOLE_REPORT_DETAILS_RPC,
   CONSOLE_REVIEW_QUEUE_RPC,
   CONSOLE_SYSTEM_HEALTH_RPC,
+  CONSOLE_HIDE_FOLLOW_LISTS_RPC,
+  CONSOLE_UNHIDE_FOLLOW_LISTS_RPC,
+  CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC,
+  consoleHideFollowLists,
+  consoleUnhideFollowLists,
+  consoleFollowListHiddenStatus,
   consoleAdminAccounts,
   consoleAppealReply,
   consoleAuditPage,
@@ -1228,4 +1234,54 @@ test('تحميل الملف لا يفشل بسبب غياب is_verified وحده
   } finally {
     client.from = original;
   }
+});
+
+// ——— إخفاء المتابعين: خدمات RPC ———
+
+test('consoleHideFollowLists يرسل userId ويُعيد نتيجة الخادم', async () => {
+  let received: unknown = null;
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_HIDE_FOLLOW_LISTS_RPC);
+      received = params;
+      return { data: { ok: true, hidden: true }, error: null };
+    }),
+  );
+  const result = await consoleHideFollowLists('u-1');
+  assert.equal(result.ok, true);
+  assert.deepEqual(received, { p_user_id: 'u-1' });
+  reset();
+});
+
+test('consoleUnhideFollowLists يرسل userId ويُعيد نتيجة الخادم', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async (name) => {
+      assert.equal(name, CONSOLE_UNHIDE_FOLLOW_LISTS_RPC);
+      return { data: { ok: true, hidden: false }, error: null };
+    }),
+  );
+  const result = await consoleUnhideFollowLists('u-1');
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.data.hidden, false);
+  reset();
+});
+
+test('consoleFollowListHiddenStatus يقرأ الحالة من الخادم', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async (name) => {
+      assert.equal(name, CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC);
+      return { data: true, error: null };
+    }),
+  );
+  const result = await consoleFollowListHiddenStatus('u-1');
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.data, true);
+  reset();
+});
+
+test('consoleHideFollowLists يرفض نتيجة الخادم (fail-closed)', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: { ok: false, error: 'no' }, error: null })));
+  const result = await consoleHideFollowLists('u-1');
+  assert.equal(result.ok, false);
+  reset();
 });
