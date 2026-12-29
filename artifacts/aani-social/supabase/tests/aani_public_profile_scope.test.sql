@@ -8,7 +8,7 @@
 --
 -- يثبت:
 --   * aani_public_profile تقرأ ملف حساب يختاره المستدعي، بحدود ثابتة: وسيط
---     uuid واحد، و22 حقلاً عاماً فقط، والمدينة/الموقع/المهنة/تاريخ الميلاد
+--     uuid واحد، و27 حقلاً عاماً فقط، والمدينة/الموقع/المهنة/تاريخ الميلاد والهاتف/الموقع الإلكتروني/الرقم التأسيسي
 --     تُخفى عن غير صاحبها حسب أعلام الظهور.
 --   * التفضيلات ورموز الدفع والبريد والمهنة المخفية لا تُقرأ لا عبر الدالة
 --     ولا مباشرة (42501 على مستوى العمود) — الدالة ليست تجاوزاً للحجب.
@@ -85,7 +85,7 @@ end
 $$;
 
 -- =====================================================================
--- 1) البنية: وسيط واحد uuid، و22 حقلاً عاماً فقط، authenticated وحدها
+-- 1) البنية: وسيط واحد uuid، و27 حقلاً عاماً فقط، authenticated وحدها
 -- =====================================================================
 do $$
 declare
@@ -121,7 +121,7 @@ begin
       and (proc.proargmodes::text[])[index_value.index + 1] in ('o', 't')
   ) as out_columns;
   if v_columns is distinct from v_expected then
-    raise exception 'ASSERT: the public profile returns other fields than the reviewed 22 (%): %',
+    raise exception 'ASSERT: the public profile returns other fields than the reviewed 27 (%): %',
       v_expected, coalesce(v_columns, 'nothing');
   end if;
 

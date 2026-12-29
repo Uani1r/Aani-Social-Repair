@@ -1445,6 +1445,9 @@ export default function ProfilePage({
   useEffect(() => {
     if (!supabaseConfigured || !activeUserId) return;
     let active = true;
+    // لا تُورَّث حالة «جاهز» من حساب سابق: حتى تصل قراءة الحساب الحالي تبقى
+    // الحقول المشروطة غير قابلة للتعديل.
+    setConditionalFieldsStatus('loading');
     const loadProfileData = async () => {
       type PageResult<T> = { data: T[] | null; error: { message: string } | null };
 

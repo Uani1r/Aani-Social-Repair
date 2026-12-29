@@ -788,12 +788,21 @@ export interface AdminFounderNumbersState {
 }
 
 export function parseAdminFounderNumbersState(data: unknown): AdminFounderNumbersState | null {
-  if (!isRecord(data)) return null;
-  if (data.ok !== true) return null;
+  if (!isRecord(data) || data.ok !== true) return null;
+  // عقد الخادم: enabled منطقية صريحة، وlast_founder_number عدد صحيح آمن غير
+  // سالب، وupdated_at وقت صالح. أي حقل ناقص أو غير صالح → null (خطأ وإعادة
+  // محاولة)، ولا يُحوَّل إلى قيمة افتراضية مثل false أو 0.
+  if (typeof data.enabled !== 'boolean') return null;
+  if (typeof data.last_founder_number !== 'number'
+      || !Number.isSafeInteger(data.last_founder_number)
+      || data.last_founder_number < 0) {
+    return null;
+  }
+  if (typeof data.updated_at !== 'string' || Number.isNaN(Date.parse(data.updated_at))) return null;
   return {
-    enabled: data.enabled === true,
-    lastFounderNumber: typeof data.last_founder_number === 'number' ? data.last_founder_number : 0,
-    updatedAt: typeof data.updated_at === 'string' ? data.updated_at : null,
+    enabled: data.enabled,
+    lastFounderNumber: data.last_founder_number,
+    updatedAt: data.updated_at,
   };
 }
 

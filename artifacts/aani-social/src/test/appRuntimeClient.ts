@@ -405,13 +405,18 @@ function writeProfileFieldsOverrides(overrides: Record<string, AnyRecord>): void
   }
 }
 
-function profileFieldsReadFails(fixture: ProfileFieldsFixture): boolean {
-  if (fixture.readFails === true) return true;
-  if (typeof window === 'undefined') return false;
+type ProfileFieldsReadMode = 'ok' | 'error' | 'incomplete';
+
+function profileFieldsReadMode(fixture: ProfileFieldsFixture): ProfileFieldsReadMode {
+  if (fixture.readFails === true) return 'error';
+  if (typeof window === 'undefined') return 'ok';
   try {
-    return window.localStorage.getItem(PROFILE_FIELDS_FAIL_KEY) === '1';
+    const mode = window.localStorage.getItem(PROFILE_FIELDS_FAIL_KEY);
+    if (mode === '1') return 'error';
+    if (mode === 'incomplete') return 'incomplete';
+    return 'ok';
   } catch {
-    return false;
+    return 'ok';
   }
 }
 
@@ -1234,7 +1239,8 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
   if (name === 'aani_public_profile') {
     const profileFieldsFixture = readProfileFieldsFixture();
     if (profileFieldsFixture) {
-      if (profileFieldsReadFails(profileFieldsFixture)) {
+      const readMode = profileFieldsReadMode(profileFieldsFixture);
+      if (readMode === 'error') {
         return { data: null, error: { message: 'test: aani_public_profile failed', code: 'PGRST301' } };
       }
       const profiles = mergedProfileFields(profileFieldsFixture);
@@ -1248,18 +1254,21 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
       const founder = typeof raw.founder_number === 'number' && raw.founder_number > 0
         ? raw.founder_number
         : null;
-      return {
-        data: [{
-          city: visible('show_city', true) ? raw.city ?? null : null,
-          location: visible('show_city', true) ? raw.location ?? null : null,
-          birth_date: visible('show_birth_date', false) ? raw.birth_date ?? null : null,
-          job: visible('show_job', false) ? raw.job ?? null : null,
-          website: visible('show_website', true) ? raw.website ?? null : null,
-          phone_number: visible('show_phone', false) ? raw.phone_number ?? null : null,
-          founder_number: visible('show_founder_number', true) ? founder : null,
-        }],
-        error: null,
+      const row: Record<string, unknown> = {
+        city: visible('show_city', true) ? raw.city ?? null : null,
+        location: visible('show_city', true) ? raw.location ?? null : null,
+        birth_date: visible('show_birth_date', false) ? raw.birth_date ?? null : null,
+        job: visible('show_job', false) ? raw.job ?? null : null,
+        website: visible('show_website', true) ? raw.website ?? null : null,
+        phone_number: visible('show_phone', false) ? raw.phone_number ?? null : null,
+        founder_number: visible('show_founder_number', true) ? founder : null,
       };
+      if (readMode === 'incomplete') {
+        // استجابة ناقصة (مفقود website): يجب أن يرفضها العميل كفشل قراءة
+        // لا أن يحول الغياب إلى null ويكتبه فوق القيمة المحفوظة.
+        delete row.website;
+      }
+      return { data: [row], error: null };
     }
     return { data: [{ city: null, location: null, birth_date: null, job: null }], error: null };
   }

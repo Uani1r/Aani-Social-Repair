@@ -29,6 +29,11 @@ import {
   ADMIN_UNVERIFY_USER_RPC,
   ADMIN_DEFAULT_ACTION_REASON,
   invokeAdminDeletion,
+  ADMIN_FOUNDER_NUMBERS_STATE_RPC,
+  ADMIN_FOUNDER_NUMBERS_SET_ENABLED_RPC,
+  adminFounderNumbersState,
+  adminFounderNumbersSetEnabled,
+  parseAdminFounderNumbersState,
 } from '../services/rpc';
 
 type RpcImpl = (name: string, params: unknown) => Promise<{ data: unknown; error: unknown | null }>;
@@ -354,6 +359,80 @@ test('منح/سحب الأنيميشن: ok:false بلا رسالة يُرفض ب
   const r = await revokeCinematicEntry({ userId: 'u-2', reason: 'x' });
   assert.equal(r.ok, false);
   if (!r.ok) assert.ok(r.error.length > 0);
+  reset();
+});
+
+test('parseAdminFounderNumbersState: يقبل الحالة الكاملة الصحيحة فقط', () => {
+  assert.deepEqual(
+    parseAdminFounderNumbersState({ ok: true, enabled: true, last_founder_number: 5, updated_at: '2026-12-29T00:00:00.000Z' }),
+    { enabled: true, lastFounderNumber: 5, updatedAt: '2026-12-29T00:00:00.000Z' },
+  );
+  assert.deepEqual(
+    parseAdminFounderNumbersState({ ok: true, enabled: false, last_founder_number: 0, updated_at: '2026-12-29T10:00:00+00:00' }),
+    { enabled: false, lastFounderNumber: 0, updatedAt: '2026-12-29T10:00:00+00:00' },
+  );
+});
+
+for (const value of [null, undefined, 'OK', 42, [], {}, { ok: 'true' }, { ok: 1 }, { ok: false, enabled: true, last_founder_number: 1, updated_at: '2026-12-29T00:00:00Z' }]) {
+  test(`parseAdminFounderNumbersState: رد بلا ok:true يُرفض ${JSON.stringify(value)}`, () => {
+    assert.equal(parseAdminFounderNumbersState(value), null);
+  });
+}
+
+const FOUNDER_VALID = { ok: true, enabled: true, last_founder_number: 3, updated_at: '2026-12-29T00:00:00.000Z' };
+const FOUNDER_INVALID_CASES: Array<[string, Record<string, unknown>]> = [
+  ['enabled مفقود', { ok: true, last_founder_number: 3, updated_at: FOUNDER_VALID.updated_at }],
+  ['enabled ليس منطقية', { ...FOUNDER_VALID, enabled: 'true' }],
+  ['enabled = null', { ...FOUNDER_VALID, enabled: null }],
+  ['enabled = 1', { ...FOUNDER_VALID, enabled: 1 }],
+  ['last_founder_number مفقود', { ok: true, enabled: true, updated_at: FOUNDER_VALID.updated_at }],
+  ['last_founder_number نص', { ...FOUNDER_VALID, last_founder_number: '3' }],
+  ['last_founder_number null', { ...FOUNDER_VALID, last_founder_number: null }],
+  ['last_founder_number سالب', { ...FOUNDER_VALID, last_founder_number: -1 }],
+  ['last_founder_number عشري', { ...FOUNDER_VALID, last_founder_number: 1.5 }],
+  ['last_founder_number يتجاوز العدد الآمن', { ...FOUNDER_VALID, last_founder_number: Number.MAX_SAFE_INTEGER + 1 }],
+  ['last_founder_number NaN', { ...FOUNDER_VALID, last_founder_number: Number.NaN }],
+  ['updated_at مفقود', { ok: true, enabled: true, last_founder_number: 3 }],
+  ['updated_at ليس تاريخاً صالحاً', { ...FOUNDER_VALID, updated_at: 'not-a-date' }],
+  ['updated_at رقم', { ...FOUNDER_VALID, updated_at: 1700000000000 }],
+];
+
+for (const [name, payload] of FOUNDER_INVALID_CASES) {
+  test(`parseAdminFounderNumbersState: ${name} يُرجع null بلا قيمة افتراضية`, () => {
+    assert.equal(parseAdminFounderNumbersState(payload), null);
+  });
+}
+
+test('adminFounderNumbersState/adminFounderNumbersSetEnabled: الاستجابة الناقصة فشل لا حالة مخترعة', async () => {
+  const calls: Array<{ name: string; params: unknown }> = [];
+  setAdminPanelSupabaseClient(makeClient(async (name, params) => {
+    calls.push({ name, params });
+    return { data: { ok: true, enabled: true }, error: null };
+  }));
+  const state = await adminFounderNumbersState();
+  assert.equal(state.ok, false);
+  const set = await adminFounderNumbersSetEnabled(false);
+  assert.equal(set.ok, false);
+  assert.deepEqual(calls.map(call => call.name), [
+    ADMIN_FOUNDER_NUMBERS_STATE_RPC,
+    ADMIN_FOUNDER_NUMBERS_SET_ENABLED_RPC,
+  ]);
+  assert.deepEqual(calls[1].params, { p_enabled: false });
+  reset();
+});
+
+test('adminFounderNumbersState: يقبل الاستجابة الكاملة ويعيدها كما هي', async () => {
+  setAdminPanelSupabaseClient(makeClient(async (name) => {
+    assert.equal(name, ADMIN_FOUNDER_NUMBERS_STATE_RPC);
+    return { data: FOUNDER_VALID, error: null };
+  }));
+  const result = await adminFounderNumbersState();
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.ok ? result.data : null, {
+    enabled: true,
+    lastFounderNumber: 3,
+    updatedAt: FOUNDER_VALID.updated_at,
+  });
   reset();
 });
 

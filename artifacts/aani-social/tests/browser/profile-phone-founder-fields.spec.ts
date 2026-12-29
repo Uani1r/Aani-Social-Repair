@@ -81,9 +81,10 @@ async function openProfile(
     profileId: string;
     overrides?: Record<string, Record<string, unknown>>;
     readFails?: boolean;
+    incompleteRead?: boolean;
   },
 ): Promise<void> {
-  await page.addInitScript(({ fixture, overrides, readFails, overridesKey, failKey }) => {
+  await page.addInitScript(({ fixture, overrides, readFails, incompleteRead, overridesKey, failKey }) => {
     const first = !sessionStorage.getItem('aani-pf-init');
     if (first) {
       localStorage.clear();
@@ -105,12 +106,14 @@ async function openProfile(
     }
     if (first) {
       if (readFails) localStorage.setItem(failKey, '1');
+      else if (incompleteRead) localStorage.setItem(failKey, 'incomplete');
       else localStorage.removeItem(failKey);
     }
   }, {
     fixture: FIXTURE,
     overrides: options.overrides ?? null,
     readFails: options.readFails === true,
+    incompleteRead: options.incompleteRead === true,
     overridesKey: OVERRIDES_KEY,
     failKey: FAIL_KEY,
   });
@@ -190,6 +193,31 @@ test('فشل aani_public_profile أثناء التحميل لا يمحو اله�
   expect(update).not.toHaveProperty('website');
 
   // بعد عودة القراءة: القيم الأصلية ما زالت محفوظة ولم تتحول إلى null.
+  await page.evaluate((failKey) => window.localStorage.removeItem(failKey), FAIL_KEY);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+  await openOwnEditor(page);
+  await expect(page.locator('#profile-edit-phone')).toHaveValue('07701234567');
+  await expect(page.locator('#profile-edit-website')).toHaveValue('https://a.example');
+});
+
+test('استجابة aani_public_profile الناقصة لا تسمح بحفظ null فوق الهاتف والموقع', async ({ page }) => {
+  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_A, incompleteRead: true });
+  await openOwnEditor(page);
+
+  // استجابة بلا website تُرفض كفشل قراءة: الحقلان معطّلان ولا كتابة فوق القيم المحفوظة.
+  await expect(page.getByTestId('conditional-fields-load-state')).toBeVisible();
+  await expect(page.locator('#profile-edit-phone')).toBeDisabled();
+  await expect(page.locator('#profile-edit-website')).toBeDisabled();
+
+  await page.locator('#profile-edit-name').fill('Account A After Incomplete');
+  await saveEditor(page);
+
+  const update = await lastProfileUpdate(page);
+  expect(update.full_name).toBe('Account A After Incomplete');
+  expect(update).not.toHaveProperty('phone_number');
+  expect(update).not.toHaveProperty('website');
+
   await page.evaluate((failKey) => window.localStorage.removeItem(failKey), FAIL_KEY);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForWelcomeToPass(page);

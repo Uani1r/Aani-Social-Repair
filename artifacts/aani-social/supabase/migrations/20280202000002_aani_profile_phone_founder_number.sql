@@ -125,6 +125,11 @@ begin
   where id = 1
   for update;
 
+  -- غياب صف الإعدادات خطأ خادمي صريح، لا حالة «مطفأ/صفر» افتراضية.
+  if not found then
+    raise exception 'AANI_FOUNDER_SETTINGS_MISSING' using errcode = 'P0002';
+  end if;
+
   if coalesce(v_enabled, false) then
     v_next := coalesce(v_last, 0) + 1;
     update public.aani_founder_number_settings
@@ -290,7 +295,22 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform public.aani_assert_not_suspended();
+  -- الحفاظ على بوابة التعطيل إن وُجدت في هذه القاعدة.
+  if to_regprocedure('public.aani_assert_not_suspended()') is not null then
+    perform public.aani_assert_not_suspended();
+  end if;
+  if to_regprocedure('public.aani_account_profile_visible(uuid)') is not null then
+    if not public.aani_account_profile_visible(p_user_id) then
+      return;
+    end if;
+  end if;
+  -- الحفاظ على حجب الحظر المضاف في 20280202000000: المحظور لا يُرى إلا لنفسه.
+  if to_regprocedure('public.aani_profile_blocked_for_viewer(uuid)') is not null then
+    if p_user_id is distinct from auth.uid()
+       and public.aani_profile_blocked_for_viewer(p_user_id) then
+      return;
+    end if;
+  end if;
 
   return query
   select
@@ -348,8 +368,7 @@ begin
     and (
       profile.id = auth.uid()
       or auth.uid() is not null
-    )
-    and public.aani_account_profile_visible(profile.id);
+    );
 end;
 $$;
 
@@ -369,7 +388,9 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_result jsonb;
+  v_enabled boolean;
+  v_last integer;
+  v_updated_at timestamptz;
 begin
   if auth.uid() is null then
     raise exception 'AANI_ADMIN_AUTH_REQUIRED' using errcode = '42501';
@@ -378,14 +399,21 @@ begin
     raise exception 'AANI_ADMIN_FORBIDDEN' using errcode = '42501';
   end if;
 
-  select jsonb_build_object(
-    'ok', true,
-    'enabled', coalesce((select s.founder_numbers_enabled from public.aani_founder_number_settings s where s.id = 1), false),
-    'last_founder_number', coalesce((select s.last_founder_number from public.aani_founder_number_settings s where s.id = 1), 0),
-    'updated_at', (select s.updated_at from public.aani_founder_number_settings s where s.id = 1)
-  ) into v_result;
+  select s.founder_numbers_enabled, s.last_founder_number, s.updated_at
+    into v_enabled, v_last, v_updated_at
+  from public.aani_founder_number_settings s
+  where s.id = 1;
+  -- غياب صف الإعدادات الوحيد خطأ خادمي واضح، لا حالة «مطفأ/صفر» مخترعة.
+  if not found then
+    raise exception 'AANI_FOUNDER_SETTINGS_MISSING' using errcode = 'P0002';
+  end if;
 
-  return v_result;
+  return jsonb_build_object(
+    'ok', true,
+    'enabled', v_enabled,
+    'last_founder_number', v_last,
+    'updated_at', v_updated_at
+  );
 end;
 $$;
 
@@ -401,6 +429,8 @@ set search_path = ''
 as $$
 declare
   v_actor uuid := auth.uid();
+  v_rows integer;
+  v_state jsonb;
 begin
   if v_actor is null then
     raise exception 'AANI_ADMIN_AUTH_REQUIRED' using errcode = '42501';
@@ -408,12 +438,27 @@ begin
   if not public.aani_admin_has_permission('admin.system.diagnostics') then
     raise exception 'AANI_ADMIN_FORBIDDEN' using errcode = '42501';
   end if;
+  -- رفض القيمة الفارغة صراحةً بدل تحويلها تلقائياً إلى false.
+  if p_enabled is null then
+    raise exception 'AANI_FOUNDER_ENABLED_REQUIRED' using errcode = '22004';
+  end if;
 
   update public.aani_founder_number_settings
-  set founder_numbers_enabled = coalesce(p_enabled, false),
+  set founder_numbers_enabled = p_enabled,
       updated_at = now(),
       updated_by = v_actor
   where id = 1;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then
+    raise exception 'AANI_FOUNDER_SETTINGS_NOT_UPDATED' using errcode = 'P0002';
+  end if;
+
+  -- الحالة المحفوظة فعلياً بعد التحديث، والتحقق من مطابقتها للقيمة المطلوبة،
+  -- قبل تسجيل أي نجاح في التدقيق.
+  v_state := public.aani_admin_founder_numbers_state();
+  if (v_state ->> 'enabled')::boolean is distinct from p_enabled then
+    raise exception 'AANI_FOUNDER_STATE_MISMATCH' using errcode = 'P0001';
+  end if;
 
   insert into public.aani_admin_audit_log (
     actor_user_id, action, target_type, target_id, reason, result, sensitive
@@ -421,7 +466,7 @@ begin
     v_actor, 'founder_numbers.toggle', 'founder_number_settings', null, '', 'ok', false
   );
 
-  return public.aani_admin_founder_numbers_state();
+  return v_state;
 end;
 $$;
 

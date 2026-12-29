@@ -117,23 +117,41 @@ export async function fetchConditionalProfileFields(
       return { ok: false, error: error.message || 'تعذر قراءة حقول الملف.' };
     }
 
-    const row = (Array.isArray(data) ? data[0] : data) as
-      | { city?: unknown; location?: unknown; birth_date?: unknown; job?: unknown; website?: unknown; phone_number?: unknown; founder_number?: unknown }
-      | null;
-    if (!row) return { ok: false, error: 'لم تُرجِع الدالة بيانات الملف.' };
-
-    return {
-      ok: true,
-      fields: {
-        city: typeof row.city === 'string' ? row.city : null,
-        location: typeof row.location === 'string' ? row.location : null,
-        birth_date: typeof row.birth_date === 'string' ? row.birth_date : null,
-        job: typeof row.job === 'string' ? row.job : null,
-        website: typeof row.website === 'string' ? row.website : null,
-        phone_number: typeof row.phone_number === 'string' ? row.phone_number : null,
-        founder_number: typeof row.founder_number === 'number' ? row.founder_number : null,
-      },
-    };
+    let row: unknown;
+    if (Array.isArray(data)) {
+      if (data.length !== 1) return { ok: false, error: 'لم تُرجِع الدالة صفاً واحداً للملف.' };
+      row = data[0];
+    } else {
+      row = data;
+    }
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      return { ok: false, error: 'لم تُرجِع الدالة بيانات الملف.' };
+    }
+    const record = row as Record<string, unknown>;
+    const hasOwn = (key: string): boolean => Object.prototype.hasOwnProperty.call(record, key);
+    // عقد كامل: كل الحقول المشروطة يجب أن تكون موجودة في الصف. الغياب ليس
+    // «قيمة فارغة» بل استجابة قديمة/ناقصة، فيُرفض الطلب كله للحفاظ على القيم
+    // السابقة وعدم إرسال null للحفظ.
+    const stringKeys = ['city', 'location', 'birth_date', 'job', 'website', 'phone_number'] as const;
+    const fields: Partial<ConditionalProfileFields> = {};
+    for (const key of stringKeys) {
+      if (!hasOwn(key)) return { ok: false, error: `استجابة ناقصة: الحقل ${key} غير موجود.` };
+      const value = record[key];
+      if (value !== null && typeof value !== 'string') {
+        return { ok: false, error: `نوع غير صالح للحقل ${key}.` };
+      }
+      fields[key] = value;
+    }
+    if (!hasOwn('founder_number')) {
+      return { ok: false, error: 'استجابة ناقصة: الحقل founder_number غير موجود.' };
+    }
+    const founder = record.founder_number;
+    if (founder !== null
+        && (typeof founder !== 'number' || !Number.isSafeInteger(founder) || founder < 0)) {
+      return { ok: false, error: 'قيمة غير صالحة للحقل founder_number.' };
+    }
+    fields.founder_number = founder;
+    return { ok: true, fields: fields as ConditionalProfileFields };
   } catch (error) {
     console.warn('[profile] فشل طلب حقول الملف المشروطة:', error);
     return { ok: false, error: 'فشل طلب حقول الملف.' };

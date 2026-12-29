@@ -1,5 +1,5 @@
 -- =====================================================================
--- اختبار ترحيل phone/founder (20280202000001) فوق تعريف aani_public_profile
+-- اختبار ترحيل phone/founder (20280202000002) فوق تعريف aani_public_profile
 -- القديم (22 عموداً): الرؤية، الحجب المباشر، منع تعديل founder_number،
 -- بقاء الحسابات القديمة على 0، إيقاف/إعادة تشغيل بدون إعادة استخدام،
 -- وعدم حجز رقم عند فشل، ورفض RPC الإدارية لغير صاحب الصلاحية.
@@ -110,6 +110,33 @@ select public.aani_pf_test_assert(
   and (select founder_number from public.aani_public_profile(:'B'::uuid)) = 2,
   'shown phone/website/founder must be readable'
 );
+
+-- 2ب) الحفاظ على حجب الحظر (20280202000000): المحظور لا يراه غيره، وصاحبه يراه.
+reset role;
+create or replace function public.aani_profile_blocked_for_viewer(p_profile_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select current_setting('request.jwt.claim.sub', true) = 'a0000000-0000-0000-0000-000000000004'
+    and p_profile_id = 'a0000000-0000-0000-0000-000000000001';
+$$;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false);
+select public.aani_pf_test_assert(
+  (select count(*) from public.aani_public_profile(:'A'::uuid)) = 0,
+  'a blocked profile must stay hidden from another viewer'
+);
+select public.aani_pf_test_assert(
+  (select count(*) from public.aani_public_profile(:'B'::uuid)) = 1,
+  'a viewer still reads its own profile while blocking another'
+);
+reset role;
+drop function public.aani_profile_blocked_for_viewer(uuid);
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
 
 -- 3) منع قراءة القيم المخفية مباشرة عبر REST.
 reset role;
@@ -224,15 +251,34 @@ select public.aani_pf_test_assert(
   (public.aani_admin_founder_numbers_state() ->> 'ok')::boolean,
   'admin must read founder number state'
 );
-select public.aani_pf_test_assert(
-  (public.aani_admin_founder_numbers_set_enabled(true) ->> 'enabled')::boolean,
-  'admin must change founder number state'
-);
+do $$
+declare
+  v_state jsonb;
+begin
+  v_state := public.aani_admin_founder_numbers_set_enabled(true);
+  if coalesce((v_state ->> 'ok')::boolean, false) is not true then
+    raise exception 'ASSERT: admin toggle must return ok=true';
+  end if;
+  if (v_state ->> 'enabled')::boolean is not true then
+    raise exception 'ASSERT: admin must change founder number state';
+  end if;
+  if v_state ->> 'updated_at' is null then
+    raise exception 'ASSERT: admin toggle must return the persisted updated_at';
+  end if;
+  if (v_state ->> 'last_founder_number') is null then
+    raise exception 'ASSERT: admin toggle must return the persisted last_founder_number';
+  end if;
+end
+$$;
 
 reset role;
 select public.aani_pf_test_assert(
   (select founder_numbers_enabled from public.aani_founder_number_settings where id = 1),
   'admin toggle must persist enabled=true'
+);
+select public.aani_pf_test_assert(
+  (select updated_by from public.aani_founder_number_settings where id = 1) = 'a0000000-0000-0000-0000-000000000002'::uuid,
+  'admin toggle must record the acting admin'
 );
 select public.aani_pf_test_assert(
   exists (
@@ -252,12 +298,88 @@ select public.aani_pf_test_assert(
   'admin must disable founder number state again'
 );
 
--- 6) إيقاف/إعادة تشغيل بدون إعادة استخدام الأرقام.
+-- 5ج) غياب صف الإعدادات: خطأ خادمي واضح، بلا حالة «مطفأ/صفر»، وبلا تدقيق نجاح وهمي.
 reset role;
-drop trigger if exists on_auth_user_created_profile on auth.users;
-create trigger on_auth_user_created_profile
-  after insert on auth.users
-  for each row execute function public.create_profile_for_new_user();
+create temp table pf_settings_backup on commit drop as
+select id, founder_numbers_enabled, last_founder_number, updated_at, updated_by
+from public.aani_founder_number_settings
+where id = 1;
+select count(*) as pf_audit_before_missing
+from public.aani_admin_audit_log
+where action = 'founder_numbers.toggle' and result = 'ok'
+\gset
+delete from public.aani_founder_number_settings where id = 1;
+
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
+select public.aani_pf_test_expect(
+  $sql$select public.aani_admin_founder_numbers_state()$sql$,
+  'P0002'
+);
+select public.aani_pf_test_expect(
+  $sql$select public.aani_admin_founder_numbers_set_enabled(true)$sql$,
+  'P0002'
+);
+
+reset role;
+select public.aani_pf_test_assert(
+  (select count(*) from public.aani_admin_audit_log
+   where action = 'founder_numbers.toggle' and result = 'ok') = :pf_audit_before_missing,
+  'missing settings row must not write a success audit entry'
+);
+insert into public.aani_founder_number_settings (
+  id, founder_numbers_enabled, last_founder_number, updated_at, updated_by
+)
+select id, founder_numbers_enabled, last_founder_number, updated_at, updated_by
+from pf_settings_backup;
+
+-- 5د) رفض p_enabled = NULL بدل تحويله إلى false، بلا تغيير ولا تدقيق نجاح.
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a0000000-0000-0000-0000-000000000002', false);
+select public.aani_pf_test_expect(
+  $sql$select public.aani_admin_founder_numbers_set_enabled(null)$sql$,
+  '22004'
+);
+reset role;
+select public.aani_pf_test_assert(
+  not exists (
+    select 1 from public.aani_founder_number_settings s
+    join pf_settings_backup b using (id)
+    where s.founder_numbers_enabled is distinct from b.founder_numbers_enabled
+       or s.last_founder_number is distinct from b.last_founder_number
+       or s.updated_at is distinct from b.updated_at
+       or s.updated_by is distinct from b.updated_by
+  ),
+  'rejected NULL p_enabled must not change the settings row'
+);
+select public.aani_pf_test_assert(
+  (select count(*) from public.aani_admin_audit_log
+   where action = 'founder_numbers.toggle' and result = 'ok') = :pf_audit_before_missing,
+  'rejected NULL p_enabled must not write a success audit entry'
+);
+drop table pf_settings_backup;
+
+-- 6) إيقاف/إعادة تشغيل بدون إعادة استخدام الأرقام.
+--    Trigger التسجيل يجب أن يكون موجوداً ومفعّلاً مسبقاً: الاختبار لا يحذفه ولا
+--    يعيد إنشاءه، بل يختبر الدالة القائمة عبره.
+reset role;
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_trigger t
+    join pg_proc p on p.oid = t.tgfoid
+    where t.tgrelid = 'auth.users'::regclass
+      and t.tgname = 'on_auth_user_created_profile'
+      and not t.tgisinternal
+      and t.tgenabled = 'O'
+      and p.proname = 'create_profile_for_new_user'
+      and p.pronamespace = 'public'::regnamespace
+  ) then
+    raise exception 'ASSERT: the auth.users registration trigger must exist and be enabled before this test';
+  end if;
+end
+$$;
 
 update public.aani_founder_number_settings
 set founder_numbers_enabled = false,
