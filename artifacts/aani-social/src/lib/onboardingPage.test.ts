@@ -35,8 +35,9 @@ Object.defineProperty(globalThis, 'history', {
   writable: true,
   configurable: true,
 });
-// wouter يستمع إلى popstate عبر addEventListener العام بدل window.addEventListener.
-for (const name of ['addEventListener', 'removeEventListener'] as const) {
+// wouter يقرأ location/history ويستدعي addEventListener/dispatchEvent العامة،
+// لا خصائص window وحدها.
+for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent'] as const) {
   Object.defineProperty(globalThis, name, {
     value: dom.window[name].bind(dom.window),
     writable: true,
