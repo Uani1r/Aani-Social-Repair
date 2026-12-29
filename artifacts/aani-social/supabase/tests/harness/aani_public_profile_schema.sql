@@ -33,7 +33,8 @@ $$;
 
 create table if not exists auth.users (
   id uuid primary key,
-  email text
+  email text,
+  raw_user_meta_data jsonb not null default '{}'::jsonb
 );
 
 create or replace function auth.uid()
@@ -100,8 +101,11 @@ create policy aani_public_profile_update on public.profiles
   using (id = (select auth.uid()))
   with check (id = (select auth.uid()));
 
--- كما في الإنتاج: منح جدول واسع (يُسحب في الترحيل ويُستبدل بمنح أعمدة).
-grant select, insert, update on public.profiles to anon, authenticated, service_role;
+-- كما في الإنتاج بعد 20271201000005 و20271232000100: SELECT وINSERT منح
+-- جدول واسع (يُسحب SELECT في الترحيل ويُستبدل بمنح أعمدة)، أما UPDATE فلا يُمنح
+-- على مستوى الجدول لـanon/authenticated؛ يُمنح على الأعمدة فقط.
+grant select, insert on public.profiles to anon, authenticated;
+grant select, insert, update on public.profiles to service_role;
 
 -- الجداول التي يلمسها الترحيل: follows (شرط مسبق) و posts (سياسة الحجب).
 create table if not exists public.follows (

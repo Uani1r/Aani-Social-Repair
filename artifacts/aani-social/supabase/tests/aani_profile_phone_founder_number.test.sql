@@ -5,11 +5,11 @@
 -- وعدم حجز رقم عند فشل، ورفض RPC الإدارية لغير صاحب الصلاحية.
 -- =====================================================================
 
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 
-\\set A 'a0000000-0000-0000-0000-000000000001'
-\\set B 'a0000000-0000-0000-0000-000000000004'
-\\set C 'a0000000-0000-0000-0000-000000000002'
+\set A 'a0000000-0000-0000-0000-000000000001'
+\set B 'a0000000-0000-0000-0000-000000000004'
+\set C 'a0000000-0000-0000-0000-000000000002'
 
 create or replace function public.aani_pf_test_assert(p_condition boolean, p_message text)
 returns void
@@ -229,24 +229,70 @@ select public.aani_pf_test_assert(
 );
 
 -- 7) عدم حجز رقم عند فشل إنشاء الملف (rollback ذري عبر مسار Trigger).
-do $$
+--    trigger اختبار مؤقت يرفض المستخدم المحدد بعد تخصيص الرقم، فيثبت تراجع
+--    إدراج auth.users والعداد معاً، ثم يُنظَّف trigger الاختبار.
+reset role;
+
+create or replace function public.aani_pf_test_reject_profile_insert()
+returns trigger
+language plpgsql
+as $$
 begin
-  begin
-    insert into auth.users (id, email)
-    values ('e0000000-0000-0000-0000-000000000001', 'pf_fail@test.local');
-    raise exception 'forced failure after profile creation';
-  exception when others then
-    null;
-  end;
+  if new.id = 'e0000000-0000-0000-0000-000000000001'::uuid then
+    raise exception 'forced profile insert failure';
+  end if;
+  return new;
 end
 $$;
 
-select public.aani_pf_test_assert(
-  (select last_founder_number from public.aani_founder_number_settings where id = 1) = 7,
-  'a failed transaction must not reserve a number'
-);
+drop trigger if exists aani_pf_test_reject_profile_insert on public.profiles;
+create trigger aani_pf_test_reject_profile_insert
+  before insert on public.profiles
+  for each row execute function public.aani_pf_test_reject_profile_insert();
+
+update public.aani_founder_number_settings
+set founder_numbers_enabled = true
+where id = 1;
+
+do $$
+declare
+  v_before integer;
+  v_failed boolean := false;
+  v_state text;
+begin
+  select last_founder_number into v_before
+  from public.aani_founder_number_settings where id = 1;
+
+  begin
+    insert into auth.users (id, email)
+    values ('e0000000-0000-0000-0000-000000000001', 'pf_fail@test.local');
+  exception when others then
+    v_failed := true;
+    v_state := sqlstate;
+  end;
+
+  if not v_failed then
+    raise exception 'ASSERT: the profile insert must fail after number allocation';
+  end if;
+  if v_state <> 'P0001' then
+    raise exception 'ASSERT: unexpected failure state % (expected the test trigger failure)', v_state;
+  end if;
+  if exists (
+    select 1 from auth.users
+    where id = 'e0000000-0000-0000-0000-000000000001'::uuid
+  ) then
+    raise exception 'ASSERT: auth.users insert must roll back with the profile failure';
+  end if;
+  if (select last_founder_number from public.aani_founder_number_settings where id = 1) <> v_before then
+    raise exception 'ASSERT: a failed profile insert must not reserve a number';
+  end if;
+end
+$$;
+
+drop trigger if exists aani_pf_test_reject_profile_insert on public.profiles;
+drop function if exists public.aani_pf_test_reject_profile_insert();
 
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
-\\echo 'PASS: profile phone/founder migration behavior verified'
+\echo 'PASS: profile phone/founder migration behavior verified'
