@@ -2,7 +2,7 @@ import React from 'react';
 import { MessageCircle } from 'lucide-react';
 
 import type { CommentWithDetails } from '../../lib/interactions';
-import CommentItem from '../CommentItem';
+import CommentItem, { type CommentFollowInfo } from '../CommentItem';
 import { CommentsSkeleton } from '../Skeletons';
 import EmptyState from '../EmptyState';
 
@@ -30,6 +30,8 @@ interface CommentsListProps {
   onBlock: (comment: CommentWithDetails) => void | Promise<void>;
   onToggleRestriction: (userId: string, restricted: boolean) => void | Promise<void>;
   highlightCommentId?: string | null;
+  onOpenProfile?: (userId: string) => void;
+  commentFollowInfo?: Record<string, CommentFollowInfo>;
 }
 
 const CommentsList: React.FC<CommentsListProps> = ({
@@ -56,6 +58,8 @@ const CommentsList: React.FC<CommentsListProps> = ({
   onBlock,
   onToggleRestriction,
   highlightCommentId,
+  onOpenProfile,
+  commentFollowInfo,
 }) => (
   <div className="comments-list flex-1 overflow-y-auto overscroll-contain px-4 py-1">
     {error && (
@@ -102,6 +106,8 @@ const CommentsList: React.FC<CommentsListProps> = ({
           onTogglePin={onTogglePin}
           onBlock={onBlock}
           onToggleRestriction={onToggleRestriction}
+          onOpenProfile={onOpenProfile}
+          commentFollowInfo={commentFollowInfo}
         />
       ))
     ) : null}
