@@ -1251,7 +1251,7 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
       const visible = (flagKey: string, defaultValue: boolean) => (
         isOwner || (raw[flagKey] === undefined ? defaultValue : raw[flagKey] === true)
       );
-      const founder = typeof raw.founder_number === 'number' && raw.founder_number > 0
+      const founder = typeof raw.founder_number === 'number'
         ? raw.founder_number
         : null;
       const row: Record<string, unknown> = {

@@ -264,8 +264,8 @@ test('إظهار وإخفاء الهاتف والموقع والرقم التأ�
   await expect(page.locator('body')).not.toContainText('b.example');
 });
 
-test('الرقم التأسيسي: لا يظهر الصفر، ويظهر الرقم الصحيح RTL، والترتيب مطلوب', async ({ page }) => {
-  // B برقم تأسيسي صفري وأعلام إظهار مفعّلة: لا يظهر أي شارة صفر.
+test('الرقم التأسيسي: يظهر # 0 عندما يكون الإظهار مفعّلاً، ويظهر الرقم الصحيح RTL، والترتيب مطلوب', async ({ page }) => {
+  // B برقم تأسيسي صفري وأعلام إظهار مفعّلة: تظهر شارة # 0.
   await openProfile(page, {
     account: 'account-a',
     profileId: ACCOUNT_B,
@@ -275,8 +275,7 @@ test('الرقم التأسيسي: لا يظهر الصفر، ويظهر الر�
   });
   const metaB = page.locator('.profile-public-meta');
   await expect(metaB).toContainText('07801112223');
-  await expect(metaB.locator('.founder-number-badge')).toHaveCount(0);
-  await expect(metaB).not.toContainText('# 0');
+  await expect(metaB.locator('.founder-number-badge')).toContainText('# 0');
 
   // A بكل الحقول ظاهرة: الترتيب الوظيفة، الموقع، الميلاد، الموقع الإلكتروني، الهاتف، الرقم التأسيسي.
   await openProfile(page, { account: 'account-a', profileId: ACCOUNT_A });

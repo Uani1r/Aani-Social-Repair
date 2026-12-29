@@ -13,7 +13,6 @@ import { RefreshCw } from 'lucide-react';
 import type { AdminSystemHealth } from '../../console/types';
 import { FINAL_DELETE_DISABLED_REASON, MESSAGE_REVIEW_DISABLED_REASON, formatAdminDate } from '../../console/format';
 import { consoleSystemHealth } from '../../services/console';
-import { adminFounderNumbersSetEnabled, adminFounderNumbersState } from '../../services/rpc';
 import {
   ConsoleButton,
   EmptyState,
@@ -21,7 +20,6 @@ import {
   Notice,
   ResultLine,
   StatusPill,
-  Toggle,
 } from './ui';
 
 const notAvailable = 'غير متاح';
@@ -39,40 +37,6 @@ export default function DiagnosticsSection() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
-
-  const [founderEnabled, setFounderEnabled] = useState(false);
-  const [founderLastNumber, setFounderLastNumber] = useState(0);
-  const [founderLoading, setFounderLoading] = useState(true);
-  const [founderSaving, setFounderSaving] = useState(false);
-  // الحالة المؤكدة من الخادم وحدها: قبل نجاح القراءة لا يُعرض المفتاح ولا يُغيّر،
-  // لأن false الافتراضية ليست «مطفأ» حقيقياً بل قيمة غير معروفة.
-  const [founderLoaded, setFounderLoaded] = useState(false);
-  const [founderMessage, setFounderMessage] = useState<string | null>(null);
-  const [founderError, setFounderError] = useState<string | null>(null);
-
-  const loadFounder = useCallback(async () => {
-    setFounderLoading(true);
-    setFounderError(null);
-    try {
-      const result = await adminFounderNumbersState();
-      if (result.ok && result.data) {
-        setFounderEnabled(result.data.enabled);
-        setFounderLastNumber(result.data.lastFounderNumber);
-        setFounderLoaded(true);
-      } else {
-        setFounderLoaded(false);
-        setFounderError((result.ok ? 'نتيجة خادم غير صالحة.' : result.error) ?? 'تعذّر تحميل إعداد الرقم التأسيسي.');
-      }
-    } catch {
-      setFounderLoaded(false);
-      setFounderError('تعذّر تحميل إعداد الرقم التأسيسي.');
-    }
-    setFounderLoading(false);
-  }, []);
-
-  useEffect(() => {
-    void loadFounder();
-  }, [loadFounder]);
 
   const run = useCallback(async () => {
     setLoading(true);
@@ -95,26 +59,6 @@ export default function DiagnosticsSection() {
 
   const failed = health?.outbox.failed ?? 0;
   const pending = health?.outbox.pending ?? 0;
-
-  const toggleFounder = useCallback(async (next: boolean) => {
-    if (founderSaving || founderLoading || !founderLoaded) return;
-    setFounderSaving(true);
-    setFounderMessage(null);
-    setFounderError(null);
-    try {
-      const result = await adminFounderNumbersSetEnabled(next);
-      if (result.ok && result.data) {
-        setFounderEnabled(result.data.enabled);
-        setFounderLastNumber(result.data.lastFounderNumber);
-        setFounderMessage(result.data.enabled ? 'تم تشغيل الرقم التأسيسي.' : 'تم إيقاف الرقم التأسيسي.');
-      } else {
-        setFounderError((result.ok ? 'نتيجة خادم غير صالحة.' : result.error) ?? 'تعذّر تغيير إعداد الرقم التأسيسي.');
-      }
-    } catch {
-      setFounderError('تعذّر تغيير إعداد الرقم التأسيسي.');
-    }
-    setFounderSaving(false);
-  }, [founderSaving, founderLoading, founderLoaded]);
 
   return (
     <div className="aani-console-section">
@@ -200,44 +144,6 @@ export default function DiagnosticsSection() {
           </Notice>
         </>
       ) : null}
-
-      <div className="aani-console-card">
-        <h3 className="aani-console-card__title">الرقم التأسيسي</h3>
-        {founderLoading ? <LoadingLine text="جارٍ تحميل الإعداد…" /> : null}
-        {founderError ? (
-          <Notice tone="strong">
-            تعذّر تحميل حالة الرقم التأسيسي: {founderError}
-            {' '}
-            <button
-              type="button"
-              className="aani-console-button aani-console-button--ghost"
-              onClick={() => void loadFounder()}
-              disabled={founderLoading}
-            >
-              إعادة المحاولة
-            </button>
-          </Notice>
-        ) : null}
-        {founderLoaded ? (
-          <>
-            <div className="aani-console-inline" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>تفعيل منح أرقام تسلسلية للحسابات الجديدة</span>
-              <Toggle
-                checked={founderEnabled}
-                onChange={(next) => void toggleFounder(next)}
-                label="الرقم التأسيسي"
-                disabled={founderLoading || founderSaving}
-              />
-            </div>
-            {founderMessage ? <ResultLine>{founderMessage}</ResultLine> : null}
-            <Notice>
-              الحالة: {founderEnabled ? 'مفعّل' : 'مطفأ'} — آخر رقم مخصص:{' '}
-              {new Intl.NumberFormat('ar').format(founderLastNumber)}. إيقاف الميزة لا يصفر
-              العداد ولا يغيّر الأرقام المخصصة.
-            </Notice>
-          </>
-        ) : null}
-      </div>
 
       {!health && !loading && !error ? <EmptyState>لا نتائج فحص.</EmptyState> : null}
 
