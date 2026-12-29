@@ -23,7 +23,4 @@ alter table public.profiles
   add constraint profiles_language_preference_check
   check (language_preference in ('ar', 'ckb', 'en'));
 
-comment on column public.profiles.language_preference is
-  'Interface language preference: ar (default), ckb (Central Kurdish / Sorani), en.';
-
 commit;
