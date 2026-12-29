@@ -288,3 +288,40 @@ test('applyDocumentLanguage تضبط lang وdir على html', () => {
   assert.equal(el.lang, 'en');
   assert.equal(el.dir, 'ltr');
 });
+
+
+test('الترجمة تعمل فوق i18next وreact-i18next لا فوق نظام موازٍ', () => {
+  const indexSource = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
+  assert.ok(indexSource.includes("from 'i18next'"), 'وحدة i18next مستوردة');
+  assert.ok(indexSource.includes("from 'react-i18next'"), 'react-i18next مستوردة');
+  assert.ok(indexSource.includes('initReactI18next'), 'تهيئة react-i18next بالنسخة نفسها');
+  assert.ok(indexSource.includes('fallbackLng: FALLBACK_LANGUAGE'), 'fallbackLng مضبوط');
+  assert.ok(!indexSource.includes('useSyncExternalStore'), 'لا نظام ترجمة داخلي موازٍ');
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const all = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+  assert.ok(all.i18next, 'i18next مُعلن في package.json');
+  assert.ok(all['react-i18next'], 'react-i18next مُعلن في package.json');
+  const lock = readFileSync(new URL('../../../../pnpm-lock.yaml', import.meta.url), 'utf8');
+  assert.ok(lock.includes('i18next'), 'pnpm-lock.yaml يحتوي i18next');
+  assert.ok(lock.includes('react-i18next'), 'pnpm-lock.yaml يحتوي react-i18next');
+});
+
+test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
+  const files = [
+    '../pages/AuthPage.tsx',
+    '../pages/OnboardingPage.tsx',
+    '../pages/FeedPage.tsx',
+    '../pages/SearchPage.tsx',
+    '../pages/ReelsPage.tsx',
+    '../components/NotificationsModal.tsx',
+    '../components/auth/ProfileFormFields.tsx',
+  ];
+  for (const file of files) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.ok(source.includes("from '@/i18n'"), `${file} لا يستورد وحدة i18n`);
+    assert.ok(/\bt\(['"][a-zA-Z]+\.[a-zA-Z]/.test(source), `${file} بلا مفاتيح ترجمة`);
+  }
+});

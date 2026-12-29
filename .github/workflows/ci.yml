@@ -3942,9 +3942,9 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Run the i18n browser tests
+      - name: Run the i18n browser tests (harness page and the real app)
         working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/i18n-ckb.spec.ts --project=chromium
+        run: pnpm exec playwright test tests/browser/i18n-ckb.spec.ts tests/browser/i18n-ckb-app.spec.ts --project=chromium
 
   # لوحة الإدارة: يطبّق الترحيلات الثلاثة (RBAC + actions + توحيد RBAC) على
   # PostgreSQL اختباري معزول، ثم يشغّل اختبار SQL/RLS للوحة الإدارة ويختبر
