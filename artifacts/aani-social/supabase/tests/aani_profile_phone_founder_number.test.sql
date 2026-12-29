@@ -63,4 +63,27 @@ where id = :'B'::uuid;
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
+-- 2) الرؤية: حساب آخر يرى فقط ما تسمح به الأعلام.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'B', false);
+
+select public.aani_pf_test_assert(
+  (select phone_number from public.aani_public_profile(:'A'::uuid)) is null
+  and (select website from public.aani_public_profile(:'A'::uuid)) is null
+  and (select founder_number from public.aani_public_profile(:'A'::uuid)) is null,
+  'hidden phone/website/founder must be null for others'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+
+select public.aani_pf_test_assert(
+  (select phone_number from public.aani_public_profile(:'B'::uuid)) = '67890'
+  and (select website from public.aani_public_profile(:'B'::uuid)) = 'https://b.example'
+  and (select founder_number from public.aani_public_profile(:'B'::uuid)) = 2,
+  'shown phone/website/founder must be readable'
+);
+
 \echo 'PASS: profile phone/founder migration behavior verified'
