@@ -2673,6 +2673,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-usernames.spec.ts
 
+      # قسم إخفاء المتابعين: البحث الخادمي، الإخفاء والإلغاء بعد إثبات الخادم،
+      # الفراغ، ورفض الخادم بلا تغيير حالة ولا نجاح.
+      - name: Run the admin hide follow lists browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-hide-follow-lists.spec.ts --project=chromium --project=webkit
+
       # لوحة الإدارة على الهاتف: الورقة/النافذة، نافذة تأكيد التوثيق الصغيرة
       # بلا سبب، ألوانها المحسوبة، والنقر المزدوج وفشل الخادم.
       - name: Run the admin panel mobile browser tests

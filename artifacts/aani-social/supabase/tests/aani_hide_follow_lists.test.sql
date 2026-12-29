@@ -536,15 +536,6 @@ begin
   if public.aani_admin_get_follow_list_hidden('c1000000-0000-4000-8000-000000000003') is not true then
     raise exception 'ASSERT: the admin status RPC must report the hidden state';
   end if;
-  if not exists (
-    select 1 from public.aani_follow_list_visibility
-    where user_id = 'c1000000-0000-4000-8000-000000000003'
-      and is_hidden is true
-      and hidden_by = 'c1000000-0000-4000-8000-000000000001'
-      and hidden_at is not null
-  ) then
-    raise exception 'ASSERT: hide must persist the visibility row with actor and timestamp';
-  end if;
   v := public.aani_admin_search_follow_list_accounts('target_hfl', 20);
   if (v -> 'rows' -> 0 ->> 'is_hidden')::boolean is not true then
     raise exception 'ASSERT: admin search must report is_hidden true after hiding, got %', v;
@@ -557,6 +548,17 @@ do $$
 declare
   v_changed integer;
 begin
+  -- الصف المخزَّن: is_hidden = true بفاعل ووقت (يُقرأ بصلاحية المالك: لا صلاحية
+  -- مباشرة للمستخدم على جدول حالة الإخفاء).
+  if not exists (
+    select 1 from public.aani_follow_list_visibility
+    where user_id = 'c1000000-0000-4000-8000-000000000003'
+      and is_hidden is true
+      and hidden_by = 'c1000000-0000-4000-8000-000000000001'
+      and hidden_at is not null
+  ) then
+    raise exception 'ASSERT: hide must persist the visibility row with actor and timestamp';
+  end if;
   if exists (
     (select follower_id, following_id, created_at from public.follows
      except
@@ -686,6 +688,12 @@ begin
   if public.aani_admin_get_follow_list_hidden('c1000000-0000-4000-8000-000000000003') is not false then
     raise exception 'ASSERT: the admin status RPC must report false after unhiding';
   end if;
+end
+$$;
+reset role;
+
+do $$
+begin
   if exists (
     select 1 from public.aani_follow_list_visibility
     where user_id = 'c1000000-0000-4000-8000-000000000003'
@@ -693,12 +701,6 @@ begin
   ) then
     raise exception 'ASSERT: unhide must clear the visibility row';
   end if;
-end
-$$;
-reset role;
-
-do $$
-begin
   if not exists (
     select 1 from public.aani_admin_audit_log
     where action = 'unhide_follow_lists'

@@ -104,6 +104,30 @@ const usernamesGrantFail = params.get('usernames-grant-fail') === '1';
 const usernamesReserveFail = params.get('usernames-reserve-fail') === '1';
 /** `?usernames-denied=1` يعرض اللوحة بلا صلاحية admin.users.manage. */
 const usernamesDenied = params.get('usernames-denied') === '1';
+/**
+ * قسم «إخفاء المتابعين»: «الخادم» يحاكي الحالة في الذاكرة (إخفاء/إلغاء)،
+ * والبحث يعيد الصفوف المطابقة فقط بحالة is_hidden منطقية صريحة.
+ */
+const followListAccounts = [
+  {
+    id: 'a0000000-0000-4000-8000-000000000031',
+    username: 'acct_to_hide',
+    full_name: 'حساب للإخفاء',
+    display_name: null as string | null,
+    avatar_url: null as string | null,
+    hidden: false,
+  },
+  {
+    id: 'a0000000-0000-4000-8000-000000000032',
+    username: 'acct_public',
+    full_name: 'حساب ظاهر',
+    display_name: null as string | null,
+    avatar_url: null as string | null,
+    hidden: false,
+  },
+];
+/** `?follow-lists-hide-fail=1` يجعل الخادم يرفض الإخفاء بلا صلاحية. */
+const followListHideFail = params.get('follow-lists-hide-fail') === '1';
 /** أصوات مكتبة الإدارة: تُحاكى القائمة والحذف في الذاكرة كما يعيدها الخادم. */
 const soundRows = [
   {
@@ -338,6 +362,36 @@ const fakeClient = {
         return { data: { ok: false, error: 'هذا الاسم المميز ممنوح لحساب آخر.' }, error: null };
       }
       return grantPayload(usernamesServer, query.p_username, query.p_target_username);
+    }
+
+    // قسم «إخفاء المتابعين»: البحث والحالة من «الخادم» في الذاكرة.
+    if (name === 'aani_admin_search_follow_list_accounts') {
+      const term = String(query.p_search ?? '').trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(query.p_limit ?? 20), 1), 50);
+      if (!term) return { data: { rows: [] }, error: null };
+      const matched = followListAccounts
+        .filter((row) => [row.username, row.full_name].join(' ').toLowerCase().includes(term))
+        .slice(0, limit)
+        .map((row) => ({
+          id: row.id,
+          username: row.username,
+          full_name: row.full_name,
+          display_name: row.display_name,
+          avatar_url: row.avatar_url,
+          is_hidden: row.hidden,
+        }));
+      return { data: { rows: matched }, error: null };
+    }
+
+    if (name === 'aani_admin_hide_follow_lists' || name === 'aani_admin_unhide_follow_lists') {
+      const hide = name === 'aani_admin_hide_follow_lists';
+      if (followListHideFail) {
+        return { data: null, error: { message: 'not authorized: admin.users.manage', code: '42501' } };
+      }
+      const row = followListAccounts.find((item) => item.id === String(query.p_user_id ?? ''));
+      if (!row) return { data: null, error: { message: 'user not found' } };
+      row.hidden = hide;
+      return { data: { ok: true, user_id: row.id, hidden: hide }, error: null };
     }
 
     if (name === 'aani_admin_console_counts') {
