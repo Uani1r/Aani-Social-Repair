@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin main feat/i18n-ckb-remove-notification-banner
-          git switch -B feat/i18n-ckb-remove-notification-banner origin/feat/i18n-ckb-remove-notification-banner
+          git switch -C feat/i18n-ckb-remove-notification-banner origin/feat/i18n-ckb-remove-notification-banner
           # Files the visitors feature edited and nothing else in this PR touched:
           # the main version is the same file without the visitors work.
           git checkout origin/main -- \
@@ -62,9 +62,9 @@ jobs:
           set -euo pipefail
           git fetch origin main
           if git rev-parse --verify --quiet origin/feat/profile-visitors-and-social-links >/dev/null; then
-            git switch -B feat/profile-visitors-and-social-links origin/feat/profile-visitors-and-social-links
+            git switch -C feat/profile-visitors-and-social-links origin/feat/profile-visitors-and-social-links
           else
-            git switch -B feat/profile-visitors-and-social-links origin/main
+            git switch -C feat/profile-visitors-and-social-links origin/main
           fi
           git checkout 5fa502212e2cb7217c135ba5d02b9ad8c01ec5c3 -- \
             artifacts/aani-social/profile-social-test.html \
