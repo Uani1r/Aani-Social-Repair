@@ -36,13 +36,13 @@ const SHELL_SOURCE = readFileSync(
 );
 const RPC_SOURCE = readFileSync(new URL('../services/rpc.ts', import.meta.url), 'utf8');
 
-test('القسم الثالث عشر «اليوزرات» بصلاحية admin.users.manage', () => {
+test('القسم الرابع عشر «اليوزرات» بصلاحية admin.users.manage', () => {
   const section = CONSOLE_SECTION_BY_ID.get('usernames');
   assert.ok(section, 'قسم اليوزرات غير موجود');
   assert.equal(section?.label, 'اليوزرات');
   assert.equal(section?.permission, 'admin.users.manage');
-  assert.equal(section?.order, 13);
-  assert.equal(CONSOLE_SECTIONS.length, 13);
+  assert.equal(section?.order, 14);
+  assert.equal(CONSOLE_SECTIONS.length, 14);
   assert.ok(SHELL_SOURCE.includes("openId === 'usernames' ? <UsernamesSection />"), 'القسم غير مربوط في الغلاف');
 });
 

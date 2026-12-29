@@ -24,6 +24,12 @@ export type ProfileFormFieldsProps = {
   usernameNoticeTone?: 'neutral' | 'ok' | 'error';
   /** هل يُعرض الحقل تحت عنوان فرعي (شاشة الإكمال)؟ */
   heading?: string;
+  /** علامة @ قبل حقل اسم المستخدم — تُخفى في شاشة إكمال Google. */
+  showUsernamePrefix?: boolean;
+  /** الشرح الثابت تحت حقل اسم المستخدم — يُخفى في شاشة إكمال Google. */
+  showUsernameHint?: boolean;
+  /** محتوى يُدرج مباشرة بعد مجموعة اسم المستخدم وقبل تاريخ الميلاد. */
+  afterUsername?: React.ReactNode;
 };
 
 type BirthDateParts = {
@@ -62,6 +68,9 @@ export function ProfileFormFields({
   usernameNotice,
   usernameNoticeTone = 'neutral',
   heading,
+  showUsernamePrefix = true,
+  showUsernameHint = true,
+  afterUsername,
 }: ProfileFormFieldsProps) {
   const [birthDateParts, setBirthDateParts] = useState<BirthDateParts>(
     () => parseBirthDateParts(draft.birthDate),
@@ -127,8 +136,15 @@ export function ProfileFormFields({
 
       <div style={styles.formGroup}>
         <label style={styles.label} htmlFor="auth-username">اسم المستخدم</label>
-        <div style={styles.usernameRow}>
-          <span style={styles.usernamePrefix} aria-hidden="true">@</span>
+        <div
+          style={{
+            ...styles.usernameRow,
+            ...(showUsernamePrefix ? {} : { paddingInlineStart: '0' }),
+          }}
+        >
+          {showUsernamePrefix && (
+            <span style={styles.usernamePrefix} aria-hidden="true">@</span>
+          )}
           <input
             id="auth-username"
             type="text"
@@ -144,18 +160,22 @@ export function ProfileFormFields({
             placeholder="username"
             value={draft.username}
             onChange={event => onChange({ username: event.target.value })}
-            style={styles.usernameInput}
+            style={showUsernamePrefix ? styles.usernameInput : styles.usernameInputBare}
             disabled={disabled}
-            aria-describedby="auth-username-hint"
+            aria-describedby={showUsernameHint ? 'auth-username-hint' : undefined}
           />
         </div>
-        <span id="auth-username-hint" style={styles.hint}>{USERNAME_HINT}</span>
+        {showUsernameHint && (
+          <span id="auth-username-hint" style={styles.hint}>{USERNAME_HINT}</span>
+        )}
         {usernameNotice && (
           <span style={{ ...styles.hint, color: noticeColor, fontWeight: 700 }} role="status">
             {usernameNotice}
           </span>
         )}
       </div>
+
+      {afterUsername}
 
       <div style={styles.formGroup}>
         <label id="auth-birth-date-label" style={styles.label}>
@@ -356,6 +376,17 @@ const styles: Record<string, CSSProperties> = {
     flex: 1,
     minWidth: 0,
     padding: '16px 16px 16px 0',
+    border: 'none',
+    outline: 'none',
+    backgroundColor: 'transparent',
+    fontSize: '14px',
+    color: '#243b35',
+    fontFamily: "'Tajawal', sans-serif",
+  },
+  usernameInputBare: {
+    flex: 1,
+    minWidth: 0,
+    padding: '16px',
     border: 'none',
     outline: 'none',
     backgroundColor: 'transparent',

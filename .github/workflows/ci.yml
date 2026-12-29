@@ -493,13 +493,14 @@ jobs:
 
       # إكمال التسجيل: نموذج واحد للتسجيل ولمستخدم Google، موافقة إلزامية
       # بوقتها، وبوابة توجيه لا تفتح التطبيق قبل تحميل الملف واكتماله.
+      # وتعيين كلمة مرور الحساب من شاشة الإكمال يتحقق من الجلسة في كل محاولة.
       - name: Unit tests @workspace/aani-social (profile completion and auth gate)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts ./src/lib/onboardingPassword.test.ts ./src/lib/onboardingPage.test.ts
 
       # جلسة التطبيق: الشارة المقروءة تُحفظ في حالة الملف بعد الدمج مع الحقول
       # الشرطية والتفضيلات، ولا يُطبَّق `data` الأصلي (اختبار رجعي).
       - name: Unit tests @workspace/aani-social (app session profile load)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts ./src/lib/offlineProfileCache.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts ./src/lib/profileFields.test.ts ./src/lib/offlineProfileCache.test.ts
 
       # التعطيل والطعون: النص (5 أحرف) والمرفق (PNG/JPG/WEBP ≤10MB) والقرار
       # الواحد وإعادة التحقق الدورية وربط الشاشة بالخادم (منطق خالص). وسياسة
@@ -2658,6 +2659,13 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
 
+      # حقول الملف الجديدة: تعديل الهاتف والموقع وحفظهما ثم إعادة التحميل،
+      # فشل aani_public_profile لا يمحو القيم، إظهار/إخفاء الحقول للحساب الآخر،
+      # الرقم التأسيسي الصفري لا يظهر، والرقم الصحيح RTL، والترتيب المطلوب.
+      - name: Run the profile phone and founder fields browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-phone-founder-fields.spec.ts --project=chromium --project=webkit
+
       # هدية «باقة ورد» في نافذة الهدايا: Canvas حقيقي بحجم واضح داخل الخانة
       # السادسة، محتوى مرئي بلا قصّ أو خلفية سوداء، حركة وإعادة تشغيل عند
       # الاختيار، وتوقف الرسم بعد إغلاق النافذة — Chromium وحده، بلا شبكة.
@@ -4064,8 +4072,54 @@ jobs:
       - name: Apply the effective suspension state fix
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
 
+      - name: Apply the suspension helper (stage 1 dependency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271219000000_aani_suspended_messaging_guard.sql
+
+      - name: Apply the suspended profile visibility migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271224000000_aani_suspended_profile_visibility.sql
+
+      - name: Apply the profile phone and founder number migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000002_aani_profile_phone_founder_number.sql
+
+      - name: Re-apply the profile phone and founder number migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000002_aani_profile_phone_founder_number.sql
+
+      - name: Apply the founder number zero display fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
+      - name: Re-apply the founder number zero display fix (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
+
+      # كما في الإنتاج: Trigger التسجيل موجود ومفعّل على auth.users. الاختبارات
+      # لا تحذفه ولا تعيد إنشائه، بل تتحقق من وجوده وتختبر الدالة القائمة عبره.
+      - name: Install the production registration trigger on auth.users
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          begin
+            if not exists (
+              select 1 from pg_trigger
+              where tgrelid = 'auth.users'::regclass
+                and tgname = 'on_auth_user_created_profile'
+                and not tgisinternal
+            ) then
+              create trigger on_auth_user_created_profile
+                after insert on auth.users
+                for each row execute function public.create_profile_for_new_user();
+            end if;
+          end
+          $$;
+          SQL
+
       - name: Run the public profile SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_public_profile_scope.test.sql
+
+      - name: Run the profile phone and founder number SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_phone_founder_number.test.sql
+
+      - name: Concurrent founder number assignment (PostgreSQL 17)
+        env:
+          AANI_PF_CONCURRENCY_ISOLATED_DB: "1"
+        run: bash artifacts/aani-social/supabase/tests/aani_profile_phone_founder_number_concurrency.sh
 
       - name: Run the media suspension gate SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_media_suspension_gate.test.sql

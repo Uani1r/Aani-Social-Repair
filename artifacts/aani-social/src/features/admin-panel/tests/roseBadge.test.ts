@@ -165,8 +165,13 @@ test('الخدمة: أسماء RPC الخادمية وأسماء الدوال، 
   assert.match(source, /ADMIN_REVOKE_ROSE_BADGE_RPC = 'aani_admin_revoke_rose_badge'/);
   assert.match(source, /ADMIN_ROSE_BADGE_STATE_RPC = 'aani_admin_rose_badge_state'/);
 
-  // لا يُرسل العميل حالة الوسام ولا هوية المسؤول في أي نداء.
-  assert.equal(source.includes('p_enabled'), false, 'لا وسيط حالة من العميل');
+  // لا يُرسل العميل حالة الوسام ولا هوية المسؤول في أي نداء (قسم الوسام وحده؛
+  // قسم الرقم التأسيسي الإداري له p_enabled الخاص به ولا علاقة له بالوسام).
+  const roseStart = source.indexOf('// ——— وسام الوردة');
+  const roseEnd = source.indexOf('export function deleteUser');
+  assert.ok(roseStart >= 0 && roseEnd > roseStart, 'قسم وسام الوردة موجود');
+  const roseSection = source.slice(roseStart, roseEnd);
+  assert.equal(roseSection.includes('p_enabled'), false, 'لا وسيط حالة من العميل');
   assert.equal(source.includes('p_actor'), false, 'لا هوية مسؤول من العميل');
   assert.equal(/from\('profiles'\)/.test(source), false, 'لا وصول مباشر للجدول من الخدمة');
 });

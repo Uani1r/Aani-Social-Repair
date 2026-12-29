@@ -340,7 +340,9 @@ begin
   if has_any_column_privilege('anon', 'public.profiles', 'SELECT') then
     raise exception 'ASSERT: anon can still read columns of public.profiles';
   end if;
-  if not has_table_privilege('authenticated', 'public.profiles', 'SELECT') then
+  -- 20270206000000 يسحب SELECT على مستوى الجدول ويتركه على مستوى الأعمدة
+  -- العامة فقط، لذلك الفحص على الأعمدة فعلاً لا على الجدول.
+  if not has_column_privilege('authenticated', 'public.profiles', 'username', 'SELECT') then
     raise exception 'ASSERT: authenticated lost SELECT on public.profiles';
   end if;
 end

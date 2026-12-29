@@ -33,7 +33,8 @@ $$;
 
 create table if not exists auth.users (
   id uuid primary key,
-  email text
+  email text,
+  raw_user_meta_data jsonb not null default '{}'::jsonb
 );
 
 create or replace function auth.uid()
@@ -61,6 +62,7 @@ create table if not exists public.profiles (
   bio text,
   job text,
   website text,
+  phone_number text,
   gender text,
   is_private boolean not null default false,
   is_nearby_visible boolean not null default true,
@@ -79,6 +81,10 @@ create table if not exists public.profiles (
   show_city boolean not null default true,
   show_job boolean not null default false,
   show_birth_date boolean not null default false,
+  show_phone boolean not null default false,
+  show_website boolean not null default true,
+  founder_number integer not null default 0,
+  show_founder_number boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -95,8 +101,24 @@ create policy aani_public_profile_update on public.profiles
   using (id = (select auth.uid()))
   with check (id = (select auth.uid()));
 
--- كما في الإنتاج: منح جدول واسع (يُسحب في الترحيل ويُستبدل بمنح أعمدة).
-grant select, insert, update on public.profiles to anon, authenticated, service_role;
+-- كما في الإنتاج بعد 20271201000005 و20271232000100: SELECT وINSERT منح
+-- جدول واسع (يُسحب SELECT في الترحيل ويُستبدل بمنح أعمدة)، أما UPDATE فلا يُمنح
+-- على مستوى الجدول لـanon/authenticated؛ يُمنح على الأعمدة فقط.
+grant select, insert on public.profiles to anon, authenticated;
+grant select, insert, update on public.profiles to service_role;
+
+-- كما في الإنتاج بعد 20271201000005 و20271232000100: UPDATE على مستوى الجدول
+-- مسحوب، وUPDATE على أعمدة الملف المسموحة ممنوح لـauthenticated فقط (باستثناء
+-- is_verified وis_deactivated والمعرّف وأعمدة الوقت). الحقول الحساسة الجديدة
+-- (phone_number وfounder_number) لا تُمنح هنا؛ ترحيل الميزة هو من يسحب ويضبط منحها.
+grant update (
+  username, full_name, display_name, avatar_url, cover_url,
+  cover_position_x, cover_position_y, bio, job, website, gender,
+  is_private, is_nearby_visible, notification_settings,
+  appearance_preference, language_preference, hd_uploads, data_saver,
+  font_preference, fcm_token, birth_date, city, city_key, location,
+  show_city, show_job, show_birth_date
+) on public.profiles to authenticated;
 
 -- الجداول التي يلمسها الترحيل: follows (شرط مسبق) و posts (سياسة الحجب).
 create table if not exists public.follows (
@@ -177,6 +199,15 @@ create table if not exists public.posts (
   media_url text,
   media_urls text[],
   audio_url text,
+  created_at timestamptz not null default now()
+);
+
+-- جدول messages: شرط مسبق لترحيلات 20271219000000 و20271224000000.
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_id uuid not null,
+  recipient_id uuid,
+  content text not null default '',
   created_at timestamptz not null default now()
 );
 
