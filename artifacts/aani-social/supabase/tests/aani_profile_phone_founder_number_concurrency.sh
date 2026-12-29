@@ -9,7 +9,7 @@ PSQL+=(-v ON_ERROR_STOP=1)
 U1='c1000000-0000-0000-0000-000000000001'
 
 echo "== setup =="
-"${PSQL[@]}" <<SQL
+"${PSQL[@]}" <<SQL 2>&1
 drop trigger if exists on_auth_user_created_profile on auth.users;
 create trigger on_auth_user_created_profile
   after insert on auth.users
@@ -26,7 +26,7 @@ SQL
 echo "setup rc=$?"
 
 echo "== single registration =="
-"${PSQL[@]}" -c "insert into auth.users (id, email) values ('$U1', 'single@test.local');" 
+"${PSQL[@]}" -c "insert into auth.users (id, email) values ('$U1', 'single@test.local');" 2>&1
 echo "insert rc=$?"
 
 echo "== verify =="
