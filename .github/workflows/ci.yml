@@ -4294,6 +4294,10 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280116000000_aani_user_suggestions.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280205000000_aani_restore_effective_suspension_state.sql
+
+      - name: Re-apply the effective suspension state restore migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280205000000_aani_restore_effective_suspension_state.sql
 
       - name: Apply the three migrations under test
         run: |
