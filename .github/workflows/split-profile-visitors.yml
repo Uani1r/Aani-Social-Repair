@@ -36,6 +36,9 @@ jobs:
       - name: Remove the remaining visitors edits from the PR 353 branch
         run: |
           set -euo pipefail
+          # The wiring script lives on the PR branch only; keep a copy outside the
+          # checkout so the visitors branch (built from main) does not carry it.
+          cp .github/workflows/split-visitors-wire.py /tmp/split-visitors-wire.py
           git fetch origin main feat/i18n-ckb-remove-notification-banner
           git switch -C feat/i18n-ckb-remove-notification-banner origin/feat/i18n-ckb-remove-notification-banner
           # Files the visitors feature edited and nothing else in this PR touched:
@@ -85,7 +88,7 @@ jobs:
             artifacts/aani-social/supabase/tests/aani_profile_visitors.test.sql \
             artifacts/aani-social/supabase/tests/harness/aani_profile_visitors_schema.sql \
             artifacts/aani-social/tests/browser/profile-visitors-and-social.spec.ts
-          python3 .github/workflows/split-visitors-wire.py
+          python3 /tmp/split-visitors-wire.py
           if git diff --quiet; then
             echo "the visitors branch already has the feature"
           else
