@@ -40,10 +40,12 @@
 --     المميزة (صفوف reserved دائمة) منفصلة دلالياً ولا تخلط بينها الاستجابات.
 --   * القائمة C تحتوي الحرف 'x' وهو أيضاً من الأسماء المميزة الـ36؛ الأسبقية
 --     للأسماء المميزة في المنح، والحارس يعتبره محمياً/محجوزاً في كل الأحوال.
---   * التزامن: كل مسارات الاسم (المطالبة، الحارس على REST، الحجز اليدوي، المنح،
---     حذف الحساب) تأخذ قفل advisory واحداً للمعاملة على الاسم المطبَّع عبر
---     _aani_username_lock_name/_pair قبل أي فحص أو إدراج أو تحديث، بترتيب ثابت
---     للاسمين عند التغيير؛ فلا سباق حتى لو لم يكن للاسم صف بعد في السجل.
+--   * التزامن: ترتيب الأقفال الموحّد في كل المسارات: قفل صف profiles أولاً (صف
+--     المستدعي في المطالبة، وصف الحساب المستهدف في المنح وفي حذف الحساب، وصف
+--     الحساب الذي يقفله REST UPDATE قبل مشغّله)، ثم قفل advisory واحد للمعاملة
+--     على الاسم المطبَّع عبر _aani_username_lock_name/_pair بترتيب ثابت للاسمين
+--     (الأصغر فالأكبر)، ثم أقفال صفوف username_registry. فلا سباق ولا جمود حتى
+--     لو لم يكن للاسم صف بعد في السجل.
 --   * التدقيق: كل انتقال حقيقي إلى claimed أو تحرير يُسجَّل سطراً جديداً؛ إعادة
 --     حفظ الاسم المملوك حالياً أو إعادة منحه لمالكه الحالي idempotent بلا سطر
 --     مكرر، وإعادة منحه لمالكه بعد فقدانه سطر جديد. لا يُحذف سجل تاريخي.
@@ -621,7 +623,6 @@ declare
   caller uuid := auth.uid();
   candidate text := public.aani_normalize_username(p_username);
   registry public.username_registry%rowtype;
-  has_profile boolean := false;
   v_previous text;
 begin
   if caller is null then
@@ -632,9 +633,17 @@ begin
     raise exception 'invalid_username' using errcode = '22023';
   end if;
 
-  -- قفل الاسم المطلوب واسم المستدعي الحالي (إن وُجد) بترتيب ثابت قبل أي فحص:
-  -- المطالبة والحجز اليدوي وتحديث REST والمنح كلها تتسلسل على الاسم نفسه.
-  select username into v_previous from public.profiles where id = caller;
+  -- ترتيب الأقفال الموحّد: قفل صف المستخدم في profiles أولاً، ثم قراءة اسمه
+  -- الحالي من الصف المقفول، ثم أقفال advisory للاسمين القديم والجديد بترتيب
+  -- ثابت، ثم أقفال صفوف username_registry. كل المسارات تتبع الترتيب نفسه.
+  select username into v_previous
+  from public.profiles
+  where id = caller
+  for update;
+  if not found then
+    raise exception 'profile row missing' using errcode = 'P0002';
+  end if;
+
   perform public._aani_username_lock_pair(v_previous, candidate);
 
   -- القوائم المحمية: لا مطالبة بها لمستخدم، ومالكها الحالي يحتفظ بها.
@@ -668,11 +677,6 @@ begin
     raise exception 'username already claimed' using errcode = '23505';
   end if;
 
-  select true into has_profile from public.profiles where id = caller;
-  if has_profile is not true then
-    raise exception 'profile row missing' using errcode = 'P0002';
-  end if;
-
   update public.profiles set username = candidate where id = caller;
   return candidate;
 end;
@@ -691,34 +695,58 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_profile public.profiles%rowtype;
   retained text;
+  v_registry public.username_registry%rowtype;
 begin
-  for retained in
-    select r.username
-    from public.username_registry as r
-    where r.user_id = old.id
-      and r.state = 'claimed'
-      and r.username = any (public._aani_username_premium_names())
-  loop
-    -- القفل نفسه المستخدم في كل مسارات الاسم قبل تعديل السجل.
-    perform public._aani_username_lock_name(retained);
-    update public.username_registry
-    set state = 'reserved',
-        user_id = null,
-        reserved_until = null,
-        actor_id = null,
-        actor_kind = 'system',
-        reason = 'premium username retained after account deletion',
-        updated_at = now()
-    where username = retained;
-    if found then
-      insert into public.username_registry_audit
-        (username, previous_state, new_state, previous_user_id, new_user_id, actor_kind, reason)
-      values
-        (retained, 'claimed', 'reserved', old.id, null, 'system',
-         'premium username retained after account deletion');
-    end if;
-  end loop;
+  -- ترتيب الأقفال الموحّد: قفل صف الحساب في profiles أولاً ثم قراءة اسمه من
+  -- الصف المقفول، ثم advisory lock للاسم، ثم إعادة قراءة سجل الاسم بعد القفل.
+  select * into v_profile
+  from public.profiles
+  where id = old.id
+  for update;
+  if not found or v_profile.username is null then
+    return old;
+  end if;
+
+  retained := public.aani_normalize_username(v_profile.username);
+  if retained is null
+     or not (retained = any (public._aani_username_premium_names())) then
+    -- الأسماء العادية تبقى على سلوك الحذف الحالي (CASCADE) بلا تعديل.
+    return old;
+  end if;
+
+  perform public._aani_username_lock_name(retained);
+
+  select * into v_registry
+  from public.username_registry
+  where username = retained
+  for update;
+  if not found
+     or v_registry.state <> 'claimed'
+     or v_registry.user_id is distinct from old.id then
+    -- سبق لمشغّل تغيير الاسم تحرير الاسم أو تغيّرت ملكيته: لا حدث جديد.
+    return old;
+  end if;
+
+  update public.username_registry
+  set state = 'reserved',
+      user_id = null,
+      reserved_until = null,
+      actor_id = null,
+      actor_kind = 'system',
+      reason = 'premium username retained after account deletion',
+      updated_at = now()
+  where username = retained
+    and state = 'claimed'
+    and user_id = old.id;
+  if found then
+    insert into public.username_registry_audit
+      (username, previous_state, new_state, previous_user_id, new_user_id, actor_kind, reason)
+    values
+      (retained, 'claimed', 'reserved', old.id, null, 'system',
+       'premium username retained after account deletion');
+  end if;
   return old;
 end;
 $$;
@@ -858,7 +886,35 @@ begin
     return jsonb_build_object('ok', false, 'error', 'اسم المستخدم المستهدف غير صالح.');
   end if;
 
-  -- قفل الاسم المميز واسم الحساب المستهدف (بترتيب ثابت) قبل أي فحص أو تعديل.
+  -- البحث عن الحساب المستهدف ثم قفل صف الحساب في profiles أولاً (قبل أي قفل
+  -- advisory)، وإعادة قراءة اسمه من الصف المقفول ومقارنته بالاسم المطلوب بعد
+  -- التطبيع. إن تغيّر الاسم قبل الحصول على القفل تُرفض العملية برسالة آمنة فلا
+  -- يُمنح الاسم لحساب تغيّر اسمه.
+  select * into v_target
+  from public.profiles
+  where username = v_target_name;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'لا يوجد حساب بهذا اسم المستخدم.');
+  end if;
+
+  select * into v_target
+  from public.profiles
+  where id = v_target.id
+  for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'لا يوجد حساب بهذا اسم المستخدم.');
+  end if;
+
+  if not exists (select 1 from auth.users where id = v_target.id) then
+    return jsonb_build_object('ok', false, 'error', 'لا يوجد حساب بهذا اسم المستخدم.');
+  end if;
+
+  if public.aani_normalize_username(v_target.username) is distinct from v_target_name then
+    return jsonb_build_object('ok', false, 'error', 'تغيّر اسم المستخدم المستهدف أثناء العملية، أعد المحاولة.');
+  end if;
+
+  -- بعد قفل الحساب: أقفال advisory للاسم المميز واسم الحساب (بترتيب ثابت)، ثم
+  -- أقفال صفوف username_registry.
   perform public._aani_username_lock_pair(v_name, v_target_name);
 
   -- صف الاسم المميز مضمون من الترحيل؛ يُنشأ احتياطاً إن غاب ثم يُقفل.
@@ -871,26 +927,10 @@ begin
   where username = v_name
   for update;
 
-  select * into v_target
-  from public.profiles
-  where username = v_target_name;
-  if not found then
-    return jsonb_build_object('ok', false, 'error', 'لا يوجد حساب بهذا اسم المستخدم.');
-  end if;
-  if not exists (select 1 from auth.users where id = v_target.id) then
-    return jsonb_build_object('ok', false, 'error', 'لا يوجد حساب بهذا اسم المستخدم.');
-  end if;
-
-  -- قفل صف الحساب المستهدف: يمنع منحين متعارضين في اللحظة نفسها.
-  select * into v_target
-  from public.profiles
-  where id = v_target.id
-  for update;
-
   -- idempotent: الاسم ممنوح للهدف نفسه بالفعل، فلا تدقيق مكرر ولا تغيير.
   if v_registry.state = 'claimed'
      and v_registry.user_id = v_target.id
-     and v_target.username = v_name then
+     and public.aani_normalize_username(v_target.username) = v_name then
     return jsonb_build_object(
       'ok', true,
       'username', v_name,

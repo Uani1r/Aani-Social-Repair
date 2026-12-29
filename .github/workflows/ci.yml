@@ -3735,6 +3735,9 @@ jobs:
       - name: Claim, REST update and manual reserve race on the same normalized username
         run: bash artifacts/aani-social/supabase/tests/username_claim_reserve_concurrency.sh
 
+      - name: Lock-order concurrency for claim, REST, grant, rename and account deletion
+        run: bash artifacts/aani-social/supabase/tests/username_lock_order_concurrency.sh
+
   # لوحة الإدارة: يطبّق الترحيلات الثلاثة (RBAC + actions + توحيد RBAC) على
   # PostgreSQL اختباري معزول، ثم يشغّل اختبار SQL/RLS للوحة الإدارة ويختبر
   # تكامل ربط التوصيات بالخلاصة. لا يستخدم Supabase الإنتاجي ولا بيانات حقيقية.
