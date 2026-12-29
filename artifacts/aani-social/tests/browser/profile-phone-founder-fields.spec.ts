@@ -261,8 +261,10 @@ test('الرقم التأسيسي: لا يظهر الصفر، ويظهر الر�
   const findIndex = (text: string) => items.findIndex(item => item.includes(text));
   expect(findIndex('Engineer')).toBeGreaterThanOrEqual(0);
   expect(findIndex('Baghdad')).toBeGreaterThan(findIndex('Engineer'));
-  expect(findIndex('1990')).toBeGreaterThan(findIndex('Baghdad'));
-  expect(findIndex('a.example')).toBeGreaterThan(findIndex('1990'));
+  // تاريخ الميلاد يُنسَّق بـ Intl('ar')؛ تقبل WebKit أرقاماً عربية-هندية أيضاً.
+  const birthIndex = items.findIndex(item => item.includes('1990') || item.includes('١٩٩٠'));
+  expect(birthIndex).toBeGreaterThan(findIndex('Baghdad'));
+  expect(findIndex('a.example')).toBeGreaterThan(birthIndex);
   expect(findIndex('07701234567')).toBeGreaterThan(findIndex('a.example'));
   expect(findIndex('# 5')).toBeGreaterThan(findIndex('07701234567'));
 });
