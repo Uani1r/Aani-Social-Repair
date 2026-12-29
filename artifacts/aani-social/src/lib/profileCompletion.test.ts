@@ -232,7 +232,11 @@ test('حقل تاريخ الميلاد: أيام 1–31، أشهر 1–12 بال
   // ترتيب RTL: اليوم ثم الشهر ثم السنة، وفاصل بين الأول والثاني فقط.
   assert.ok(markup.indexOf('id="auth-birth-day"') < markup.indexOf('id="auth-birth-month"'));
   assert.ok(markup.indexOf('id="auth-birth-month"') < markup.indexOf('id="auth-birth-year"'));
-  assert.equal(/id="auth-birth-year"[^>]*style="[^"]*border-left:.?none/.test(markup), true, 'no separator after the year');
+  const segments = markup.match(/<div style="[^"]*"><label[^>]*for="auth-birth-(day|month|year)"/g) ?? [];
+  assert.equal(segments.length, 3, 'the three segments render their floating label');
+  assert.ok(segments[0].includes('border-left:1px solid #d8dfdb'), 'day keeps a separator on its left');
+  assert.ok(segments[1].includes('border-left:1px solid #d8dfdb'), 'month keeps a separator on its left');
+  assert.ok(segments[2].includes('border-left:none'), 'no separator after the year');
 });
 
 test('تحويل الاختيارات إلى YYYY-MM-DD وعدم إرسال تاريخ ناقص', () => {
