@@ -80,8 +80,10 @@ test('التطبيق الحقيقي: العربية ثم کوردی ثم English
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 
-  // 4) إعادة التحميل: الكردية تبقى.
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  // 4) إعادة التحميل: الكردية تبقى. تُعاد تحميل الصفحة كاملةً من عنوان يحمل
+  // جلسة الاختبار (?auth=user)؛ عنوان /search بعد التنقل لا يحملها فيظهر باب
+  // الدخول بدل التطبيق، وهذا لا علاقة له باللغة.
+  await page.goto('/feed?auth=user', { waitUntil: 'domcontentloaded' });
   await waitForAppReady(page);
   await expect(page.locator('html')).toHaveAttribute('lang', 'ckb');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
