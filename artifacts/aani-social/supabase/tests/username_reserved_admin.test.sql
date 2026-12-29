@@ -1127,16 +1127,26 @@ begin
     when check_violation then null;
   end;
 
-  -- المفتاح الأجنبي ما زال ON DELETE CASCADE (حذف السلسلة للأسماء العادية)،
-  -- والحجز المميز يُحوَّل قبل الحذف فلا يمحوه.
+  -- المفتاح الأجنبي ما زال ON DELETE CASCADE لكنه يشير إلى profiles (المقفل
+  -- أصلاً في معاملة تغيير الاسم) لمنع الجمود مع حذف الحساب، مع بقاء سلسلة
+  -- الحذف auth.users → profiles → username_registry.
   if not exists (
     select 1 from pg_constraint
     where conrelid = 'public.username_registry'::regclass
       and contype = 'f'
+      and confrelid = 'public.profiles'::regclass
+      and confdeltype = 'c'
+  ) then
+    raise exception 'ASSERT: the registry must keep its cascade foreign key to profiles';
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.profiles'::regclass
+      and contype = 'f'
       and confrelid = 'auth.users'::regclass
       and confdeltype = 'c'
   ) then
-    raise exception 'ASSERT: the registry must keep its cascade foreign key to auth.users';
+    raise exception 'ASSERT: profiles must keep its cascade foreign key to auth.users';
   end if;
 end $$;
 

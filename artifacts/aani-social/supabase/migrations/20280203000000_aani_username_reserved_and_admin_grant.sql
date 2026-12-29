@@ -373,6 +373,55 @@ where r.username = any (public._aani_username_premium_names())
   );
 
 -- =====================================================================
+-- 3ب) المفتاح الأجنبي لمالك الاسم إلى profiles بدلاً من auth.users
+-- =====================================================================
+-- سبب التغيير (تزامن/جمود): حذف الحساب يقفل صف auth.users ثم ينتظر قفل صف
+-- profiles في مشغّل الاحتفاظ، بينما تغيير الاسم يقفل صف profiles ثم يكتب صف
+-- username_registry المملوك. لو كان FK السجل يشير إلى auth.users لانتظر
+-- كاتب السجل قفل صف auth.users الذي يحمله الحذف فيقع Deadlock. الإسناد إلى
+-- profiles (وهو مقفل أصلاً في معاملة التغيير) يحفظ ON DELETE CASCADE عبر
+-- السلسلة نفسها: auth.users → profiles → username_registry.
+do $$
+declare
+  v_constraint text;
+begin
+  -- إزالة أي FK قديم لـuser_id يشير إلى auth.users (أياً كان اسمه).
+  for v_constraint in
+    select con.conname
+    from pg_constraint as con
+    where con.conrelid = 'public.username_registry'::regclass
+      and con.contype = 'f'
+      and con.confrelid = 'auth.users'::regclass
+      and con.conkey = array[
+        (select attnum from pg_attribute
+         where attrelid = 'public.username_registry'::regclass
+           and attname = 'user_id')
+      ]::smallint[]
+  loop
+    execute format(
+      'alter table public.username_registry drop constraint %I',
+      v_constraint);
+  end loop;
+
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.username_registry'::regclass
+      and contype = 'f'
+      and confrelid = 'public.profiles'::regclass
+      and confdeltype = 'c'
+      and conkey = array[
+        (select attnum from pg_attribute
+         where attrelid = 'public.username_registry'::regclass
+           and attname = 'user_id')
+      ]::smallint[]
+  ) then
+    alter table public.username_registry
+      add constraint username_registry_user_id_profiles_fkey
+      foreign key (user_id) references public.profiles (id) on delete cascade;
+  end if;
+end $$;
+
+-- =====================================================================
 -- 4) الحارس: منع القوائم المحمية + الاستثناء الإداري الموثوق الوحيد
 -- =====================================================================
 create or replace function public.aani_profiles_username_guard()
