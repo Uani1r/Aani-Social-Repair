@@ -102,8 +102,7 @@ where username in ('$GRANT_PREMIUM', '$DELETE_PREMIUM');
 delete from auth.users where id in
   ('$CLAIM_USER', '$GRANT_TARGET', '$TWO_CLAIM_USER', '$DELETE_OWNER');
 delete from public.username_registry
-where username in ('$GRANT_PREMIUM', '$DELETE_PREMIUM')
-   or lower(username) like 'racelock\_%';
+where lower(username) like 'racelock\_%';
 delete from public.username_registry_audit
 where username in ('$GRANT_PREMIUM', '$DELETE_PREMIUM')
    or lower(username) like 'racelock\_%';
