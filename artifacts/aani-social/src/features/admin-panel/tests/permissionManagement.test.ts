@@ -93,7 +93,7 @@ function actor(overrides: Partial<AdminActor>): AdminActor {
 
 test('أقسام الصلاحيات تغطي الكتالوج كاملاً بلا تكرار ولا صلاحية مخفية', () => {
   assert.equal(ROLE_PERMISSION_GROUPS.length, 9);
-  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 3);
+  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 4);
   assert.deepEqual(
     PERMISSION_SECTIONS.map((section) => section.id),
     [
@@ -101,6 +101,7 @@ test('أقسام الصلاحيات تغطي الكتالوج كاملاً بل�
       'delegation',
       'treasury',
       'gifts',
+      'profile-visitors',
     ],
   );
   const sectionIds = PERMISSION_SECTIONS.map((section) => section.id);
@@ -110,6 +111,11 @@ test('أقسام الصلاحيات تغطي الكتالوج كاملاً بل�
   assert.ok(giftsSection, 'قسم gifts مفقود');
   assert.deepEqual(giftsSection?.permissions, ['admin.gifts.grant'], 'قسم gifts لا يغطي admin.gifts.grant');
   assert.equal(sectionDelegable(giftsSection!), true, 'قسم gifts يجب أن يكون قابلاً للتفويض');
+
+  const visitorsSection = PERMISSION_SECTIONS.find((section) => section.id === 'profile-visitors');
+  assert.ok(visitorsSection, 'قسم profile-visitors مفقود');
+  assert.deepEqual(visitorsSection?.permissions, ['profile.visitors.read'], 'قسم profile-visitors لا يغطي profile.visitors.read');
+  assert.equal(sectionDelegable(visitorsSection!), true, 'قسم profile-visitors يجب أن يكون قابلاً للمنح');
 
   const seen = new Set<string>();
   for (const section of PERMISSION_SECTIONS) {
