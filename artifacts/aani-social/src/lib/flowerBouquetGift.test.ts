@@ -141,16 +141,16 @@ test('معاينة الباقة المتحركة في الخانة: شفافة،
 
 test('اختيار «باقة ورد» يعرض 200 نقطة شعبية، و100 عملة أو «مجانية» حسب الصلاحية', () => {
   // الملخص يعرض نقاط الهدية من سجلها (200 للمستلم) واسمها.
-  assert.equal(sheet.includes('{selectedGift.popularity_points} نقطة شعبية للمستلم'), true);
+  assert.equal(sheet.includes("{t('gifts.pointsForRecipient', { count: selectedGift.popularity_points })}"), true);
   assert.equal(sheet.includes('{getGiftDisplayName(selectedGift.name)}'), true);
 
   // السعر من سجل الكتالوج مع العملة الذهبية للمستخدم العادي.
-  assert.match(sheet, /freeGiftAccess \? 'مجانية' : \(<><GoldCoin size=\{12\} \/><span>\{gift\.price\}<\/span><\/>\)/);
+  assert.match(sheet, /freeGiftAccess \? t\('gifts\.free'\) : \(<><GoldCoin size=\{12\} \/><span>\{gift\.price\}<\/span><\/>\)/);
   // صاحب صلاحية الهدايا المجانية يرى «مجانية» دون تغيير قواعد الصلاحيات.
   assert.equal(sheet.includes("supabase.rpc('aani_can_send_gifts_free')"), true);
   assert.equal(sheet.includes('setFreeGiftAccess(false)'), true);
   assert.equal(sheet.includes('const unaffordable = freeGiftAccess ? false : gift.price > balance;'), true);
-  assert.match(sheet, /freeGiftAccess \? 'مجانية' : \(<>السعر \{selectedGift\.price\}<GoldCoin size=\{13\} \/><\/>\)/);
+  assert.match(sheet, /freeGiftAccess \? t\('gifts\.free'\) : \(<>\{t\('gifts\.price'\)\} \{selectedGift\.price\}<GoldCoin size=\{13\} \/><\/>\)/);
 
   // الاختيار/إلغاء الاختيار وملخص الهدية وزر الإرسال ومسار الإرسال الحالي كما هي.
   assert.equal(sheet.includes('setSelectedGift(prev => (prev?.id === gift.id ? null : gift));'), true);

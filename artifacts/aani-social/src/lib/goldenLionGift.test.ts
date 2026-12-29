@@ -172,10 +172,10 @@ test('GiftVisual يوحّد اختيار الرسم بين القائمة وال
   assert.equal(sheet.includes('const next = await fetchReceivedGifts({ userId, page: page + 1 });'), true);
   assert.equal(sheet.includes("setItems(prev => [...prev, ...next.items]);"), true);
   // معلومات صف السجل باقية: المرسل، الاسم والنقاط، التاريخ، وزر التحميل.
-  assert.equal(sheet.includes("{sender ? displayName(sender) : 'مُرسل'}"), true);
-  assert.equal(sheet.includes('{gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : \'هدية\'}'), true);
+  assert.equal(sheet.includes("{sender ? displayName(sender) : t('gifts.sender')}"), true);
+  assert.equal(sheet.includes("{gift ? `${getGiftDisplayName(gift.name)} · ${t('gifts.pointsLabel', { count: gift.popularity_points })}` : t('gifts.gift')}"), true);
   assert.equal(sheet.includes('{formatDate(item.created_at)}'), true);
-  assert.equal(sheet.includes("{loadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد'}"), true);
+  assert.equal(sheet.includes("{loadingMore ? t('common.loading') : t('gifts.loadMore')}"), true);
   // نافذة السجل العامة وخلفيتها باقيتان.
   assert.equal(sheet.includes('bg-[#121214] overflow-hidden flex flex-col shadow-2xl'), true);
 });

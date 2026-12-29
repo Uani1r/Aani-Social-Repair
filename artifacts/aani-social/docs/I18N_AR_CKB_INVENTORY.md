@@ -24,7 +24,7 @@
 - مفاتيح غير مستخدمة في الكود: 177
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4997 (عربية: 4990، إنجليزية/أخرى: 2)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 5001 (عربية: 4994، إنجليزية/أخرى: 2)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
@@ -76,7 +76,7 @@
 | [components/ProfileHighlightsManager.tsx](../src/components/ProfileHighlightsManager.tsx) | profile | 137 | لا |
 | [pages/AdminSandbox.tsx](../src/pages/AdminSandbox.tsx) | admin | 127 | لا |
 | [features/admin-panel/components/console/AccountsSection.tsx](../src/features/admin-panel/components/console/AccountsSection.tsx) | admin | 118 | لا |
-| [features/admin-panel/console/format.ts](../src/features/admin-panel/console/format.ts) | admin | 116 | لا |
+| [features/admin-panel/console/format.ts](../src/features/admin-panel/console/format.ts) | admin | 118 | لا |
 | [modules/notification-diagnostics/diagnostics.causes.ts](../src/modules/notification-diagnostics/diagnostics.causes.ts) | notifications | 97 | لا |
 | [modules/notification-diagnostics/diagnostics.collector.ts](../src/modules/notification-diagnostics/diagnostics.collector.ts) | notifications | 93 | لا |
 | [features/admin-panel/components/console/ReportsSection.tsx](../src/features/admin-panel/components/console/ReportsSection.tsx) | admin | 82 | لا |
@@ -100,9 +100,9 @@
 | [components/ChatMediaPicker.tsx](../src/components/ChatMediaPicker.tsx) | messages | 45 | لا |
 | [components/ChatVideoRecorder.tsx](../src/components/ChatVideoRecorder.tsx) | messages | 44 | لا |
 | [lib/storyFilters.ts](../src/lib/storyFilters.ts) | common | 44 | لا |
+| [features/admin-panel/permissions/catalog.ts](../src/features/admin-panel/permissions/catalog.ts) | admin | 42 | لا |
 | [features/qi-payments/components/QiPurchasesScreen.tsx](../src/features/qi-payments/components/QiPurchasesScreen.tsx) | payments | 41 | لا |
 | [features/admin-panel/components/console/SoundLibrarySection.tsx](../src/features/admin-panel/components/console/SoundLibrarySection.tsx) | admin | 40 | لا |
-| [features/admin-panel/permissions/catalog.ts](../src/features/admin-panel/permissions/catalog.ts) | admin | 40 | لا |
 | [features/admin-panel/services/console.ts](../src/features/admin-panel/services/console.ts) | admin | 40 | لا |
 | [features/admin-panel/components/console/DiagnosticsSection.tsx](../src/features/admin-panel/components/console/DiagnosticsSection.tsx) | admin | 39 | لا |
 | [components/story/StoryErrorDiagnosticPanel.tsx](../src/components/story/StoryErrorDiagnosticPanel.tsx) | stories | 38 | لا |
@@ -350,7 +350,7 @@
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>4997 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>5001 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
@@ -841,16 +841,16 @@
 | components/ImagePreviewModal.jsx | 856 | إضافة | common | JSX | الملف غير محوَّل |
 | components/ImagePreviewModal.jsx | 866 | جارٍ تحديد الموقع... | common | literal عربي | الملف غير محوَّل |
 | components/ImagePreviewModal.jsx | 866 | استخدم موقعي الحالي | common | literal عربي | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 28 | مستخدم | common | literal عربي | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 153 | مستخدم | common | literal عربي | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 189 | الإعجابات | common | سمة JSX | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 202 | الإعجابات | common | سمة JSX | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 242 | إغلاق الإعجابات | common | سمة JSX | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 246 | الإعجابات | common | JSX | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 254 | تعذر تحميل قائمة الإعجابات. | common | JSX | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 266 | الملف الشخصي لـ ${…} | common | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/LikesListSheet.tsx | 291 | اسم المستخدم غير متاح | common | literal عربي | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 29 | مستخدم | common | literal عربي | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 154 | مستخدم | common | literal عربي | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 190 | الإعجابات | common | سمة JSX | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 203 | الإعجابات | common | سمة JSX | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 243 | إغلاق الإعجابات | common | سمة JSX | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 247 | الإعجابات | common | JSX | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 255 | تعذر تحميل قائمة الإعجابات. | common | JSX | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 267 | الملف الشخصي لـ ${…} | common | سمة JSX (ديناميكي) | الملف غير محوَّل |
 | components/LikesListSheet.tsx | 296 | اسم المستخدم غير متاح | common | literal عربي | الملف غير محوَّل |
+| components/LikesListSheet.tsx | 301 | اسم المستخدم غير متاح | common | literal عربي | الملف غير محوَّل |
 | components/MediaDiagnosticAlert.tsx | 160 | تشخيص الوسائط | common | JSX | الملف غير محوَّل |
 | components/MediaDiagnosticAlert.tsx | 165 | المرحلة: [ | common | JSX | الملف غير محوَّل |
 | components/MediaDiagnosticAlert.tsx | 167 | ختم البناء: | common | JSX | الملف غير محوَّل |
@@ -2765,32 +2765,34 @@
 | features/admin-panel/console/format.ts | 295 | بدون اسم مستخدم | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/console/format.ts | 309 | بدون اسم | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/console/format.ts | 311 | حساب مسجّل بلا ملف شخصي | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 352 | الحسابات والمستخدمون | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 353 | عرض الحسابات وبياناتها المسموحة. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 358 | التعطيل والطعون | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 359 | تعطيل الحسابات وإعادة تفعيلها وحسم الطعون. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 364 | إدارة المحتوى | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 365 | إشراف المحتوى المخالف. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 370 | التوصية والترويج | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 371 | توصية المنشورات وترويجها بمدة محددة. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 376 | مراجعة البلاغات | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 377 | مراجعة البلاغات وحسمها. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 382 | بلاغات المشاكل | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 383 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 388 | مراجعة الرسائل | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 389 | مراجعة بلاغات الرسائل: بلاغ حقيقي وسبب مسجّل وسياق 25 رسالة فقط. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 394 | سجلات التدقيق | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 395 | قراءة سجل التدقيق الإداري. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 400 | فحص النظام والإشعارات | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 401 | مراقبة الإشعارات وتشخيص النظام، وتشغيل الإعلانات العادية وحدود إدارتها. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 429 | إدارة الأدوار والصلاحيات | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 431 | منح الصلاحيات الفردية وسحبها على الحسابات المسجّلة؛ محصورة في الحساب الإداري المعتمد ولا تُمنح لغيره. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 437 | الخزينة والمالية | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 439 | صلاحيات مالية محصورة في الحساب المالي المعتمد؛ تُعرض كاملة في القائمة ولا تُمنح من اللوحة. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 451 | منح الهدايا | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 452 | السماح للحساب بإرسال الهدايا مجاناً دون خصم العملات أو مشاهدة الإعلانات. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 466 | منح الأنيميشن | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/console/format.ts | 468 | تشغيل حركة الدخول السينمائية في الملف الشخصي لهذا الحساب أو سحبها منه. استحقاق مستقل لا يمنح أي صلاحية إدارية. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 354 | الحسابات والمستخدمون | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 355 | عرض الحسابات وبياناتها المسموحة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 360 | التعطيل والطعون | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 361 | تعطيل الحسابات وإعادة تفعيلها وحسم الطعون. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 366 | إدارة المحتوى | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 367 | إشراف المحتوى المخالف. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 372 | التوصية والترويج | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 373 | توصية المنشورات وترويجها بمدة محددة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 378 | مراجعة البلاغات | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 379 | مراجعة البلاغات وحسمها. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 384 | بلاغات المشاكل | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 385 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 390 | مراجعة الرسائل | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 391 | مراجعة بلاغات الرسائل: بلاغ حقيقي وسبب مسجّل وسياق 25 رسالة فقط. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 396 | سجلات التدقيق | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 397 | قراءة سجل التدقيق الإداري. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 402 | فحص النظام والإشعارات | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 403 | مراقبة الإشعارات وتشخيص النظام، وتشغيل الإعلانات العادية وحدود إدارتها. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 431 | إدارة الأدوار والصلاحيات | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 433 | منح الصلاحيات الفردية وسحبها على الحسابات المسجّلة؛ محصورة في الحساب الإداري المعتمد ولا تُمنح لغيره. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 439 | الخزينة والمالية | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 441 | صلاحيات مالية محصورة في الحساب المالي المعتمد؛ تُعرض كاملة في القائمة ولا تُمنح من اللوحة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 453 | منح الهدايا | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 454 | السماح للحساب بإرسال الهدايا مجاناً دون خصم العملات أو مشاهدة الإعلانات. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 460 | زوار الملف | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 461 | إتاحة شاشة «زوار الملف» لصاحب الحساب ليرى من زار ملفه الشخصي. مستقلة ولا تمنح أي صلاحية إدارية أو وصولاً للوحة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 475 | منح الأنيميشن | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/console/format.ts | 477 | تشغيل حركة الدخول السينمائية في الملف الشخصي لهذا الحساب أو سحبها منه. استحقاق مستقل لا يمنح أي صلاحية إدارية. | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/console/menu.ts | 26 | تعطيل الحساب | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/console/menu.ts | 32 | توثيق الحساب | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/console/menu.ts | 38 | عرض بيانات المستخدم | admin | literal عربي | الملف غير محوَّل |
@@ -2821,46 +2823,48 @@
 | features/admin-panel/console/sections.ts | 50 | الرقم التأسيسي | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/console/sections.ts | 51 | اليوزرات | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/hooks/useMySuspension.ts | 69 | تعذّر التحقق من حالة التعطيل | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 69 | قراءة الأرصدة | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 69 | الاطلاع على أرصدة المستخدمين والخزينة. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 70 | قراءة المدفوعات | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 70 | الاطلاع على المدفوعات وأعلى الحزم. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 71 | التحويلات المالية | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 71 | تنفيذ التحويلات المالية وعمليات الخزينة. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 72 | طلبات السحب | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 72 | مراجعة واعتماد طلبات السحب. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 73 | السجلات المالية | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 73 | الاطلاع على السجلات المالية والتدقيق المالي. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 75 | إدارة الحسابات والمستخدمين | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 75 | عرض وإدارة الحسابات والمستخدمين. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 76 | التعطيل والحذف والطعون | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 76 | تعطيل الحسابات مؤقتاً/ دائماً ومراجعة الطعون. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 77 | الحذف النهائي الآمن | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 77 | حذف الحسابات وفق سياسة احتفاظ آمنة. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 78 | إدارة المحتوى | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 78 | إدارة المنشورات والقصص والتعليقات وحذف المخالف. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 79 | توصية المنشورات وترويجها | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 79 | توصية المنشورات وترويجها وترتيب أولويتها. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 80 | البلاغات والمراجعة القانونية | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 80 | مراجعة البلاغات الرسمية وحلّها. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 81 | قراءة بلاغات المشاكل | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 81 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 82 | مراجعة الرسائل المصرح بها | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 82 | الاطلاع على الرسائل فقط بمرجع قانوني/بلاغ موثّق. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 83 | إدارة الأدوار والصلاحيات | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 83 | منح/سحب صلاحيات مفوّضة مضبوطة. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 84 | أدوات فحص النظام والإشعارات | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 84 | مراقبة الإشعارات وتشخيص النظام. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 85 | إدارة الإعلانات | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 85 | تشغيل/إيقاف الإعلانات العادية وحدودها لكل موضع (لا علاقة لها بالمكافأة). | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 86 | سجلات التدقيق | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 86 | الاطلاع على سجل التدقيق الإداري. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 87 | منح الهدايا مجاناً | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 87 | إرسال الهدايا ونقاط الشعبية دون خصم العملات أو مشاهدة إعلانات المكافآت. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 174 | التفويض محصور في الحسابات الإدارية فقط. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 177 | هذه الصلاحية غير قابلة للتفويض (مالية أو إدارة أدوار). | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 182 | لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية. | admin | literal عربي | الملف غير محوَّل |
-| features/admin-panel/permissions/catalog.ts | 190 | المفوّض لا يملك هذه الصلاحية ليمنحها. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 71 | قراءة الأرصدة | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 71 | الاطلاع على أرصدة المستخدمين والخزينة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 72 | قراءة المدفوعات | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 72 | الاطلاع على المدفوعات وأعلى الحزم. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 73 | التحويلات المالية | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 73 | تنفيذ التحويلات المالية وعمليات الخزينة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 74 | طلبات السحب | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 74 | مراجعة واعتماد طلبات السحب. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 75 | السجلات المالية | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 75 | الاطلاع على السجلات المالية والتدقيق المالي. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 77 | إدارة الحسابات والمستخدمين | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 77 | عرض وإدارة الحسابات والمستخدمين. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 78 | التعطيل والحذف والطعون | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 78 | تعطيل الحسابات مؤقتاً/ دائماً ومراجعة الطعون. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 79 | الحذف النهائي الآمن | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 79 | حذف الحسابات وفق سياسة احتفاظ آمنة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 80 | إدارة المحتوى | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 80 | إدارة المنشورات والقصص والتعليقات وحذف المخالف. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 81 | توصية المنشورات وترويجها | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 81 | توصية المنشورات وترويجها وترتيب أولويتها. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 82 | البلاغات والمراجعة القانونية | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 82 | مراجعة البلاغات الرسمية وحلّها. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 83 | قراءة بلاغات المشاكل | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 83 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 84 | مراجعة الرسائل المصرح بها | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 84 | الاطلاع على الرسائل فقط بمرجع قانوني/بلاغ موثّق. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 85 | إدارة الأدوار والصلاحيات | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 85 | منح/سحب صلاحيات مفوّضة مضبوطة. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 86 | أدوات فحص النظام والإشعارات | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 86 | مراقبة الإشعارات وتشخيص النظام. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 87 | إدارة الإعلانات | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 87 | تشغيل/إيقاف الإعلانات العادية وحدودها لكل موضع (لا علاقة لها بالمكافأة). | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 88 | سجلات التدقيق | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 88 | الاطلاع على سجل التدقيق الإداري. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 89 | منح الهدايا مجاناً | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 89 | إرسال الهدايا ونقاط الشعبية دون خصم العملات أو مشاهدة إعلانات المكافآت. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 91 | زوار الملف | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 91 | إتاحة شاشة «زوار الملف» لصاحب الحساب ليرى من زار ملفه الشخصي. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 179 | التفويض محصور في الحسابات الإدارية فقط. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 182 | هذه الصلاحية غير قابلة للتفويض (مالية أو إدارة أدوار). | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 187 | لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية. | admin | literal عربي | الملف غير محوَّل |
+| features/admin-panel/permissions/catalog.ts | 196 | المفوّض لا يملك هذه الصلاحية ليمنحها. | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/services/appealAttachments.ts | 62 | الجلسة غير متاحة؛ لم يُرفع الملف. | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/services/appealAttachments.ts | 68 | عميل التخزين غير متاح؛ لم يُرفع الملف. | admin | literal عربي | الملف غير محوَّل |
 | features/admin-panel/services/appealAttachments.ts | 75 | تعذّر رفع الملف. | admin | literal عربي | الملف غير محوَّل |
