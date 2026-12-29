@@ -21,6 +21,7 @@ import { SignedImage } from './SignedMedia';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import { cleanUsername, displayName } from '../lib/types';
 import { IDENTITY_BADGE_GAP_PX } from '../lib/textLayout';
+import { t as translate, useTranslation } from '@/i18n';
 
 interface CommentItemProps {
   comment: CommentWithDetails;
@@ -57,40 +58,40 @@ type FlatReply = {
 
 const formatRelativeTime = (value: string): string => {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'الآن';
+  if (Number.isNaN(date.getTime())) return translate('comments.timeNow');
 
   const diffMs = Math.max(0, Date.now() - date.getTime());
   const minutes = Math.floor(diffMs / 60000);
-  if (minutes === 0) return 'الآن';
-  if (minutes === 1) return 'منذ دقيقة';
-  if (minutes === 2) return 'منذ دقيقتين';
-  if (minutes < 11) return `منذ ${minutes} دقائق`;
-  if (minutes < 60) return `منذ ${minutes} دقيقة`;
+  if (minutes === 0) return translate('comments.timeNow');
+  if (minutes === 1) return translate('comments.timeMinuteAgo');
+  if (minutes === 2) return translate('comments.timeTwoMinutesAgo');
+  if (minutes < 11) return translate('comments.timeMinutesAgo', { count: minutes });
+  if (minutes < 60) return translate('comments.timeMinuteCountAgo', { count: minutes });
 
   const hours = Math.floor(minutes / 60);
-  if (hours === 1) return 'منذ ساعة';
-  if (hours === 2) return 'منذ ساعتين';
-  if (hours < 11) return `منذ ${hours} ساعات`;
-  if (hours < 24) return `منذ ${hours} ساعة`;
+  if (hours === 1) return translate('comments.timeHourAgo');
+  if (hours === 2) return translate('comments.timeTwoHoursAgo');
+  if (hours < 11) return translate('comments.timeHoursAgo', { count: hours });
+  if (hours < 24) return translate('comments.timeHourCountAgo', { count: hours });
 
   const days = Math.floor(hours / 24);
-  if (days === 1) return 'منذ يوم';
-  if (days === 2) return 'منذ يومين';
-  if (days < 11) return `منذ ${days} أيام`;
-  if (days < 30) return `منذ ${days} يوم`;
+  if (days === 1) return translate('comments.timeDayAgo');
+  if (days === 2) return translate('comments.timeTwoDaysAgo');
+  if (days < 11) return translate('comments.timeDaysAgo', { count: days });
+  if (days < 30) return translate('comments.timeDayCountAgo', { count: days });
 
   const months = Math.floor(days / 30);
-  if (months === 1) return 'منذ شهر';
-  if (months === 2) return 'منذ شهرين';
-  if (months < 11) return `منذ ${months} أشهر`;
-  return `منذ ${months} شهر`;
+  if (months === 1) return translate('comments.timeMonthAgo');
+  if (months === 2) return translate('comments.timeTwoMonthsAgo');
+  if (months < 11) return translate('comments.timeMonthsAgo', { count: months });
+  return translate('comments.timeMonthCountAgo', { count: months });
 };
 
 const formatRepliesLabel = (count: number): string => {
-  if (count === 1) return 'عرض ردّ واحد';
-  if (count === 2) return 'عرض ردّين';
-  if (count <= 10) return `عرض ${count} ردود`;
-  return `عرض ${count} ردًّا`;
+  if (count === 1) return translate('comments.showOneReply');
+  if (count === 2) return translate('comments.showTwoReplies');
+  if (count <= 10) return translate('comments.showRepliesMany', { count });
+  return translate('comments.showRepliesFew', { count });
 };
 
 const mentionLabel = (comment?: CommentWithDetails): string | undefined => {
@@ -138,6 +139,8 @@ export const CommentItem: React.FC<CommentItemProps> = ({
   storyOwners = new Set<string>(),
   highlightCommentId,
 }) => {
+  const { t, language } = useTranslation();
+  const direction = language === 'en' ? 'ltr' : 'rtl';
   const flatReplies = flattenReplies(comment.replies ?? []);
   const shouldShowHighlightedReply = Boolean(highlightCommentId && flatReplies.some(reply => reply.comment.id === highlightCommentId));
   const [showReplies, setShowReplies] = useState(shouldShowHighlightedReply);
@@ -183,7 +186,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
       id={`comment-${comment.id}`}
       className="comment-item relative"
     >
-      <div className="comment-row relative flex py-2" dir="rtl">
+      <div className="comment-row relative flex py-2" dir={direction}>
         <div className="comment-avatar-wrap shrink-0">
           <ProfileAvatar
             src={author?.avatar_url}
@@ -214,7 +217,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                       type="button"
                       onClick={() => setShowMenu((visible) => !visible)}
                       className="comment-options-button rounded-full transition hover:bg-zinc-800"
-                      aria-label="خيارات التعليق"
+                      aria-label={t('comments.optionsAria')}
                       aria-expanded={showMenu}
                       disabled={isActionPending}
                     >
@@ -233,7 +236,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                               }}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800"
                             >
-                              <Pencil size={14} /> تعديل التعليق
+                              <Pencil size={14} /> {t('comments.edit')}
                             </button>
                             <button
                               type="button"
@@ -241,14 +244,14 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                               onClick={() => selectAction(() => onDelete(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-red-300 hover:bg-zinc-800 disabled:opacity-50"
                             >
-                              <Trash2 size={14} /> حذف التعليق
+                              <Trash2 size={14} /> {t('comments.delete')}
                             </button>
                             <button
                               type="button"
                               onClick={() => selectAction(() => onCopy(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800"
                             >
-                              <Copy size={14} /> نسخ التعليق
+                              <Copy size={14} /> {t('comments.copy')}
                             </button>
                           </>
                         ) : canModerate ? (
@@ -259,7 +262,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                               onClick={() => selectAction(() => onTogglePin(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
                             >
-                              <Pin size={14} /> {comment.is_pinned ? 'إلغاء تثبيت التعليق' : 'تثبيت التعليق'}
+                              <Pin size={14} /> {comment.is_pinned ? t('comments.unpin') : t('comments.pin')}
                             </button>
                             <button
                               type="button"
@@ -267,28 +270,28 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                               onClick={() => selectAction(() => onDelete(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-red-300 hover:bg-zinc-800 disabled:opacity-50"
                             >
-                              <Trash2 size={14} /> حذف التعليق
+                              <Trash2 size={14} /> {t('comments.delete')}
                             </button>
                             <button
                               type="button"
                               onClick={() => selectAction(() => onReport(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800"
                             >
-                              <Flag size={14} /> إبلاغ عن التعليق
+                              <Flag size={14} /> {t('comments.report')}
                             </button>
                             <button
                               type="button"
                               onClick={() => selectAction(() => onCopy(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800"
                             >
-                              <Copy size={14} /> نسخ التعليق
+                              <Copy size={14} /> {t('comments.copy')}
                             </button>
                             <button
                               type="button"
                               onClick={() => selectAction(() => onBlock(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-amber-300 hover:bg-zinc-800"
                             >
-                              <Ban size={14} /> حظر الكاتب
+                              <Ban size={14} /> {t('comments.blockAuthor')}
                             </button>
                             <button
                               type="button"
@@ -296,7 +299,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                               onClick={() => selectAction(() => onToggleRestriction(comment.user_id, !isAuthorRestricted))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
                             >
-                              <ShieldCheck size={14} /> {isAuthorRestricted ? 'إلغاء تقييد الكاتب' : 'تقييد الكاتب'}
+                              <ShieldCheck size={14} />                               {isAuthorRestricted ? t('comments.unrestrictAuthor') : t('comments.restrictAuthor')}
                             </button>
                           </>
                         ) : (
@@ -306,7 +309,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                               onClick={() => selectAction(() => onCopy(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800"
                             >
-                              <Copy size={14} /> نسخ التعليق
+                              <Copy size={14} /> {t('comments.copy')}
                             </button>
                             {!isOwnComment && (
                               <button
@@ -314,7 +317,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                                 onClick={() => selectAction(() => onReport(comment))}
                                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800"
                               >
-                                <Flag size={14} /> إبلاغ عن التعليق
+                                <Flag size={14} /> {t('comments.report')}
                               </button>
                             )}
                             <button
@@ -323,7 +326,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                               onClick={() => selectAction(() => onHide(comment))}
                               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-right text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50"
                             >
-                              <EyeOff size={14} /> إخفاء من قائمتي
+                              <EyeOff size={14} /> {t('comments.hideFromList')}
                             </button>
                           </>
                         )}
@@ -334,8 +337,8 @@ export const CommentItem: React.FC<CommentItemProps> = ({
               </div>
             </div>
             {comment.is_pinned && (
-              <span className="comment-pinned-badge" aria-label="تعليق مثبت">
-                <Pin size={12} /> مثبت
+              <span className="comment-pinned-badge" aria-label={t('comments.pinned')}>
+                <Pin size={12} /> {t('comments.pinnedShort')}
               </span>
             )}
           </div>
@@ -349,8 +352,8 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                     onChange={event => setEditContent(event.target.value)}
                     maxLength={2000}
                     rows={3}
-                    dir="rtl"
-                    aria-label="تعديل التعليق"
+                    dir={direction}
+                    aria-label={t('comments.edit')}
                     className="w-full resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-right text-sm text-zinc-100 outline-none focus:border-pink-500"
                   />
                   <div className="flex justify-start gap-2">
@@ -360,7 +363,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                       disabled={savingEdit || !!pendingEditIds[comment.id]}
                       className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800 disabled:opacity-50"
                     >
-                      إلغاء
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="button"
@@ -368,14 +371,14 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                       disabled={savingEdit || !!pendingEditIds[comment.id] || (!editContent.trim() && !comment.image_url)}
                       className="rounded-lg bg-pink-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-pink-500 disabled:opacity-50"
                     >
-                      {savingEdit || pendingEditIds[comment.id] ? 'جارٍ الحفظ…' : 'حفظ التعديل'}
+                      {savingEdit || pendingEditIds[comment.id] ? t('comments.saving') : t('comments.saveEdit')}
                     </button>
                   </div>
                 </div>
               ) : (
                 <div
                   className="comments-text-bubble whitespace-pre-wrap break-words text-right font-normal"
-                  dir="rtl"
+                  dir={direction}
                   style={{ unicodeBidi: 'isolate' }}
                 >
                   {isReply && replyTo && (
@@ -386,13 +389,13 @@ export const CommentItem: React.FC<CommentItemProps> = ({
               )}
             </div>
 
-            <div className="comment-reactions" dir="rtl">
+            <div className="comment-reactions" dir={direction}>
               <button
                 type="button"
                 onClick={() => void onToggleLike(comment.id, !!comment.is_liked)}
                 aria-pressed={!!comment.is_liked}
                 className={`comment-reaction-button ${comment.is_liked ? 'is-liked' : ''}`}
-                aria-label={`إعجاب، ${comment.likes_count ?? 0}`}
+                aria-label={t('comments.likeAria', { count: comment.likes_count ?? 0 })}
               >
                 <Heart
                   size={16}
@@ -407,7 +410,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                 onClick={() => void onToggleDislike(comment.id, !!comment.is_disliked)}
                 aria-pressed={!!comment.is_disliked}
                 className={`comment-reaction-button ${comment.is_disliked ? 'is-disliked' : ''}`}
-                aria-label={`عدم إعجاب، ${comment.dislikes_count ?? 0}`}
+                aria-label={t('comments.dislikeAria', { count: comment.dislikes_count ?? 0 })}
               >
                 <ThumbsDown size={16} strokeWidth={1.8} />
                 <span>{comment.dislikes_count ?? 0}</span>
@@ -423,7 +426,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
             >
               <SignedImage
                 src={comment.image_url}
-                alt="مرفق التعليق"
+                alt={t('comments.attachmentAria')}
                 className="max-h-64 w-full object-cover transition hover:scale-[1.01]"
               />
             </button>
@@ -434,10 +437,10 @@ export const CommentItem: React.FC<CommentItemProps> = ({
               type="button"
               onClick={() => onReply(comment)}
               className="comment-reply-button"
-              aria-label={`الرد${replyCount ? `، ${replyCount} ردود` : ''}`}
+              aria-label={replyCount ? t('comments.replyAriaWithCount', { count: replyCount }) : t('comments.replyAria')}
             >
               <Reply size={14} style={{ transform: 'scaleX(-1)' }} />
-              <span>رد</span>
+              <span>{t('comments.reply')}</span>
               {replyCount > 0 && <span>{replyCount}</span>}
             </button>
 
@@ -450,7 +453,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                   aria-expanded={showReplies}
                 >
                   <span className="comment-thread-divider" aria-hidden="true" />
-                  <span>{showReplies ? 'إخفاء الردود' : formatRepliesLabel(replyCount)}</span>
+                  <span>{showReplies ? t('comments.hideReplies') : formatRepliesLabel(replyCount)}</span>
                 </button>
               </div>
             )}
@@ -501,14 +504,14 @@ export const CommentItem: React.FC<CommentItemProps> = ({
               type="button"
               onClick={() => setExpandedImage(null)}
               className="absolute right-3 top-3 z-10 rounded-full bg-black/70 p-2 text-white"
-              aria-label="إغلاق الصورة"
+              aria-label={t('comments.closeImage')}
             >
               <X size={16} />
             </button>
 
             <SignedImage
               src={expandedImage}
-              alt="صورة مكبرة"
+              alt={t('comments.enlargedImage')}
               className="max-h-[80vh] max-w-full rounded-xl object-contain"
             />
           </div>

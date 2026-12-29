@@ -23,16 +23,16 @@
 ## 2. أرقام الجرد الحالية
 
 - ملفات المصدر المفحوصة: 544
-- الملفات المحوَّلة إلى مفاتيح i18n: 14
-- مفاتيح i18n مستخدمة في الكود: 202 (موضع استدعاء: 219)
-- نصوص عربية ثابتة ما زالت في المصدر: 5292
+- الملفات المحوَّلة إلى مفاتيح i18n: 19
+- مفاتيح i18n مستخدمة في الكود: 372 (موضع استدعاء: 423)
+- نصوص عربية ثابتة ما زالت في المصدر: 5103
 
 ### أسباب الاستثناء (لا تُترجم)
 
 | السبب | العدد | التوضيح |
 |---|---|---|
-| تعليق | 11630 | تعليق في الكود لا يراه المستخدم |
-| سجل تقني (console) | 353 | نص تشخيصي في السجلات لا يظهر للمستخدم |
+| تعليق | 11618 | تعليق في الكود لا يراه المستخدم |
+| سجل تقني (console) | 351 | نص تشخيصي في السجلات لا يظهر للمستخدم |
 | قالب بريد/رابط | 3 | نص بريد يبقى عربياً لأنه يُرسل إلى فريق الدعم |
 
 ## 3. الملفات المحوَّلة إلى i18n
@@ -41,8 +41,13 @@
 |---|---|---|
 | [App.tsx](../src/App.tsx) | 6 | 9 |
 | [components/auth/ProfileFormFields.tsx](../src/components/auth/ProfileFormFields.tsx) | 18 | 0 |
+| [components/CommentItem.tsx](../src/components/CommentItem.tsx) | 30 | 0 |
+| [components/FeedPostCard.tsx](../src/components/FeedPostCard.tsx) | 40 | 11 |
 | [components/NotificationsModal.tsx](../src/components/NotificationsModal.tsx) | 16 | 9 |
+| [components/PopularityGiftsSheet.tsx](../src/components/PopularityGiftsSheet.tsx) | 47 | 23 |
 | [components/ProfileSettingsPreferences.tsx](../src/components/ProfileSettingsPreferences.tsx) | 46 | 3 |
+| [components/ReelSlide.tsx](../src/components/ReelSlide.tsx) | 44 | 5 |
+| [components/SettingsModal.tsx](../src/components/SettingsModal.tsx) | 43 | 0 |
 | [components/shell/ShellBottomNav.tsx](../src/components/shell/ShellBottomNav.tsx) | 5 | 0 |
 | [i18n/index.ts](../src/i18n/index.ts) | 0 | 0 |
 | [main.tsx](../src/main.tsx) | 0 | 0 |
@@ -62,16 +67,15 @@
 | [pages/ProfilePage.tsx](../src/pages/ProfilePage.tsx) | profile | 252 | نعم (جزئياً) |
 | [features/admin-panel/components/console/AccountsSection.tsx](../src/features/admin-panel/components/console/AccountsSection.tsx) | admin | 124 | لا |
 | [components/ProfileHighlightsManager.tsx](../src/components/ProfileHighlightsManager.tsx) | profile | 119 | لا |
-| [features/admin-panel/console/format.ts](../src/features/admin-panel/console/format.ts) | admin | 118 | لا |
+| [features/admin-panel/console/format.ts](../src/features/admin-panel/console/format.ts) | admin | 116 | لا |
 | [components/CallManager.tsx](../src/components/CallManager.tsx) | calls | 108 | لا |
 | [components/shell/Shell.tsx](../src/components/shell/Shell.tsx) | common | 96 | لا |
 | [modules/notification-diagnostics/diagnostics.causes.ts](../src/modules/notification-diagnostics/diagnostics.causes.ts) | notifications | 94 | لا |
 | [modules/notification-diagnostics/diagnostics.collector.ts](../src/modules/notification-diagnostics/diagnostics.collector.ts) | notifications | 93 | لا |
 | [features/admin-panel/components/console/ReportsSection.tsx](../src/features/admin-panel/components/console/ReportsSection.tsx) | admin | 82 | لا |
-| [components/CommentsDrawer.tsx](../src/components/CommentsDrawer.tsx) | comments | 70 | لا |
+| [components/CommentsDrawer.tsx](../src/components/CommentsDrawer.tsx) | comments | 69 | لا |
 | [modules/notification-diagnostics/diagnostics.push.ts](../src/modules/notification-diagnostics/diagnostics.push.ts) | notifications | 68 | لا |
 | [components/ChatStickerPanel.tsx](../src/components/ChatStickerPanel.tsx) | messages | 67 | لا |
-| [components/PopularityGiftsSheet.tsx](../src/components/PopularityGiftsSheet.tsx) | common | 64 | لا |
 | [lib/mediaDiagnostics.ts](../src/lib/mediaDiagnostics.ts) | common | 64 | لا |
 | [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | common | 60 | لا |
 | [components/ImagePreviewModal.jsx](../src/components/ImagePreviewModal.jsx) | common | 60 | لا |
@@ -83,15 +87,12 @@
 | [modules/notification-diagnostics/diagnostics.config.ts](../src/modules/notification-diagnostics/diagnostics.config.ts) | notifications | 48 | لا |
 | [components/ChatMediaPicker.tsx](../src/components/ChatMediaPicker.tsx) | messages | 47 | لا |
 | [features/admin-panel/components/console/ContentSection.tsx](../src/features/admin-panel/components/console/ContentSection.tsx) | admin | 46 | لا |
-| [components/FeedPostCard.tsx](../src/components/FeedPostCard.tsx) | feed | 45 | لا |
-| [components/ReelSlide.tsx](../src/components/ReelSlide.tsx) | reels | 45 | لا |
 | [components/ChatVideoRecorder.tsx](../src/components/ChatVideoRecorder.tsx) | messages | 44 | لا |
 | [components/stories/useStoryViewerActions.ts](../src/components/stories/useStoryViewerActions.ts) | common | 44 | لا |
 | [lib/storyFilters.ts](../src/lib/storyFilters.ts) | common | 44 | لا |
 | [features/admin-panel/components/console/RolesSection.tsx](../src/features/admin-panel/components/console/RolesSection.tsx) | admin | 42 | لا |
-| [features/admin-panel/permissions/catalog.ts](../src/features/admin-panel/permissions/catalog.ts) | admin | 42 | لا |
-| [components/CommentItem.tsx](../src/components/CommentItem.tsx) | comments | 41 | لا |
 | [lib/pushNotifications.ts](../src/lib/pushNotifications.ts) | common | 41 | لا |
+| [features/admin-panel/permissions/catalog.ts](../src/features/admin-panel/permissions/catalog.ts) | admin | 40 | لا |
 | [features/admin-panel/services/console.ts](../src/features/admin-panel/services/console.ts) | admin | 39 | لا |
 | [lib/publishDiagnostics.ts](../src/lib/publishDiagnostics.ts) | common | 39 | لا |
 | [components/NearbyUsersSheet.tsx](../src/components/NearbyUsersSheet.tsx) | common | 37 | لا |
@@ -107,7 +108,6 @@
 | [features/admin-panel/components/console/ProblemReportsSection.tsx](../src/features/admin-panel/components/console/ProblemReportsSection.tsx) | admin | 30 | لا |
 | [components/account/AccountSettingsPanel.tsx](../src/components/account/AccountSettingsPanel.tsx) | common | 29 | لا |
 | [lib/nearbyLocation.ts](../src/lib/nearbyLocation.ts) | common | 29 | لا |
-| [components/SettingsModal.tsx](../src/components/SettingsModal.tsx) | common | 28 | لا |
 | [components/ProfileStoryArchiveView.tsx](../src/components/ProfileStoryArchiveView.tsx) | profile | 27 | لا |
 | [components/SharedPostPreview.tsx](../src/components/SharedPostPreview.tsx) | common | 27 | لا |
 | [components/StoriesBar.tsx](../src/components/StoriesBar.tsx) | stories | 27 | لا |
@@ -120,6 +120,7 @@
 | [features/admin-panel/components/console/ConsoleShell.tsx](../src/features/admin-panel/components/console/ConsoleShell.tsx) | admin | 24 | لا |
 | [features/core-accounts/roles/definitions.ts](../src/features/core-accounts/roles/definitions.ts) | common | 24 | لا |
 | [lib/sandbox.ts](../src/lib/sandbox.ts) | common | 24 | لا |
+| [components/PopularityGiftsSheet.tsx](../src/components/PopularityGiftsSheet.tsx) | common | 23 | نعم (جزئياً) |
 | [features/admin-panel/services/rpc.ts](../src/features/admin-panel/services/rpc.ts) | admin | 23 | لا |
 | [lib/storyUpload.ts](../src/lib/storyUpload.ts) | common | 23 | لا |
 | [components/stories/useStoryCreationActions.ts](../src/components/stories/useStoryCreationActions.ts) | common | 22 | لا |
@@ -177,6 +178,7 @@
 | [features/admin-panel/components/console/ui.tsx](../src/features/admin-panel/components/console/ui.tsx) | admin | 12 | لا |
 | [components/ChatPhotoEditor.tsx](../src/components/ChatPhotoEditor.tsx) | messages | 11 | لا |
 | [components/ChatVideoMessage.tsx](../src/components/ChatVideoMessage.tsx) | messages | 11 | لا |
+| [components/FeedPostCard.tsx](../src/components/FeedPostCard.tsx) | feed | 11 | نعم (جزئياً) |
 | [components/PasswordRecoverySheet.tsx](../src/components/PasswordRecoverySheet.tsx) | auth | 11 | لا |
 | [components/StoryDmCard.tsx](../src/components/StoryDmCard.tsx) | stories | 11 | لا |
 | [features/admin-panel/components/suspension/SuspensionStatusPage.tsx](../src/features/admin-panel/components/suspension/SuspensionStatusPage.tsx) | admin | 11 | لا |
@@ -242,6 +244,7 @@
 | [components/PostVideoPreview.tsx](../src/components/PostVideoPreview.tsx) | common | 5 | لا |
 | [components/ProfileReelsPlayer.tsx](../src/components/ProfileReelsPlayer.tsx) | profile | 5 | لا |
 | [components/PushNotificationsControl.tsx](../src/components/PushNotificationsControl.tsx) | common | 5 | لا |
+| [components/ReelSlide.tsx](../src/components/ReelSlide.tsx) | reels | 5 | نعم (جزئياً) |
 | [components/ads/StoryAdOverlay.tsx](../src/components/ads/StoryAdOverlay.tsx) | ads | 5 | لا |
 | [components/messages/ConversationComposerGate.tsx](../src/components/messages/ConversationComposerGate.tsx) | messages | 5 | لا |
 | [features/admin-panel/components/suspension/SuspensionPendingPage.tsx](../src/features/admin-panel/components/suspension/SuspensionPendingPage.tsx) | admin | 5 | لا |
@@ -431,7 +434,33 @@
 | `auth.usernameNeedsCaptcha` | pages/AuthPage.tsx |
 | `auth.usernameTaken` | pages/AuthPage.tsx |
 | `auth.wrongCredentials` | pages/AuthPage.tsx |
-| `common.retry` | App.tsx, components/NotificationsModal.tsx, pages/FeedPage.tsx, pages/ReelsPage.tsx, pages/SearchPage.tsx |
+| `comments.attachmentAria` | components/CommentItem.tsx |
+| `comments.blockAuthor` | components/CommentItem.tsx |
+| `comments.closeImage` | components/CommentItem.tsx |
+| `comments.copy` | components/CommentItem.tsx |
+| `comments.delete` | components/CommentItem.tsx |
+| `comments.dislikeAria` | components/CommentItem.tsx |
+| `comments.edit` | components/CommentItem.tsx |
+| `comments.enlargedImage` | components/CommentItem.tsx |
+| `comments.hideFromList` | components/CommentItem.tsx |
+| `comments.hideReplies` | components/CommentItem.tsx |
+| `comments.likeAria` | components/CommentItem.tsx |
+| `comments.optionsAria` | components/CommentItem.tsx |
+| `comments.pin` | components/CommentItem.tsx |
+| `comments.pinned` | components/CommentItem.tsx |
+| `comments.pinnedShort` | components/CommentItem.tsx |
+| `comments.reply` | components/CommentItem.tsx |
+| `comments.replyAria` | components/CommentItem.tsx |
+| `comments.replyAriaWithCount` | components/CommentItem.tsx |
+| `comments.report` | components/CommentItem.tsx |
+| `comments.restrictAuthor` | components/CommentItem.tsx |
+| `comments.saveEdit` | components/CommentItem.tsx |
+| `comments.saving` | components/CommentItem.tsx |
+| `comments.unpin` | components/CommentItem.tsx |
+| `comments.unrestrictAuthor` | components/CommentItem.tsx |
+| `common.cancel` | components/CommentItem.tsx, components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `common.loading` | components/PopularityGiftsSheet.tsx |
+| `common.retry` | App.tsx, components/FeedPostCard.tsx, components/NotificationsModal.tsx, components/ReelSlide.tsx, pages/FeedPage.tsx, pages/ReelsPage.tsx, pages/SearchPage.tsx |
 | `common.send` | pages/ProfilePage.tsx |
 | `common.sending` | pages/ProfilePage.tsx |
 | `errors.goHome` | pages/not-found.tsx |
@@ -443,6 +472,47 @@
 | `errors.signInAgain` | pages/not-found.tsx |
 | `errors.supabaseIncomplete` | components/NotificationsModal.tsx |
 | `feed.loadFailed` | pages/FeedPage.tsx |
+| `gifts.chooseGiftHint` | components/PopularityGiftsSheet.tsx |
+| `gifts.chooseGiftToSend` | components/PopularityGiftsSheet.tsx |
+| `gifts.closeHistory` | components/PopularityGiftsSheet.tsx |
+| `gifts.closePopularity` | components/PopularityGiftsSheet.tsx |
+| `gifts.coinBalance` | components/PopularityGiftsSheet.tsx |
+| `gifts.confirmFailed` | components/PopularityGiftsSheet.tsx |
+| `gifts.duplicateRequest` | components/PopularityGiftsSheet.tsx |
+| `gifts.free` | components/PopularityGiftsSheet.tsx |
+| `gifts.freeWithAdminAccess` | components/PopularityGiftsSheet.tsx |
+| `gifts.gift` | components/PopularityGiftsSheet.tsx |
+| `gifts.hideHistory` | components/PopularityGiftsSheet.tsx |
+| `gifts.hideSettingFailed` | components/PopularityGiftsSheet.tsx |
+| `gifts.history` | components/PopularityGiftsSheet.tsx |
+| `gifts.historyEmpty` | components/PopularityGiftsSheet.tsx |
+| `gifts.historyPrivate` | components/PopularityGiftsSheet.tsx |
+| `gifts.historyPrivateAccount` | components/PopularityGiftsSheet.tsx |
+| `gifts.historyTitle` | components/PopularityGiftsSheet.tsx |
+| `gifts.loadMore` | components/PopularityGiftsSheet.tsx |
+| `gifts.openHistoryAria` | components/PopularityGiftsSheet.tsx |
+| `gifts.openSenderProfile` | components/PopularityGiftsSheet.tsx |
+| `gifts.pendingAttemptLocked` | components/PopularityGiftsSheet.tsx |
+| `gifts.pointsForRecipient` | components/PopularityGiftsSheet.tsx |
+| `gifts.pointsLabel` | components/PopularityGiftsSheet.tsx |
+| `gifts.popularityTitle` | components/PopularityGiftsSheet.tsx |
+| `gifts.price` | components/PopularityGiftsSheet.tsx |
+| `gifts.readingBalance` | components/PopularityGiftsSheet.tsx |
+| `gifts.receivedCount` | components/PopularityGiftsSheet.tsx |
+| `gifts.recharge` | components/PopularityGiftsSheet.tsx |
+| `gifts.rechargeUnavailable` | components/PopularityGiftsSheet.tsx |
+| `gifts.rechargeUnavailableShort` | components/PopularityGiftsSheet.tsx |
+| `gifts.retrySend` | components/PopularityGiftsSheet.tsx |
+| `gifts.saving` | components/PopularityGiftsSheet.tsx |
+| `gifts.sendFailed` | components/PopularityGiftsSheet.tsx |
+| `gifts.sendGiftFree` | components/PopularityGiftsSheet.tsx |
+| `gifts.sendGiftWithPrice` | components/PopularityGiftsSheet.tsx |
+| `gifts.sendRetry` | components/PopularityGiftsSheet.tsx |
+| `gifts.sender` | components/PopularityGiftsSheet.tsx |
+| `gifts.sending` | components/PopularityGiftsSheet.tsx |
+| `gifts.sentSuccessfully` | components/PopularityGiftsSheet.tsx |
+| `gifts.showHistory` | components/PopularityGiftsSheet.tsx |
+| `gifts.totalPopularity` | components/PopularityGiftsSheet.tsx |
 | `navigation.feed` | components/shell/ShellBottomNav.tsx |
 | `navigation.messages` | components/shell/ShellBottomNav.tsx |
 | `navigation.profile` | components/shell/ShellBottomNav.tsx |
@@ -468,8 +538,76 @@
 | `onboarding.save` | pages/OnboardingPage.tsx |
 | `onboarding.saving` | pages/OnboardingPage.tsx |
 | `onboarding.username` | components/auth/ProfileFormFields.tsx |
+| `posts.addCommentPlaceholder` | components/FeedPostCard.tsx |
+| `posts.alreadyReported` | components/FeedPostCard.tsx |
+| `posts.chooseImageNotVideo` | components/FeedPostCard.tsx |
+| `posts.chooseVideoNotImage` | components/FeedPostCard.tsx |
+| `posts.commentFailed` | components/FeedPostCard.tsx |
+| `posts.deleteConfirm` | components/FeedPostCard.tsx |
+| `posts.deleteFailed` | components/FeedPostCard.tsx |
+| `posts.dismiss` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.editFailed` | components/FeedPostCard.tsx |
+| `posts.feedbackSaveFailed` | components/FeedPostCard.tsx |
+| `posts.like` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.originalSound` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.promoteUnavailable` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.publish` | components/FeedPostCard.tsx |
+| `posts.publishProgress` | components/FeedPostCard.tsx |
+| `posts.publishStatus` | components/FeedPostCard.tsx |
+| `posts.removeBookmark` | components/FeedPostCard.tsx |
+| `posts.reportFailed` | components/FeedPostCard.tsx |
+| `posts.reportPrompt` | components/FeedPostCard.tsx |
+| `posts.reportSent` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.repost` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.repostedByPrefix` | components/FeedPostCard.tsx |
+| `posts.repostedBySuffix` | components/FeedPostCard.tsx |
+| `posts.savePost` | components/FeedPostCard.tsx |
+| `posts.sharePost` | components/FeedPostCard.tsx |
+| `posts.stageFailed` | components/FeedPostCard.tsx |
+| `posts.stageProcessing` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.stagePublishing` | components/FeedPostCard.tsx |
+| `posts.stageReady` | components/FeedPostCard.tsx |
+| `posts.stageSuccess` | components/FeedPostCard.tsx |
+| `posts.stageUploading` | components/FeedPostCard.tsx |
+| `posts.textEmpty` | components/FeedPostCard.tsx |
+| `posts.undoRepost` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.unexpectedPublishError` | components/FeedPostCard.tsx |
+| `posts.unlike` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.viewLikes` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `posts.viewProfileOf` | components/FeedPostCard.tsx, components/ReelSlide.tsx |
+| `privacy.privateAccount` | components/SettingsModal.tsx |
+| `reels.alreadyReported` | components/ReelSlide.tsx |
+| `reels.attachedAudio` | components/ReelSlide.tsx |
+| `reels.chooseVideoNotImage` | components/ReelSlide.tsx |
+| `reels.closeDescription` | components/ReelSlide.tsx |
+| `reels.closeViewer` | components/ReelSlide.tsx |
+| `reels.comments` | components/ReelSlide.tsx |
+| `reels.deleteConfirm` | components/ReelSlide.tsx |
+| `reels.deleteFailed` | components/ReelSlide.tsx |
+| `reels.description` | components/ReelSlide.tsx |
+| `reels.editFailed` | components/ReelSlide.tsx |
+| `reels.feedbackSaveFailed` | components/ReelSlide.tsx |
+| `reels.loadingVideo` | components/ReelSlide.tsx |
+| `reels.mute` | components/ReelSlide.tsx |
 | `reels.notFound` | pages/ReelsPage.tsx |
 | `reels.opening` | pages/ReelsPage.tsx |
+| `reels.publishProgress` | components/ReelSlide.tsx |
+| `reels.reportFailed` | components/ReelSlide.tsx |
+| `reels.reportPrompt` | components/ReelSlide.tsx |
+| `reels.repostedBadge` | components/ReelSlide.tsx |
+| `reels.repostedByAria` | components/ReelSlide.tsx |
+| `reels.save` | components/ReelSlide.tsx |
+| `reels.share` | components/ReelSlide.tsx |
+| `reels.showMore` | components/ReelSlide.tsx |
+| `reels.stageFailed` | components/ReelSlide.tsx |
+| `reels.stagePublishing` | components/ReelSlide.tsx |
+| `reels.stageReady` | components/ReelSlide.tsx |
+| `reels.stageSuccess` | components/ReelSlide.tsx |
+| `reels.stageUploading` | components/ReelSlide.tsx |
+| `reels.unexpectedPublishError` | components/ReelSlide.tsx |
+| `reels.unmute` | components/ReelSlide.tsx |
+| `reels.videoProgress` | components/ReelSlide.tsx |
+| `reels.videoProgressBar` | components/ReelSlide.tsx |
 | `search.clearAll` | pages/SearchPage.tsx |
 | `search.connectFailed` | pages/SearchPage.tsx |
 | `search.emptyHint` | pages/SearchPage.tsx |
@@ -485,7 +623,7 @@
 | `settings.accountPrivacy` | pages/ProfilePage.tsx |
 | `settings.accountSettings` | pages/ProfilePage.tsx |
 | `settings.admin` | pages/ProfilePage.tsx |
-| `settings.appearance` | pages/ProfilePage.tsx |
+| `settings.appearance` | components/SettingsModal.tsx, pages/ProfilePage.tsx |
 | `settings.appearanceLabel` | components/ProfileSettingsPreferences.tsx |
 | `settings.appearanceNote` | components/ProfileSettingsPreferences.tsx |
 | `settings.arabicDescription` | components/ProfileSettingsPreferences.tsx |
@@ -495,13 +633,13 @@
 | `settings.backToPreviousScreen` | pages/ProfilePage.tsx |
 | `settings.billingHistory` | pages/ProfilePage.tsx |
 | `settings.buyCoins` | pages/ProfilePage.tsx |
-| `settings.closeSettings` | pages/ProfilePage.tsx |
+| `settings.closeSettings` | components/SettingsModal.tsx, pages/ProfilePage.tsx |
 | `settings.contentActivity` | pages/ProfilePage.tsx |
-| `settings.darkMode` | components/ProfileSettingsPreferences.tsx |
+| `settings.darkMode` | components/ProfileSettingsPreferences.tsx, components/SettingsModal.tsx |
 | `settings.darkModeDescription` | components/ProfileSettingsPreferences.tsx |
 | `settings.dataSaver` | components/ProfileSettingsPreferences.tsx |
 | `settings.dataSaverDescription` | components/ProfileSettingsPreferences.tsx |
-| `settings.editProfile` | pages/ProfilePage.tsx |
+| `settings.editProfile` | components/SettingsModal.tsx, pages/ProfilePage.tsx |
 | `settings.englishDescription` | components/ProfileSettingsPreferences.tsx |
 | `settings.englishLabel` | components/ProfileSettingsPreferences.tsx |
 | `settings.faq` | pages/ProfilePage.tsx |
@@ -547,7 +685,7 @@
 | `settings.mediaQuality` | pages/ProfilePage.tsx |
 | `settings.mediaQualityLabel` | components/ProfileSettingsPreferences.tsx |
 | `settings.mediaQualityNote` | components/ProfileSettingsPreferences.tsx |
-| `settings.notifications` | pages/ProfilePage.tsx |
+| `settings.notifications` | components/SettingsModal.tsx, pages/ProfilePage.tsx |
 | `settings.notificationsNote` | components/ProfileSettingsPreferences.tsx |
 | `settings.permissionChecking` | components/ProfileSettingsPreferences.tsx |
 | `settings.permissionLabel` | components/ProfileSettingsPreferences.tsx |
@@ -560,14 +698,49 @@
 | `settings.restoreDefaults` | components/ProfileSettingsPreferences.tsx |
 | `settings.saveFontApply` | components/ProfileSettingsPreferences.tsx |
 | `settings.savedItems` | pages/ProfilePage.tsx |
-| `settings.signOut` | App.tsx, pages/OnboardingPage.tsx, pages/ProfilePage.tsx |
+| `settings.signOut` | App.tsx, components/SettingsModal.tsx, pages/OnboardingPage.tsx, pages/ProfilePage.tsx |
 | `settings.subscriptions` | pages/ProfilePage.tsx |
 | `settings.supportInfo` | pages/ProfilePage.tsx |
 | `settings.supportIntro` | pages/ProfilePage.tsx |
+| `settingsModal.accountIsPrivate` | components/SettingsModal.tsx |
+| `settingsModal.accountIsPublic` | components/SettingsModal.tsx |
+| `settingsModal.appearanceDescription` | components/SettingsModal.tsx |
+| `settingsModal.appearanceIntro` | components/SettingsModal.tsx |
+| `settingsModal.appearanceNote` | components/SettingsModal.tsx |
+| `settingsModal.backToSettings` | components/SettingsModal.tsx |
+| `settingsModal.bio` | components/SettingsModal.tsx |
+| `settingsModal.birthDate` | components/SettingsModal.tsx |
+| `settingsModal.city` | components/SettingsModal.tsx |
+| `settingsModal.currentAppearance` | components/SettingsModal.tsx |
+| `settingsModal.dbIncomplete` | components/SettingsModal.tsx |
+| `settingsModal.displayName` | components/SettingsModal.tsx |
+| `settingsModal.earnAdDescription` | components/SettingsModal.tsx |
+| `settingsModal.editProfileDescription` | components/SettingsModal.tsx |
+| `settingsModal.job` | components/SettingsModal.tsx |
+| `settingsModal.migrationMissing` | components/SettingsModal.tsx |
+| `settingsModal.nameInvalid` | components/SettingsModal.tsx |
+| `settingsModal.notificationsDescription` | components/SettingsModal.tsx |
+| `settingsModal.nowPrivate` | components/SettingsModal.tsx |
+| `settingsModal.nowPublic` | components/SettingsModal.tsx |
+| `settingsModal.privacyDescription` | components/SettingsModal.tsx |
+| `settingsModal.privacyIntro` | components/SettingsModal.tsx |
+| `settingsModal.privacyNote` | components/SettingsModal.tsx |
+| `settingsModal.privacyTitle` | components/SettingsModal.tsx |
+| `settingsModal.privacyUpdateFailed` | components/SettingsModal.tsx |
+| `settingsModal.profileUpdated` | components/SettingsModal.tsx |
+| `settingsModal.saveChanges` | components/SettingsModal.tsx |
+| `settingsModal.saveFailed` | components/SettingsModal.tsx |
+| `settingsModal.saving` | components/SettingsModal.tsx |
+| `settingsModal.showBirthDateAria` | components/SettingsModal.tsx |
+| `settingsModal.showCityAria` | components/SettingsModal.tsx |
+| `settingsModal.showJobAria` | components/SettingsModal.tsx |
+| `settingsModal.username` | components/SettingsModal.tsx |
+| `settingsModal.usernameInvalid` | components/SettingsModal.tsx |
+| `settingsModal.usernameTaken` | components/SettingsModal.tsx |
 
 ## 6. قائمة النصوص العربية الثابتة الباقية (تفصيل كامل)
 
-<details><summary>5292 نصاً — المسار والنص والقسم والنوع وحالة ckb وسبب الاستثناء</summary>
+<details><summary>5103 نصاً — المسار والنص والقسم والنوع وحالة ckb وسبب الاستثناء</summary>
 
 | المسار | السطر | النص | المفتاح | القسم | ثابت/ديناميكي | حالة ckb | سبب الاستثناء |
 |---|---|---|---|---|---|---|---|
@@ -894,117 +1067,75 @@
 | components/CloseFriendsSheet.tsx | 196 | تم | — | common | ثابت | الملف غير محوَّل |  |
 | components/CloseFriendsSheet.tsx | 198 | إغلاق | — | common | ثابت | الملف غير محوَّل |  |
 | components/CloseFriendsSheet.tsx | 211 | ابحث عن الأصدقاء المتبادلين | — | common | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 73 | الآن | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 77 | الآن | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 78 | منذ دقيقة | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 79 | منذ دقيقتين | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 80 | منذ ${minutes} دقائق | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 81 | منذ ${minutes} دقيقة | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 84 | منذ ساعة | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 85 | منذ ساعتين | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 86 | منذ ${hours} ساعات | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 87 | منذ ${hours} ساعة | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 90 | منذ يوم | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 91 | منذ يومين | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 92 | منذ ${days} أيام | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 93 | منذ ${days} يوم | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 96 | منذ شهر | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 97 | منذ شهرين | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 98 | منذ ${months} أشهر | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 99 | منذ ${months} شهر | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 103 | عرض ردّ واحد | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 104 | عرض ردّين | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 105 | عرض ${count} ردود | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 106 | عرض ${count} ردًّا | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 206 | الملف الشخصي لـ ${authorName} | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 229 | الملف الشخصي لـ ${authorName} | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 269 | خيارات التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 314 | إلغاء تثبيت التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 314 | تثبيت التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 351 | إلغاء تقييد الكاتب | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 351 | تقييد الكاتب | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 389 | تعليق مثبت | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 405 | تعديل التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 415 | إلغاء | — | comments | ثابت (JSX) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 423 | جارٍ الحفظ… | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 423 | حفظ التعديل | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 447 | إعجاب، ${comment.likes_count ?? 0} | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 462 | عدم إعجاب، ${comment.dislikes_count ?? 0} | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 478 | مرفق التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 489 | الرد${replyCount ?  | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 505 | إخفاء الردود | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 558 | إغلاق الصورة | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentItem.tsx | 565 | صورة مكبرة | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 97 | حدث خطأ غير معروف | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 102 | التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 103 | تعليق واحد | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 104 | تعليقان | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 105 | ${count} تعليقات | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 106 | ${count} تعليقاً | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 295 | تعذر تحميل التعليقات من قاعدة البيانات | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 363 | [comments] تعذر التحقق من صلاحية التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 395 | [comments] تعذر تحميل الحسابات المقيدة: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 410 | [comments] تعذر تحميل الحسابات المقيدة: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 555 | [comments] Realtime channel ${status} — ستتم إعادة الاشتراك تلقائياً. | — | comments | ديناميكي (template) | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 704 | [comments] تعذر تحميل علاقات المتابعة لأصحاب التعليقات: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 818 | تعذر تحديد المنشور الذي تريد التعليق عليه | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 823 | تعذر تحديد حسابك. سجّل الدخول ثم حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 828 | لا تملك صلاحية التعليق على هذا المنشور. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 833 | التعليق طويل جدًا؛ الحد الأقصى 2000 حرف | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 893 | لم يتم الحصول على رابط الصورة بعد رفعها | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 940 | ${displayName(currentUser)} ذكرك في تعليق | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 955 | تعذر حفظ التعليق${error.message ?  | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 980 | تعذر تحديث التفاعل | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1073 | أدخل نصاً صالحاً للتعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1087 | تم تعديل التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1095 | [comments] تعذر تعديل التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1098 | تعذر حفظ التعديل: طبّق ترحيل إدارة التعليقات (20261201000000_comment_management.sql) على قاعدة البيانات ثم أعد المحاولة. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1099 | تعذر حفظ التعديل. حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1112 | هل تريد حذف هذا التعليق؟ | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1123 | تم حذف التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1126 | [comments] تعذر حذف التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1129 | تعذر حذف التعليق: طبّق ترحيل إدارة التعليقات (20261201000000_comment_management.sql) على قاعدة البيانات ثم أعد المحاولة. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1130 | تعذر حذف التعليق. تحقق من صلاحياتك ثم حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1143 | لا يوجد محتوى لنسخه | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1148 | تم نسخ التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1150 | [comments] تعذر نسخ التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1151 | تعذر النسخ؛ تحقق من أذونات الحافظة | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1157 | ما سبب الإبلاغ عن هذا التعليق؟ | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1161 | اكتب سبباً للإبلاغ عن التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1165 | يجب ألا يتجاوز سبب البلاغ 1000 حرف | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1179 | سبق أن أبلغت عن هذا التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1183 | تم إرسال البلاغ لمراجعته | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1185 | [comments] تعذر إرسال البلاغ: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1186 | تعذر إرسال البلاغ. تحقق من تطبيق تحديث إدارة التعليقات. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1209 | [comments] تم حفظ الإخفاء محلياً فقط: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1215 | تم إخفاء التعليق على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1216 | تم إخفاء التعليق من قائمتك | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1222 | [comments] تم حفظ الإخفاء محلياً فقط: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1224 | تم إخفاء التعليق على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1243 | تم إلغاء تثبيت التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1243 | تم تثبيت التعليق | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1246 | [comments] تعذر تحديث تثبيت التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1247 | تعذر تثبيت التعليق. تحقق من تطبيق تحديث إدارة التعليقات. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1260 | هل تريد حظر ${name}؟ سيُمنع من التواصل معك. | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1270 | تم حظر الحساب على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1270 | تم حظر الحساب | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1288 | [comments] تعذر حظر الحساب: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1289 | تعذر حظر الحساب. حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1318 | تم تقييد الحساب | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1318 | تم إلغاء تقييد الحساب | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1320 | تم تقييد الحساب على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1320 | تم إلغاء التقييد على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1326 | [comments] تم حفظ التقييد محلياً فقط: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/CommentsDrawer.tsx | 1328 | تم تقييد الحساب على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1328 | تم إلغاء التقييد على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1390 | التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1395 | التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1434 | إغلاق التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1488 | تعذر التحقق من صلاحية عرض التعليقات. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1488 | أخفى صاحب المنشور التعليقات عن الآخرين. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1521 | تعذر التحقق من صلاحية التعليق. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1521 | التعليق على هذا المنشور متاح لجمهور محدد فقط. | — | comments | ثابت | الملف غير محوَّل |  |
-| components/CommentsDrawer.tsx | 1521 | لا يمكن إضافة تعليقات لأن التعليقات مخفية. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 93 | حدث خطأ غير معروف | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 98 | التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 99 | تعليق واحد | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 100 | تعليقان | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 101 | ${count} تعليقات | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 102 | ${count} تعليقاً | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 289 | تعذر تحميل التعليقات من قاعدة البيانات | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 357 | [comments] تعذر التحقق من صلاحية التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 389 | [comments] تعذر تحميل الحسابات المقيدة: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 404 | [comments] تعذر تحميل الحسابات المقيدة: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 549 | [comments] Realtime channel ${status} — ستتم إعادة الاشتراك تلقائياً. | — | comments | ديناميكي (template) | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 733 | تعذر تحديد المنشور الذي تريد التعليق عليه | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 738 | تعذر تحديد حسابك. سجّل الدخول ثم حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 743 | لا تملك صلاحية التعليق على هذا المنشور. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 748 | التعليق طويل جدًا؛ الحد الأقصى 2000 حرف | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 808 | لم يتم الحصول على رابط الصورة بعد رفعها | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 855 | ${displayName(currentUser)} ذكرك في تعليق | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 870 | تعذر حفظ التعليق${error.message ?  | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 895 | تعذر تحديث التفاعل | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 988 | أدخل نصاً صالحاً للتعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1002 | تم تعديل التعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1010 | [comments] تعذر تعديل التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1013 | تعذر حفظ التعديل: طبّق ترحيل إدارة التعليقات (20261201000000_comment_management.sql) على قاعدة البيانات ثم أعد المحاولة. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1014 | تعذر حفظ التعديل. حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1027 | هل تريد حذف هذا التعليق؟ | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1038 | تم حذف التعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1041 | [comments] تعذر حذف التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1044 | تعذر حذف التعليق: طبّق ترحيل إدارة التعليقات (20261201000000_comment_management.sql) على قاعدة البيانات ثم أعد المحاولة. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1045 | تعذر حذف التعليق. تحقق من صلاحياتك ثم حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1058 | لا يوجد محتوى لنسخه | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1063 | تم نسخ التعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1065 | [comments] تعذر نسخ التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1066 | تعذر النسخ؛ تحقق من أذونات الحافظة | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1072 | ما سبب الإبلاغ عن هذا التعليق؟ | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1076 | اكتب سبباً للإبلاغ عن التعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1080 | يجب ألا يتجاوز سبب البلاغ 1000 حرف | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1094 | سبق أن أبلغت عن هذا التعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1098 | تم إرسال البلاغ لمراجعته | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1100 | [comments] تعذر إرسال البلاغ: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1101 | تعذر إرسال البلاغ. تحقق من تطبيق تحديث إدارة التعليقات. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1124 | [comments] تم حفظ الإخفاء محلياً فقط: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1130 | تم إخفاء التعليق على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1131 | تم إخفاء التعليق من قائمتك | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1137 | [comments] تم حفظ الإخفاء محلياً فقط: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1139 | تم إخفاء التعليق على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1158 | تم إلغاء تثبيت التعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1158 | تم تثبيت التعليق | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1161 | [comments] تعذر تحديث تثبيت التعليق: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1162 | تعذر تثبيت التعليق. تحقق من تطبيق تحديث إدارة التعليقات. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1175 | هل تريد حظر ${name}؟ سيُمنع من التواصل معك. | — | comments | ديناميكي (template) | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1185 | تم حظر الحساب على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1185 | تم حظر الحساب | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1203 | [comments] تعذر حظر الحساب: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1204 | تعذر حظر الحساب. حاول مرة أخرى. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1233 | تم تقييد الحساب | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1233 | تم إلغاء تقييد الحساب | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1235 | تم تقييد الحساب على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1235 | تم إلغاء التقييد على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1241 | [comments] تم حفظ التقييد محلياً فقط: | — | comments | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/CommentsDrawer.tsx | 1243 | تم تقييد الحساب على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1243 | تم إلغاء التقييد على هذا الجهاز | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1305 | التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1310 | التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1349 | إغلاق التعليقات | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1401 | تعذر التحقق من صلاحية عرض التعليقات. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1401 | أخفى صاحب المنشور التعليقات عن الآخرين. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1434 | تعذر التحقق من صلاحية التعليق. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1434 | التعليق على هذا المنشور متاح لجمهور محدد فقط. | — | comments | ثابت | الملف غير محوَّل |  |
+| components/CommentsDrawer.tsx | 1434 | لا يمكن إضافة تعليقات لأن التعليقات مخفية. | — | comments | ثابت | الملف غير محوَّل |  |
 | components/CreatePostModal.tsx | 182 | تعذر الاتصال بالحسابات الآن. | — | common | ثابت | الملف غير محوَّل |  |
 | components/CreatePostModal.tsx | 205 | تعذر تحميل الحسابات. حاول مرة أخرى. | — | common | ثابت | الملف غير محوَّل |  |
 | components/CreatePostModal.tsx | 218 | تعذر تحميل الحسابات. حاول مرة أخرى. | — | common | ثابت | الملف غير محوَّل |  |
@@ -1083,51 +1214,17 @@
 | components/EmptyState.tsx | 8 | لا يوجد | — | common | ثابت | الملف غير محوَّل |  |
 | components/ExpandablePostText.tsx | 79 | عرض أقل | — | common | ثابت | الملف غير محوَّل |  |
 | components/ExpandablePostText.tsx | 79 | عرض المزيد | — | common | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 273 | try { audio.currentTime = photoSoundTrimRange.start; } catch { /* قد يرفض المتصفح الضبط قبل الجهوزية */ } | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 368 | تعذر نشر التعليق. حاول مرة أخرى. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 379 | لا يمكن أن يكون المنشور النصي فارغًا. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 390 | اختر صورة بدلًا من الفيديو. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 390 | اختر فيديو بدلًا من الصورة. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 409 | تعذر تعديل المنشور. حاول مرة أخرى. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 427 | تعذر حفظ اختيارك. حاول مرة أخرى. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 432 | ما سبب الإبلاغ عن هذا المنشور؟ | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 442 | سبق أن أبلغت عن هذا المنشور. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 442 | تعذر إرسال البلاغ. حاول مرة أخرى. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 445 | تم إرسال البلاغ للمراجعة. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 450 | هل أنت تأكد من رغبتك في حذف هذا المنشور؟ | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 456 | تعذر حذف المنشور. حاول مرة أخرى. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 465 | تعذر حذف المنشور. حاول مرة أخرى. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 472 | خدمة ترويج المنشورات غير متاحة بعد. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 507 | عرض ملف ${displayName(post.author)} | — | feed | ديناميكي (template) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 548 | حالة نشر المنشور | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 558 | جارٍ رفع الوسائط | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 558 | جارٍ ضغط الفيديو وتجهيزه | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 558 | جارٍ حفظ المنشور | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 558 | تم رفع الفيديو ونشره | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 558 | تم نشر المنشور | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 558 | تعذر نشر المنشور | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 564 | تقدم النشر | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 574 | حدث خطأ غير متوقع أثناء النشر. | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 586 | {/* معرض الصور التمريري (Carousel Slider) */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 652 | {/* شريط الصوت الموحد: عنصر عادي في التدفق بعد الوسيط ومباشرة قبل التفاعل */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 656 | الصوت الأصلي | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 665 | {/* تشغيل صوت منشور الصور في الخلفية (عنصر مخفي لا يحجز ارتفاعاً) */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 702 | {/* وصف منشورات الصور والفيديو ووسومها: بعد الوسيط وشريط الصوت وقبل الخط الفاصل والأزرار */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 738 | {/* شريط الأزرار المتجمع جهة اليمين */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 741 | {/* 1. الإعجاب */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 747 | إلغاء الإعجاب | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 747 | إعجاب | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 763 | عرض قائمة الإعجابات | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 770 | {/* 2. التعليقات */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 778 | {/* 3. إعادة النشر: أبيض دائماً، وعلامة صح عند التفعيل */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 779 | إلغاء إعادة النشر | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 779 | إعادة النشر | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 784 | {/* 4. المشاركة */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 785 | مشاركة المنشور | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 790 | {/* 5. الحفظ: مفرغ افتراضياً ويمتلئ أبيض عند الحفظ */} | — | feed | ثابت (JSX) | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 791 | إزالة من المحفوظات | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 791 | حفظ المنشور | — | feed | ثابت | الملف غير محوَّل |  |
-| components/FeedPostCard.tsx | 825 | إضافة تعليق... | — | feed | ثابت | الملف غير محوَّل |  |
+| components/FeedPostCard.tsx | 275 | try { audio.currentTime = photoSoundTrimRange.start; } catch { /* قد يرفض المتصفح الضبط قبل الجهوزية */ } | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 588 | {/* معرض الصور التمريري (Carousel Slider) */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 654 | {/* شريط الصوت الموحد: عنصر عادي في التدفق بعد الوسيط ومباشرة قبل التفاعل */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 667 | {/* تشغيل صوت منشور الصور في الخلفية (عنصر مخفي لا يحجز ارتفاعاً) */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 704 | {/* وصف منشورات الصور والفيديو ووسومها: بعد الوسيط وشريط الصوت وقبل الخط الفاصل والأزرار */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 740 | {/* شريط الأزرار المتجمع جهة اليمين */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 743 | {/* 1. الإعجاب */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 772 | {/* 2. التعليقات */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 780 | {/* 3. إعادة النشر: أبيض دائماً، وعلامة صح عند التفعيل */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 786 | {/* 4. المشاركة */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/FeedPostCard.tsx | 792 | {/* 5. الحفظ: مفرغ افتراضياً ويمتلئ أبيض عند الحفظ */} | — | feed | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
 | components/FeedReelViewer.tsx | 201 | استعراض فيديوهات التغذية | — | reels | ثابت | الملف غير محوَّل |  |
 | components/FollowButton.tsx | 102 | سبق إرسال طلب المتابعة | — | common | ثابت | الملف غير محوَّل |  |
 | components/FollowButton.tsx | 102 | تم إرسال طلب المتابعة | — | common | ثابت | الملف غير محوَّل |  |
@@ -1261,15 +1358,15 @@
 | components/ImagePreviewModal.jsx | 856 | إضافة | — | common | ثابت (JSX) | الملف غير محوَّل |  |
 | components/ImagePreviewModal.jsx | 866 | جارٍ تحديد الموقع... | — | common | ثابت | الملف غير محوَّل |  |
 | components/ImagePreviewModal.jsx | 866 | استخدم موقعي الحالي | — | common | ثابت | الملف غير محوَّل |  |
-| components/LikesListSheet.tsx | 29 | مستخدم | — | common | ثابت | الملف غير محوَّل |  |
-| components/LikesListSheet.tsx | 154 | مستخدم | — | common | ثابت | الملف غير محوَّل |  |
-| components/LikesListSheet.tsx | 166 | [likes] تعذر تحميل قائمة الإعجابات: | — | common | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/LikesListSheet.tsx | 190 | الإعجابات | — | common | ثابت | الملف غير محوَّل |  |
-| components/LikesListSheet.tsx | 203 | الإعجابات | — | common | ثابت | الملف غير محوَّل |  |
-| components/LikesListSheet.tsx | 243 | إغلاق الإعجابات | — | common | ثابت | الملف غير محوَّل |  |
-| components/LikesListSheet.tsx | 267 | الملف الشخصي لـ ${name} | — | common | ديناميكي (template) | الملف غير محوَّل |  |
+| components/LikesListSheet.tsx | 28 | مستخدم | — | common | ثابت | الملف غير محوَّل |  |
+| components/LikesListSheet.tsx | 153 | مستخدم | — | common | ثابت | الملف غير محوَّل |  |
+| components/LikesListSheet.tsx | 165 | [likes] تعذر تحميل قائمة الإعجابات: | — | common | ثابت | الملف غير محوَّل | سجل تقني (console) |
+| components/LikesListSheet.tsx | 189 | الإعجابات | — | common | ثابت | الملف غير محوَّل |  |
+| components/LikesListSheet.tsx | 202 | الإعجابات | — | common | ثابت | الملف غير محوَّل |  |
+| components/LikesListSheet.tsx | 242 | إغلاق الإعجابات | — | common | ثابت | الملف غير محوَّل |  |
+| components/LikesListSheet.tsx | 266 | الملف الشخصي لـ ${name} | — | common | ديناميكي (template) | الملف غير محوَّل |  |
+| components/LikesListSheet.tsx | 291 | اسم المستخدم غير متاح | — | common | ثابت | الملف غير محوَّل |  |
 | components/LikesListSheet.tsx | 296 | اسم المستخدم غير متاح | — | common | ثابت | الملف غير محوَّل |  |
-| components/LikesListSheet.tsx | 301 | اسم المستخدم غير متاح | — | common | ثابت | الملف غير محوَّل |  |
 | components/MediaDiagnosticAlert.tsx | 172 | تم نسخ التفاصيل ✓ | — | common | ثابت | الملف غير محوَّل |  |
 | components/MediaDiagnosticAlert.tsx | 172 | نسخ تفاصيل الخطأ | — | common | ثابت | الملف غير محوَّل |  |
 | components/MediaDiagnosticAlert.tsx | 175 | إغلاق | — | common | ثابت (JSX) | الملف غير محوَّل |  |
@@ -1383,70 +1480,29 @@
 | components/PasswordRecoverySheet.tsx | 127 | إلغاء | — | auth | ثابت (JSX) | الملف غير محوَّل |  |
 | components/PasswordRecoverySheet.tsx | 134 | جارٍ الحفظ... | — | auth | ثابت | الملف غير محوَّل |  |
 | components/PasswordRecoverySheet.tsx | 134 | حفظ كلمة المرور | — | auth | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 152 | تعذّر حفظ الإعداد | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 319 | [popularity sheet] تعذر تحديث البيانات: | — | common | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/PopularityGiftsSheet.tsx | 402 | [popularity sheet] تعذر استعادة سجل الهدايا: | — | common | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/PopularityGiftsSheet.tsx | 418 | [popularity sheet] تعذر جلب كتالوج الهدايا: | — | common | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/PopularityGiftsSheet.tsx | 433 | [popularity sheet] تعذر تحميل صفحة إضافية: | — | common | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/PopularityGiftsSheet.tsx | 451 | خدمة شحن الرصيد غير متاحة حالياً. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 474 | لا يمكن تغيير الهدية أو المستلم قبل حسم العملية المعلقة. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 491 | تعذّر تأكيد الإرسال. أعد المحاولة. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 495 | فشل إرسال الهدية. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 506 | تم استلام الطلب (مكرر، لم يُخصم رصيد إضافي). | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 507 | تم إرسال الهدية بنجاح. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 512 | [popularity sheet] تعذر الإرسال: | — | common | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/PopularityGiftsSheet.tsx | 514 | تعذّر الإرسال. أعد المحاولة. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 563 | وسم الشعبية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 575 | {/* طبقة خلفية معتمة عند فتح النافذة */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 594 | {/* مقبض السحب في المنتصف */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 622 | {/* رأس النافذة: زر إغلاق في أقصى اليسار وعنوان مركزي */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 628 | إغلاق وسم الشعبية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 635 | {/* إعلان Native Banner داخل النافذة أسفل العنوان: مساحة محجوزة بحجمه، | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 636 | ولا يغطي شبكة الهدايا ولا زر الإرسال. */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 639 | {/* المحتوى: مسافة رأسية مرنة حسب ارتفاع الشاشة، وكل العناصر الرئيسية | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 640 | تظهر عند الفتح على الهواتف المستهدفة بلا تمرير. */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 642 | {/* ===== بطاقة وسم الشعبية ===== */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 646 | إجمالي وسم الشعبية | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 654 | فتح سجل وسم الشعبية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 656 | السجل | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 666 | {totalReceived} هدية مستلمة | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 675 | {/* ===== الرصيد والشحن: رصيد + زرا شحن/اكسب مجاناً موحّدان ===== */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 680 | رصيد العملات | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 684 | جارٍ قراءة الرصيد من الخادم | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 696 | خدمة الشحن غير متاحة | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 703 | {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 714 | الهدايا مجانية بصلاحية الإدارة | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 720 | {/* ===== شبكة الهدايا (مخفية عن المالك لمنع إهداء النفس) ===== */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 724 | اختر هدية لإرسالها (الهدايا غير المتاحة لرصيدك لا يمكن اختيارها) | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 770 | مجانية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 780 | {/* ملخص الهدية المختارة: خارج منطقة التمرير، ظاهر دائماً فوق زر الإرسال */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 784 | {/* ===== زر إرسال الهدية: ثابت داخل النافذة، ظاهر فور الفتح بلا تمرير (مخفى عن المالك) ===== */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 787 | {/* ملخص الهدية المختارة: خارج منطقة التمرير — الاسم والسعر بالعملة | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 788 | الذهبية ونقاط الشعبية ظاهرة دائماً فوق زر الإرسال. */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 796 | {selectedGift.popularity_points} نقطة شعبية للمستلم | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 800 | مجانية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 812 | اختر هدية للإرسال | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 836 | جارٍ الإرسال… | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 839 | إعادة المحاولة | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 842 | إرسال هدية (مجاني) | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 850 | {/* ===== الهدية المميزة: طبقة عرض مستقلة في منتصف النافذة ===== */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 896 | سجل وسم الشعبية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 957 | إغلاق سجل وسم الشعبية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 969 | جارٍ الحفظ… | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 969 | إظهار السجل | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 969 | إخفاء السجل | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 976 | سجل وسم الشعبية | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 987 | سجل الهدايا المستلمة خاص لهذا الحساب. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 988 | لا توجد هدايا مستلمة في سجل وسم الشعبية بعد. | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1041 | فتح ملف ${sender ? displayName(sender) : 'مُرسل'} | — | common | ديناميكي (template) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1045 | مُرسل | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1052 | مُرسل | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1057 | ${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية | — | common | ديناميكي (template) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1057 | هدية | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1063 | {/* الهدية مباشرة على خلفية السجل: بلا مربع أو بطاقة أو دائرة | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1064 | أو خلفية أو إطار. GiftVisual يحدد الرسم/الصورة/الرمز. */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1085 | جارٍ التحميل… | — | common | ثابت | الملف غير محوَّل |  |
-| components/PopularityGiftsSheet.tsx | 1085 | تحميل المزيد | — | common | ثابت | الملف غير محوَّل |  |
+| components/PopularityGiftsSheet.tsx | 322 | [popularity sheet] تعذر تحديث البيانات: | — | common | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| components/PopularityGiftsSheet.tsx | 405 | [popularity sheet] تعذر استعادة سجل الهدايا: | — | common | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| components/PopularityGiftsSheet.tsx | 421 | [popularity sheet] تعذر جلب كتالوج الهدايا: | — | common | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| components/PopularityGiftsSheet.tsx | 436 | [popularity sheet] تعذر تحميل صفحة إضافية: | — | common | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| components/PopularityGiftsSheet.tsx | 515 | [popularity sheet] تعذر الإرسال: | — | common | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| components/PopularityGiftsSheet.tsx | 578 | {/* طبقة خلفية معتمة عند فتح النافذة */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 597 | {/* مقبض السحب في المنتصف */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 625 | {/* رأس النافذة: زر إغلاق في أقصى اليسار وعنوان مركزي */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 638 | {/* إعلان Native Banner داخل النافذة أسفل العنوان: مساحة محجوزة بحجمه، | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 639 | ولا يغطي شبكة الهدايا ولا زر الإرسال. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 642 | {/* المحتوى: مسافة رأسية مرنة حسب ارتفاع الشاشة، وكل العناصر الرئيسية | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 643 | تظهر عند الفتح على الهواتف المستهدفة بلا تمرير. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 645 | {/* ===== بطاقة وسم الشعبية ===== */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 678 | {/* ===== الرصيد والشحن: رصيد + زرا شحن/اكسب مجاناً موحّدان ===== */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 706 | {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 723 | {/* ===== شبكة الهدايا (مخفية عن المالك لمنع إهداء النفس) ===== */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 783 | {/* ملخص الهدية المختارة: خارج منطقة التمرير، ظاهر دائماً فوق زر الإرسال */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 787 | {/* ===== زر إرسال الهدية: ثابت داخل النافذة، ظاهر فور الفتح بلا تمرير (مخفى عن المالك) ===== */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 790 | {/* ملخص الهدية المختارة: خارج منطقة التمرير — الاسم والسعر بالعملة | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 791 | الذهبية ونقاط الشعبية ظاهرة دائماً فوق زر الإرسال. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 853 | {/* ===== الهدية المميزة: طبقة عرض مستقلة في منتصف النافذة ===== */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 1066 | {/* الهدية مباشرة على خلفية السجل: بلا مربع أو بطاقة أو دائرة | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/PopularityGiftsSheet.tsx | 1067 | أو خلفية أو إطار. GiftVisual يحدد الرسم/الصورة/الرمز. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
 | components/PostAudioBadge.tsx | 31 | الصوت الأصلي | — | common | ثابت | الملف غير محوَّل |  |
 | components/PostAudioBadge.tsx | 62 | شريط الصوت | — | common | ثابت | الملف غير محوَّل |  |
 | components/PostAudioBadge.tsx | 83 | استخدام الصوت ${label} | — | common | ديناميكي (template) | الملف غير محوَّل |  |
@@ -1687,51 +1743,11 @@
 | components/PushNotificationsControl.tsx | 101 | تثبيت آني لإشعارات iPhone | — | common | ثابت | الملف غير محوَّل |  |
 | components/PushNotificationsControl.tsx | 101 | إشعارات هذا الجهاز | — | common | ثابت | الملف غير محوَّل |  |
 | components/PushNotificationsControl.tsx | 111 | تفعيل | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 439 | تعذر حفظ اختيارك. تأكد من تطبيق ترحيل تفاعلات المنشورات في Supabase. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 444 | ما سبب الإبلاغ عن هذا الريل؟ | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 454 | سبق أن أبلغت عن هذا الريل. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 454 | تعذر إرسال البلاغ. تأكد من تطبيق ترحيل التفاعلات في Supabase. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 457 | تم إرسال البلاغ للمراجعة. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 582 | try { audio.currentTime = soundTrimRange.start; } catch { /* قد يرفض المتصفح الضبط قبل الجهوزية */ } | — | reels | ثابت (JSX) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 611 | اختر ملف فيديو بدلًا من الصورة. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 629 | تعذر تعديل الريل. حاول مرة أخرى. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 636 | هل أنت متأكد من رغبتك في حذف هذا الريل؟ | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 642 | تعذر حذف الريل. حاول مرة أخرى. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 651 | تعذر حذف الريل. حاول مرة أخرى. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 731 | [reels] تعذر تحميل الفيديو من مصدره | — | reels | ثابت | الملف غير محوَّل | سجل تقني (console) |
-| components/ReelSlide.tsx | 759 | {/* مؤشر تحميل خفيف حتى onLoadedData/onCanPlay وأثناء أي تجمد مؤقت للبث */} | — | reels | ثابت (JSX) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 762 | جارٍ تحميل الفيديو | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 772 | إغلاق استعراض الريل | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 778 | تشغيل الصوت | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 778 | كتم الصوت | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 803 | ${displayName(post.repost_attribution)} أعاد نشر هذا الريل | — | reels | ديناميكي (template) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 837 | جارٍ رفع الريل | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 837 | جارٍ ضغط الفيديو وتجهيزه | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 837 | جارٍ حفظ الريل | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 837 | تم رفع الريل ونشره | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 837 | تم نشر الريل | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 837 | تعذر نشر الريل | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 843 | تقدم نشر الريل | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 852 | حدث خطأ أثناء نشر الريل. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 870 | شريط تقدم الفيديو | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 885 | تقدم الفيديو | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 909 | {/* معلومات الحساب فوق الوسيط (تبقى منفصلة عن شريط الصوت في التدفق) */} | — | reels | ثابت (JSX) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 914 | عرض ملف ${displayName(post.author)} | — | reels | ديناميكي (template) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 944 | خدمة ترويج المنشورات غير متاحة بعد. | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 955 | {/* الأزرار العائمة على يمين الريل: العمود الأصلي (إعجاب، تعليقات، إعادة نشر، مشاركة، حفظ) */} | — | reels | ثابت (JSX) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 964 | إلغاء الإعجاب | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 964 | إعجاب | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 976 | عرض قائمة الإعجابات | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 985 | التعليقات | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 991 | إلغاء إعادة النشر | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 991 | إعادة النشر | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 996 | مشاركة | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 1001 | حفظ | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 1006 | {/* التدفق العمودي: الوسيط ثم شريط الصوت ثم الوصف والوسوم */} | — | reels | ثابت (JSX) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 1015 | الصوت الأصلي | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 1028 | عرض المزيد | — | reels | ثابت (JSX) | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 1050 | الصوت المرفق بالريل | — | reels | ثابت | الملف غير محوَّل |  |
-| components/ReelSlide.tsx | 1084 | إغلاق الوصف | — | reels | ثابت | الملف غير محوَّل |  |
+| components/ReelSlide.tsx | 585 | try { audio.currentTime = soundTrimRange.start; } catch { /* قد يرفض المتصفح الضبط قبل الجهوزية */ } | — | reels | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/ReelSlide.tsx | 762 | {/* مؤشر تحميل خفيف حتى onLoadedData/onCanPlay وأثناء أي تجمد مؤقت للبث */} | — | reels | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/ReelSlide.tsx | 912 | {/* معلومات الحساب فوق الوسيط (تبقى منفصلة عن شريط الصوت في التدفق) */} | — | reels | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/ReelSlide.tsx | 958 | {/* الأزرار العائمة على يمين الريل: العمود الأصلي (إعجاب، تعليقات، إعادة نشر، مشاركة، حفظ) */} | — | reels | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| components/ReelSlide.tsx | 1009 | {/* التدفق العمودي: الوسيط ثم شريط الصوت ثم الوصف والوسوم */} | — | reels | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
 | components/RouteNotFound.tsx | 59 | {/* بلا path: يُطابق كل شيء، فلا يُعرض إلا إذا لم يطابق أي مسار أعلاه. */} | — | common | ثابت (JSX) | الملف غير محوَّل |  |
 | components/SavedPostsView.tsx | 22 | الكل | — | common | ثابت | الملف غير محوَّل |  |
 | components/SavedPostsView.tsx | 23 | المنشورات | — | common | ثابت | الملف غير محوَّل |  |
@@ -1748,34 +1764,6 @@
 | components/SavedPostsView.tsx | 179 | شبكة العناصر المحفوظة | — | common | ثابت | الملف غير محوَّل |  |
 | components/SavedPostsView.tsx | 196 | عرض المنشور المحفوظ | — | common | ثابت | الملف غير محوَّل |  |
 | components/SavedPostsView.tsx | 207 | إغلاق المنشور | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 28 | الإعدادات | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 29 | تعديل الملف الشخصي | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 30 | الخصوصية والأمان | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 31 | المظهر | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 99 | أدخل اسماً لا يتجاوز 120 حرفاً. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 103 | اسم المستخدم يجب أن يتكون من 3 إلى 32 حرفاً إنجليزياً أو رقماً أو نقطة أو شرطة سفلية. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 107 | إعدادات الاتصال بقاعدة البيانات غير مكتملة. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 132 | اسم المستخدم مستخدم بالفعل. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 134 | تعذر حفظ البيانات الجديدة. طبّق ترحيل بيانات الملف الشخصي في Supabase. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 135 | تعذر حفظ تعديلات الملف الشخصي. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 143 | تم تحديث الملف الشخصي. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 152 | تعذر تحديث خصوصية الحساب. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 158 | أصبح الحساب خاصاً. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 158 | أصبح الحساب عاماً. | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 181 | العودة إلى الإعدادات | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 195 | إغلاق الإعدادات | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 249 | تسجيل الخروج | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 259 | الاسم الظاهر | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 263 | اسم المستخدم | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 270 | السيرة الذاتية | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 277 | إظهار الوظيفة في الملف الشخصي العام | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 286 | إظهار المدينة في الملف الشخصي العام | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 295 | إظهار تاريخ الميلاد في الملف الشخصي العام | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 303 | جارٍ الحفظ… | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 303 | حفظ التغييرات | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 314 | الحساب خاص حالياً | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 314 | الحساب عام حالياً | — | common | ثابت | الملف غير محوَّل |  |
-| components/SettingsModal.tsx | 315 | حساب خاص | — | common | ثابت | الملف غير محوَّل |  |
 | components/SharedPostPreview.tsx | 149 | منشور على آني | — | common | ثابت | الملف غير محوَّل |  |
 | components/SharedPostPreview.tsx | 153 | تم نسخ رابط المنشور | — | common | ثابت | الملف غير محوَّل |  |
 | components/SharedPostPreview.tsx | 171 | معاينة ريل مشترك | — | common | ثابت | الملف غير محوَّل |  |
@@ -2165,7 +2153,7 @@
 | components/comments/CommentMediaPreview.tsx | 11 | معاينة الصورة المرفقة | — | comments | ثابت | الملف غير محوَّل |  |
 | components/comments/CommentMediaPreview.tsx | 19 | إزالة الصورة | — | comments | ثابت | الملف غير محوَّل |  |
 | components/comments/CommentMentionSuggestions.tsx | 25 | اقتراحات المنشن | — | comments | ثابت | الملف غير محوَّل |  |
-| components/comments/CommentsList.tsx | 76 | إعادة المحاولة | — | comments | ثابت (JSX) | الملف غير محوَّل |  |
+| components/comments/CommentsList.tsx | 72 | إعادة المحاولة | — | comments | ثابت (JSX) | الملف غير محوَّل |  |
 | components/comments/utils.ts | 4 | آ | — | comments | ثابت | الملف غير محوَّل |  |
 | components/comments/utils.ts | 13 | آ | — | comments | ثابت | الملف غير محوَّل |  |
 | components/error-boundary.tsx | 92 | تعطل جزء من التطبيق | — | errors | ثابت | الملف غير محوَّل |  |
@@ -3297,34 +3285,32 @@
 | features/admin-panel/console/format.ts | 295 | بدون اسم مستخدم | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/console/format.ts | 309 | بدون اسم | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/console/format.ts | 311 | حساب مسجّل بلا ملف شخصي | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 354 | الحسابات والمستخدمون | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 355 | عرض الحسابات وبياناتها المسموحة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 360 | التعطيل والطعون | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 361 | تعطيل الحسابات وإعادة تفعيلها وحسم الطعون. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 366 | إدارة المحتوى | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 367 | إشراف المحتوى المخالف. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 372 | التوصية والترويج | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 373 | توصية المنشورات وترويجها بمدة محددة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 378 | مراجعة البلاغات | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 379 | مراجعة البلاغات وحسمها. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 384 | بلاغات المشاكل | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 385 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 390 | مراجعة الرسائل | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 391 | مراجعة بلاغات الرسائل: بلاغ حقيقي وسبب مسجّل وسياق 25 رسالة فقط. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 396 | سجلات التدقيق | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 397 | قراءة سجل التدقيق الإداري. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 402 | فحص النظام والإشعارات | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 403 | مراقبة الإشعارات وتشخيص النظام، وتشغيل الإعلانات العادية وحدود إدارتها. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 431 | إدارة الأدوار والصلاحيات | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 433 | منح الصلاحيات الفردية وسحبها على الحسابات المسجّلة؛ محصورة في الحساب الإداري المعتمد ولا تُمنح لغيره. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 439 | الخزينة والمالية | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 441 | صلاحيات مالية محصورة في الحساب المالي المعتمد؛ تُعرض كاملة في القائمة ولا تُمنح من اللوحة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 453 | منح الهدايا | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 454 | السماح للحساب بإرسال الهدايا مجاناً دون خصم العملات أو مشاهدة الإعلانات. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 460 | زوار الملف | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 461 | إتاحة شاشة «زوار الملف» لصاحب الحساب ليرى من زار ملفه الشخصي. مستقلة ولا تمنح أي صلاحية إدارية أو وصولاً للوحة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 475 | منح الأنيميشن | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/console/format.ts | 477 | تشغيل حركة الدخول السينمائية في الملف الشخصي لهذا الحساب أو سحبها منه. استحقاق مستقل لا يمنح أي صلاحية إدارية. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 352 | الحسابات والمستخدمون | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 353 | عرض الحسابات وبياناتها المسموحة. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 358 | التعطيل والطعون | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 359 | تعطيل الحسابات وإعادة تفعيلها وحسم الطعون. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 364 | إدارة المحتوى | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 365 | إشراف المحتوى المخالف. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 370 | التوصية والترويج | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 371 | توصية المنشورات وترويجها بمدة محددة. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 376 | مراجعة البلاغات | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 377 | مراجعة البلاغات وحسمها. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 382 | بلاغات المشاكل | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 383 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 388 | مراجعة الرسائل | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 389 | مراجعة بلاغات الرسائل: بلاغ حقيقي وسبب مسجّل وسياق 25 رسالة فقط. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 394 | سجلات التدقيق | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 395 | قراءة سجل التدقيق الإداري. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 400 | فحص النظام والإشعارات | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 401 | مراقبة الإشعارات وتشخيص النظام، وتشغيل الإعلانات العادية وحدود إدارتها. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 429 | إدارة الأدوار والصلاحيات | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 431 | منح الصلاحيات الفردية وسحبها على الحسابات المسجّلة؛ محصورة في الحساب الإداري المعتمد ولا تُمنح لغيره. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 437 | الخزينة والمالية | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 439 | صلاحيات مالية محصورة في الحساب المالي المعتمد؛ تُعرض كاملة في القائمة ولا تُمنح من اللوحة. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 451 | منح الهدايا | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 452 | السماح للحساب بإرسال الهدايا مجاناً دون خصم العملات أو مشاهدة الإعلانات. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 466 | منح الأنيميشن | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/console/format.ts | 468 | تشغيل حركة الدخول السينمائية في الملف الشخصي لهذا الحساب أو سحبها منه. استحقاق مستقل لا يمنح أي صلاحية إدارية. | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/console/menu.ts | 26 | تعطيل الحساب | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/console/menu.ts | 32 | توثيق الحساب | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/console/menu.ts | 38 | عرض بيانات المستخدم | — | admin | ثابت | الملف غير محوَّل |  |
@@ -3355,48 +3341,46 @@
 | features/admin-panel/console/sections.ts | 50 | الرقم التأسيسي | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/console/sections.ts | 51 | اليوزرات | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/hooks/useMySuspension.ts | 69 | تعذّر التحقق من حالة التعطيل | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 71 | قراءة الأرصدة | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 71 | الاطلاع على أرصدة المستخدمين والخزينة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 72 | قراءة المدفوعات | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 72 | الاطلاع على المدفوعات وأعلى الحزم. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 73 | التحويلات المالية | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 73 | تنفيذ التحويلات المالية وعمليات الخزينة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 74 | طلبات السحب | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 74 | مراجعة واعتماد طلبات السحب. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 75 | السجلات المالية | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 75 | الاطلاع على السجلات المالية والتدقيق المالي. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 77 | إدارة الحسابات والمستخدمين | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 77 | عرض وإدارة الحسابات والمستخدمين. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 78 | التعطيل والحذف والطعون | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 78 | تعطيل الحسابات مؤقتاً/ دائماً ومراجعة الطعون. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 79 | الحذف النهائي الآمن | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 79 | حذف الحسابات وفق سياسة احتفاظ آمنة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 80 | إدارة المحتوى | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 80 | إدارة المنشورات والقصص والتعليقات وحذف المخالف. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 81 | توصية المنشورات وترويجها | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 81 | توصية المنشورات وترويجها وترتيب أولويتها. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 82 | البلاغات والمراجعة القانونية | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 82 | مراجعة البلاغات الرسمية وحلّها. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 83 | قراءة بلاغات المشاكل | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 83 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 84 | مراجعة الرسائل المصرح بها | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 84 | الاطلاع على الرسائل فقط بمرجع قانوني/بلاغ موثّق. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 85 | إدارة الأدوار والصلاحيات | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 85 | منح/سحب صلاحيات مفوّضة مضبوطة. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 86 | أدوات فحص النظام والإشعارات | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 86 | مراقبة الإشعارات وتشخيص النظام. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 87 | إدارة الإعلانات | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 87 | تشغيل/إيقاف الإعلانات العادية وحدودها لكل موضع (لا علاقة لها بالمكافأة). | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 88 | سجلات التدقيق | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 88 | الاطلاع على سجل التدقيق الإداري. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 89 | منح الهدايا مجاناً | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 89 | إرسال الهدايا ونقاط الشعبية دون خصم العملات أو مشاهدة إعلانات المكافآت. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 91 | زوار الملف | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 91 | إتاحة شاشة «زوار الملف» لصاحب الحساب ليرى من زار ملفه الشخصي. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 179 | التفويض محصور في الحسابات الإدارية فقط. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 182 | هذه الصلاحية غير قابلة للتفويض (مالية أو إدارة أدوار). | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 187 | لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية. | — | admin | ثابت | الملف غير محوَّل |  |
-| features/admin-panel/permissions/catalog.ts | 196 | المفوّض لا يملك هذه الصلاحية ليمنحها. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 69 | قراءة الأرصدة | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 69 | الاطلاع على أرصدة المستخدمين والخزينة. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 70 | قراءة المدفوعات | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 70 | الاطلاع على المدفوعات وأعلى الحزم. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 71 | التحويلات المالية | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 71 | تنفيذ التحويلات المالية وعمليات الخزينة. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 72 | طلبات السحب | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 72 | مراجعة واعتماد طلبات السحب. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 73 | السجلات المالية | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 73 | الاطلاع على السجلات المالية والتدقيق المالي. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 75 | إدارة الحسابات والمستخدمين | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 75 | عرض وإدارة الحسابات والمستخدمين. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 76 | التعطيل والحذف والطعون | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 76 | تعطيل الحسابات مؤقتاً/ دائماً ومراجعة الطعون. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 77 | الحذف النهائي الآمن | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 77 | حذف الحسابات وفق سياسة احتفاظ آمنة. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 78 | إدارة المحتوى | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 78 | إدارة المنشورات والقصص والتعليقات وحذف المخالف. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 79 | توصية المنشورات وترويجها | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 79 | توصية المنشورات وترويجها وترتيب أولويتها. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 80 | البلاغات والمراجعة القانونية | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 80 | مراجعة البلاغات الرسمية وحلّها. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 81 | قراءة بلاغات المشاكل | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 81 | الاطلاع على بلاغات المشاكل والأعطال التي يرسلها المستخدمون وصورها. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 82 | مراجعة الرسائل المصرح بها | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 82 | الاطلاع على الرسائل فقط بمرجع قانوني/بلاغ موثّق. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 83 | إدارة الأدوار والصلاحيات | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 83 | منح/سحب صلاحيات مفوّضة مضبوطة. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 84 | أدوات فحص النظام والإشعارات | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 84 | مراقبة الإشعارات وتشخيص النظام. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 85 | إدارة الإعلانات | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 85 | تشغيل/إيقاف الإعلانات العادية وحدودها لكل موضع (لا علاقة لها بالمكافأة). | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 86 | سجلات التدقيق | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 86 | الاطلاع على سجل التدقيق الإداري. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 87 | منح الهدايا مجاناً | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 87 | إرسال الهدايا ونقاط الشعبية دون خصم العملات أو مشاهدة إعلانات المكافآت. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 174 | التفويض محصور في الحسابات الإدارية فقط. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 177 | هذه الصلاحية غير قابلة للتفويض (مالية أو إدارة أدوار). | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 182 | لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية. | — | admin | ثابت | الملف غير محوَّل |  |
+| features/admin-panel/permissions/catalog.ts | 190 | المفوّض لا يملك هذه الصلاحية ليمنحها. | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/services/appealAttachments.ts | 62 | الجلسة غير متاحة؛ لم يُرفع الملف. | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/services/appealAttachments.ts | 68 | عميل التخزين غير متاح؛ لم يُرفع الملف. | — | admin | ثابت | الملف غير محوَّل |  |
 | features/admin-panel/services/appealAttachments.ts | 75 | تعذّر رفع الملف. | — | admin | ثابت | الملف غير محوَّل |  |

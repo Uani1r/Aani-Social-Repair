@@ -40,6 +40,7 @@ import { useMediaUrl } from '@/lib/mediaAccess';
 import { useReelViewTracking } from '@/lib/reelViews';
 import { useReelImageImpression } from '@/lib/reelImpressions';
 import { useReelSurfaceImpression } from '@/lib/impressions';
+import { useTranslation } from '@/i18n';
 
 const hasOpenFeedDialog = () => typeof document !== 'undefined' && Array.from(document.querySelectorAll(
   '[role="dialog"]:not([aria-hidden="true"]):not([aria-modal="false"]):not([data-state="closed"])',
@@ -69,6 +70,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
   /** شاشة الريلز الرئيسية تحدد الفيديو النشط من فهرس التمرير بدل انتظار عتبة الظهور. */
   playbackActive?: boolean;
 }) {
+  const { t, language } = useTranslation();
+  const direction = language === 'en' ? 'ltr' : 'rtl';
   const videoRef = useRef<HTMLVideoElement>(null);
   const backgroundMediaSuspended = useSyncExternalStore(
     subscribeBackgroundMediaSuspension,
@@ -436,12 +439,12 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       if (result.error) throw result.error;
     } catch {
       setFeedback(previousFeedback);
-      alert('تعذر حفظ اختيارك. تأكد من تطبيق ترحيل تفاعلات المنشورات في Supabase.');
+      alert(t('reels.feedbackSaveFailed'));
     }
   };
 
   const reportPost = async () => {
-    const reason = window.prompt('ما سبب الإبلاغ عن هذا الريل؟');
+    const reason = window.prompt(t('reels.reportPrompt'));
     if (!reason?.trim() || !supabaseConfigured) return;
     // الجدول في قاعدة البيانات هو public.reports (لا يوجد post_reports)،
     // وأعمدته post_id / reporter_id / reason مطابقة لما يُرسل هنا.
@@ -451,10 +454,10 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       reason: reason.trim(),
     });
     if (error) {
-      alert(error.code === '23505' ? 'سبق أن أبلغت عن هذا الريل.' : 'تعذر إرسال البلاغ. تأكد من تطبيق ترحيل التفاعلات في Supabase.');
+      alert(error.code === '23505' ? t('reels.alreadyReported') : t('reels.reportFailed'));
       return;
     }
-    alert('تم إرسال البلاغ للمراجعة.');
+    alert(t('posts.reportSent'));
   };
 
   const getTrimEnd = (video: HTMLVideoElement) => {
@@ -608,7 +611,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       let mediaUrl = post.media_url;
       let mediaUrls = post.media_urls?.length ? post.media_urls : (post.media_url ? [post.media_url] : []);
       if (replacementFile) {
-        if (!replacementFile.type.startsWith('video/')) throw new Error('اختر ملف فيديو بدلًا من الصورة.');
+        if (!replacementFile.type.startsWith('video/')) throw new Error(t('reels.chooseVideoNotImage'));
         const safeName = replacementFile.name.replace(/[^a-zA-Z0-9._-]/g, '-') || 'reel-video';
         const path = `${currentUserId}/${post.id}/edited-${Date.now()}-${safeName}`;
         await uploadMedia({ file: replacementFile, path });
@@ -626,20 +629,20 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       setReplacementFile(null);
       onRefresh();
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'تعذر تعديل الريل. حاول مرة أخرى.');
+      alert(error instanceof Error ? error.message : t('reels.editFailed'));
     } finally {
       setBusy(false);
     }
   };
 
   const deletePost = async () => {
-    if (!supabaseConfigured || !window.confirm('هل أنت متأكد من رغبتك في حذف هذا الريل؟')) return;
+    if (!supabaseConfigured || !window.confirm(t('reels.deleteConfirm'))) return;
     // مسار المالك: حذف الصف بشرط الملكية، وTrigger media_deletion_jobs
     // يسجّل روابط الوسائط لتنظيف ImageKit بالآلية الحالية.
     if (post.user_id === currentUserId) {
       const { error } = await supabase.from('posts').delete().eq('id', post.id).eq('user_id', currentUserId);
       if (error) {
-        alert('تعذر حذف الريل. حاول مرة أخرى.');
+        alert(t('reels.deleteFailed'));
         return;
       }
       onRefresh();
@@ -648,7 +651,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
     // الحذف الإداري عبر RPC يتحقق من admin.content.moderate خادمياً.
     const result = await adminDeletePost({ postId: post.id });
     if (!result.ok || result.data?.ok !== true) {
-      alert('تعذر حذف الريل. حاول مرة أخرى.');
+      alert(t('reels.deleteFailed'));
       return;
     }
     onRefresh();
@@ -728,7 +731,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
                 onError={() => {
                   setIsMediaLoading(false);
                   setIsBuffering(false);
-                  console.warn('[reels] تعذر تحميل الفيديو من مصدره', { id: post.id });
+                  console.warn('[reels] failed to load video from source', { id: post.id });
                 }}
                 onCanPlay={handleVideoCanPlay}
                 onPlaying={() => {
@@ -759,7 +762,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
               {/* مؤشر تحميل خفيف حتى onLoadedData/onCanPlay وأثناء أي تجمد مؤقت للبث */}
               {isVisible && !manuallyPausedRef.current && (isMediaLoading || isBuffering) && (
                 <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center">
-                  <Loader2 className="h-9 w-9 animate-spin text-white/75" aria-label="جارٍ تحميل الفيديو" />
+                  <Loader2 className="h-9 w-9 animate-spin text-white/75" aria-label={t('reels.loadingVideo')} />
                 </div>
               )}
             </>
@@ -769,13 +772,13 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       <div className="reel-gradient-top" aria-hidden="true" />
       <div className="reel-top-bar" dir="ltr">
         {onClose && (
-          <button type="button" onClick={onClose} aria-label="إغلاق استعراض الريل" className="reel-top-button">
+          <button type="button" onClick={onClose} aria-label={t('reels.closeViewer')} className="reel-top-button">
             <X size={26} strokeWidth={2} />
           </button>
         )}
         <button
           type="button"
-          aria-label={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
+          aria-label={muted ? t('reels.unmute') : t('reels.mute')}
           aria-pressed={muted}
           onClick={() => {
             playbackGestures.revealControlsBriefly();
@@ -800,7 +803,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       {post.repost_attribution && (
         <div
           className={`reel-repost-pill${repostNoticeExpanded ? ' is-expanded' : ''}`}
-          aria-label={`${displayName(post.repost_attribution)} أعاد نشر هذا الريل`}
+          aria-label={t('reels.repostedByAria', { name: displayName(post.repost_attribution) })}
           dir="rtl"
         >
           <span className="reel-repost-avatar"><Avatar profile={post.repost_attribution} /></span>
@@ -823,7 +826,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
                 </span>
               ) : null}
             </span>
-            <span>أعاد النشر</span>
+            <span>{t('reels.repostedBadge')}</span>
             <Repeat size={14} aria-hidden="true" />
           </span>
         </div>
@@ -834,25 +837,25 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
           <div className="mb-2 flex items-center justify-between gap-3 text-xs">
             <span className="flex items-center gap-2">
               {pendingState.stage === 'success' || pendingState.stage === 'ready' ? <CheckCircle2 size={15} className="text-emerald-400" /> : pendingState.stage === 'failed' ? <X size={15} className="text-rose-400" /> : <Loader2 size={15} className="animate-spin text-[#f1a17f]" />}
-              {pendingState.phaseLabel || (pendingState.stage === 'uploading' ? 'جارٍ رفع الريل' : pendingState.stage === 'processing' ? 'جارٍ ضغط الفيديو وتجهيزه' : pendingState.stage === 'publishing' ? 'جارٍ حفظ الريل' : pendingState.stage === 'ready' ? 'تم رفع الريل ونشره' : pendingState.stage === 'success' ? 'تم نشر الريل' : 'تعذر نشر الريل')}
+              {pendingState.phaseLabel || (pendingState.stage === 'uploading' ? t('reels.stageUploading') : pendingState.stage === 'processing' ? t('posts.stageProcessing') : pendingState.stage === 'publishing' ? t('reels.stagePublishing') : pendingState.stage === 'ready' ? t('reels.stageReady') : pendingState.stage === 'success' ? t('reels.stageSuccess') : t('reels.stageFailed'))}
             </span>
             {pendingState.stage !== 'failed' && <span>{pendingState.progress}%</span>}
           </div>
           {pendingState.stage !== 'failed' ? (
             <>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/15" role="progressbar" aria-label="تقدم نشر الريل" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pendingState.progress}>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/15" role="progressbar" aria-label={t('reels.publishProgress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pendingState.progress}>
                 <div className={`h-full rounded-full transition-[width] duration-200 ${pendingState.stage === 'success' || pendingState.stage === 'ready' ? 'bg-emerald-400' : 'bg-[#f1a17f]'}`} style={{ width: `${pendingState.progress}%` }} />
               </div>
               {pendingState.cancel && pendingState.stage !== 'ready' && pendingState.stage !== 'success' && (
-                <button type="button" onClick={pendingState.cancel} className="mt-2 rounded-full bg-white/10 px-3 py-1 text-[11px] text-white/80 hover:bg-white/15">إلغاء</button>
+                <button type="button" onClick={pendingState.cancel} className="mt-2 rounded-full bg-white/10 px-3 py-1 text-[11px] text-white/80 hover:bg-white/15">{t('common.cancel')}</button>
               )}
             </>
           ) : (
             <>
-              <p role="alert" data-video-test-visible="true" className="text-xs leading-5 text-rose-200">{pendingState.error || 'حدث خطأ أثناء نشر الريل.'}</p>
+              <p role="alert" data-video-test-visible="true" className="text-xs leading-5 text-rose-200">{pendingState.error || t('reels.unexpectedPublishError')}</p>
               <div className="mt-2 flex gap-2">
-                <button type="button" onClick={onRetryPending} className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs"><RotateCcw size={13} /> إعادة المحاولة</button>
-                <button type="button" onClick={onDismissPending} className="rounded-full px-3 py-1.5 text-xs text-white/70">إزالة</button>
+                <button type="button" onClick={onRetryPending} className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs"><RotateCcw size={13} /> {t('common.retry')}</button>
+                <button type="button" onClick={onDismissPending} className="rounded-full px-3 py-1.5 text-xs text-white/70">{t('posts.dismiss')}</button>
               </div>
             </>
           )}
@@ -867,7 +870,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
               <span className="tabular-nums">{formatReelTime(Math.max(0, timelineEnd - timelineStart))}</span>
             </div>
           </div>
-          <div className="feed-video-timeline absolute inset-x-0 bottom-0 z-40 h-[3px] bg-white/30" aria-label="شريط تقدم الفيديو">
+          <div className="feed-video-timeline absolute inset-x-0 bottom-0 z-40 h-[3px] bg-white/30" aria-label={t('reels.videoProgressBar')}>
             <div className="h-full bg-white" style={{ width: `${timelineProgress}%` }} />
             <input
               type="range"
@@ -882,7 +885,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
                 if (videoRef.current) videoRef.current.currentTime = nextTime;
               }}
               className="feed-video-timeline-input"
-              aria-label="تقدم الفيديو"
+              aria-label={t('reels.videoProgress')}
               disabled={videoDuration <= 0}
             />
           </div>
@@ -907,11 +910,11 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
       )}
       <div className="reel-gradient-bottom" aria-hidden="true" />
       {/* معلومات الحساب فوق الوسيط (تبقى منفصلة عن شريط الصوت في التدفق) */}
-      <div className="absolute inset-x-0 bottom-3 z-10 px-4" dir="rtl" style={{ pointerEvents: 'none' }}>
+      <div className="absolute inset-x-0 bottom-3 z-10 px-4" dir={direction} style={{ pointerEvents: 'none' }}>
         <div className="reel-account-row">
           <Link
             href={`/profile/${encodeURIComponent(post.user_id)}`}
-            aria-label={`عرض ملف ${displayName(post.author)}`}
+            aria-label={t('posts.viewProfileOf', { name: displayName(post.author) })}
             className="reel-avatar-frame"
             style={{ pointerEvents: 'auto' }}
           >
@@ -941,7 +944,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
               setShowEditSheet(true);
             }}
             onOpenPrivacySettings={() => setShowPrivacySheet(true)}
-            onPromote={() => alert('خدمة ترويج المنشورات غير متاحة بعد.')}
+            onPromote={() => alert(t('posts.promoteUnavailable'))}
             onDelete={() => void deletePost()}
             onReport={() => void reportPost()}
             onFeedback={value => void saveFeedback(value)}
@@ -961,7 +964,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
           <button
             type="button"
             onClick={toggleLike}
-            aria-label={liked ? 'إلغاء الإعجاب' : 'إعجاب'}
+            aria-label={liked ? t('posts.unlike') : t('posts.like')}
             aria-pressed={liked}
             className="border-0 bg-transparent p-0 text-inherit"
           >
@@ -973,7 +976,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             <button
               type="button"
               onClick={() => setShowLikesSheet(true)}
-              aria-label="عرض قائمة الإعجابات"
+              aria-label={t('posts.viewLikes')}
               className="border-0 bg-transparent p-0 text-[11px] font-semibold leading-none text-white"
             >
               {likesCount}
@@ -982,23 +985,23 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
         </div>
 
         {commentsVisible && (
-          <button type="button" onClick={() => onOpenComments(post.id)} aria-label="التعليقات" className="reel-sidebar-button pointer-events-auto">
+          <button type="button" onClick={() => onOpenComments(post.id)} aria-label={t('reels.comments')} className="reel-sidebar-button pointer-events-auto">
             <MessageCircle size={24} strokeWidth={2} />
             <span>{interactions.comments}</span>
           </button>
         )}
 
-        <button type="button" onClick={toggleRepost} aria-label={reposted ? 'إلغاء إعادة النشر' : 'إعادة النشر'} aria-pressed={reposted} className={`reel-sidebar-button pointer-events-auto ${reposted ? 'is-reposted' : ''}`}>
+        <button type="button" onClick={toggleRepost} aria-label={reposted ? t('posts.undoRepost') : t('posts.repost')} aria-pressed={reposted} className={`reel-sidebar-button pointer-events-auto ${reposted ? 'is-reposted' : ''}`}>
           <RepostIcon active={reposted} size={24} strokeWidth={2} />
           <span>{repostsCount}</span>
         </button>
 
-        <button type="button" onClick={() => setShowShareSheet(true)} aria-label="مشاركة" className="reel-sidebar-button pointer-events-auto">
+        <button type="button" onClick={() => setShowShareSheet(true)} aria-label={t('reels.share')} className="reel-sidebar-button pointer-events-auto">
           <Send size={24} strokeWidth={2} />
           <span>{sharesCount}</span>
         </button>
 
-        <button type="button" onClick={toggleBookmark} aria-label="حفظ" aria-pressed={saved} className={`reel-sidebar-button pointer-events-auto ${saved ? 'is-saved' : ''}`}>
+        <button type="button" onClick={toggleBookmark} aria-label={t('reels.save')} aria-pressed={saved} className={`reel-sidebar-button pointer-events-auto ${saved ? 'is-saved' : ''}`}>
           <Bookmark size={24} strokeWidth={2} fill={saved ? 'currentColor' : 'none'} />
         </button>
       </div>
@@ -1012,7 +1015,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
         {hasReelSound && (
           <PostAudioBadge
             soundId={post.sound_id || null}
-            title={soundLabel || 'الصوت الأصلي'}
+            title={soundLabel || t('posts.originalSound')}
             creatorName={displayName(post.author)}
             sourceVideoUrl={post.audio_url || null}
             previewUrl={post.sound?.preview_url || null}
@@ -1025,7 +1028,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             <p ref={captionRef} className="reel-caption-preview">{post.content}</p>
             {captionHasMore && (
               <button type="button" onClick={() => setShowCaptionSheet(true)} className="reel-caption-more">
-                عرض المزيد
+                {t('reels.showMore')}
               </button>
             )}
           </div>
@@ -1047,7 +1050,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             controls
             loop
             preload="none"
-            aria-label="الصوت المرفق بالريل"
+            aria-label={t('reels.attachedAudio')}
             className="mt-2 w-full max-w-[280px]"
           />
         )}
@@ -1059,7 +1062,7 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
             role="dialog"
             aria-modal="true"
             aria-labelledby="reel-caption-sheet-title"
-            dir="rtl"
+            dir={direction}
             className="reel-caption-sheet fixed inset-x-0 bottom-0 z-[71] max-h-[70dvh] overflow-y-auto rounded-t-[24px] border border-white/10 bg-[#18181b] px-5 pt-2 text-white shadow-[0_-12px_50px_rgba(0,0,0,0.45)]"
             style={{
               transform: captionDragOffset > 0 ? `translate3d(0, ${captionDragOffset}px, 0)` : undefined,
@@ -1080,8 +1083,8 @@ export default function ReelSlide({ post, currentUserId, onOpenComments, onRefre
               <span className="h-1 w-10 rounded-full bg-zinc-600" aria-hidden="true" />
             </div>
             <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 id="reel-caption-sheet-title" className="text-base font-bold">الوصف</h2>
-              <button type="button" onClick={() => setShowCaptionSheet(false)} className="rounded-full p-2 text-zinc-300 hover:bg-white/10" aria-label="إغلاق الوصف">
+              <h2 id="reel-caption-sheet-title" className="text-base font-bold">{t('reels.description')}</h2>
+              <button type="button" onClick={() => setShowCaptionSheet(false)} className="rounded-full p-2 text-zinc-300 hover:bg-white/10" aria-label={t('reels.closeDescription')}>
                 <X size={18} />
               </button>
             </div>

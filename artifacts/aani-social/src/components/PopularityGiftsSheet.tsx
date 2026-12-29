@@ -40,6 +40,7 @@ import {
 import { refreshWalletBalance } from '@/lib/walletBalanceLive';
 import { walletBalanceBreakdown, walletBalanceLabel } from '@/lib/walletBalanceStore';
 import { toast } from 'sonner';
+import { useTranslation } from '@/i18n';
 
 type PopularityGiftsSheetProps = {
   open: boolean;
@@ -75,6 +76,8 @@ export default function PopularityGiftsSheet({
   initialLogScrollTop,
   initialLogPage,
 }: PopularityGiftsSheetProps) {
+  const { t, language } = useTranslation();
+  const direction = language === 'en' ? 'ltr' : 'rtl';
   useOverlayBack(open, onClose);
   const isOwner = userId === currentUserId;
   // إعلان Native Banner داخل النافذة أسفل العنوان: مكوّنه يحجز مساحته بنفسه
@@ -149,7 +152,7 @@ export default function PopularityGiftsSheet({
       if (error) throw error;
       setHideHistory(next);
     } catch {
-      setHideError('تعذّر حفظ الإعداد');
+      setHideError(t('gifts.hideSettingFailed'));
     } finally {
       setHideSaving(false);
     }
@@ -448,7 +451,7 @@ export default function PopularityGiftsSheet({
   const onRecharge = () => {
     // عملية الشحن معطلة إلى حين تكامل مزود دفع فعّال من جهة الخادم.
     // لا يُضف أي رصيد، ولا يُستدعى أي مسار شحن من واجهة المستخدم.
-    toast.info('خدمة شحن الرصيد غير متاحة حالياً.');
+    toast.info(t('gifts.rechargeUnavailable'));
   };
 
   const handleSend = async () => {
@@ -471,7 +474,7 @@ export default function PopularityGiftsSheet({
         attempt.giftId !== activeAttempt.giftId)
     ) {
       // درع: لا نعيد استخدام مفتاح قديم مع مستلم/هدية مختلفين.
-      toast.error('لا يمكن تغيير الهدية أو المستلم قبل حسم العملية المعلقة.');
+      toast.error(t('gifts.pendingAttemptLocked'));
       return;
     }
 
@@ -488,11 +491,11 @@ export default function PopularityGiftsSheet({
           // نتيجة غير محسومة (نقل/اتصال/مهلة/انقطاع): نُبقي نفس المحاولة والمفتاح
           // ونعرض إعادة المحاولة، دون اعتبارها رفضاً نهائياً.
           setAttempt({ ...activeAttempt, status: 'inconclusive' });
-          toast.error(result.error || 'تعذّر تأكيد الإرسال. أعد المحاولة.');
+          toast.error(result.error || t('gifts.confirmFailed'));
           return;
         }
         // رفض مؤكد من الخادم (رصيد/هدية/صلاحية): العملية محسومة كفشل.
-        toast.error(result.error || 'فشل إرسال الهدية.');
+        toast.error(result.error || t('gifts.sendFailed'));
         setAttempt(null);
         return;
       }
@@ -503,15 +506,15 @@ export default function PopularityGiftsSheet({
       await refresh();
       toast.success(
         result.duplicate
-          ? 'تم استلام الطلب (مكرر، لم يُخصم رصيد إضافي).'
-          : 'تم إرسال الهدية بنجاح.'
+          ? t('gifts.duplicateRequest')
+          : t('gifts.sentSuccessfully')
       );
     } catch (error) {
       // خطأ غير متوقع (نقل/شبكة): نتيجة غير محسومة، نُبقي المفتاح ونقفل الاختيار
       // لإعادة المحاولة بنفس العملية دون خصم مزدوج.
       console.error('[popularity sheet] تعذر الإرسال:', error);
       setAttempt({ ...activeAttempt, status: 'inconclusive' });
-      toast.error(error instanceof Error ? error.message : 'تعذّر الإرسال. أعد المحاولة.');
+      toast.error(error instanceof Error ? error.message : t('gifts.sendRetry'));
     }
   };
 
@@ -556,11 +559,11 @@ export default function PopularityGiftsSheet({
   const sheetRoot = (
     <div
       className={cn('popularity-sheet-overlay fixed inset-0 z-[2000]', !open ? 'pointer-events-none' : undefined)}
-      dir="rtl"
+      dir={direction}
       role="dialog"
       aria-modal="true"
       aria-hidden={!open ? 'true' : undefined}
-      aria-label="وسم الشعبية"
+      aria-label={t('gifts.popularityTitle')}
       data-ad-owner="popularity-sheet"
       onPointerDown={stop}
       onPointerMove={stop}
@@ -625,11 +628,11 @@ export default function PopularityGiftsSheet({
             type="button"
             onClick={onClose}
             className="absolute left-4 top-1/2 -translate-y-1/2 z-20 rounded-full p-1.5 text-zinc-400 transition hover:bg-[#2A2A2E] hover:text-white"
-            aria-label="إغلاق وسم الشعبية"
+            aria-label={t('gifts.closePopularity')}
           >
             <X size={20} />
           </button>
-          <h2 className="flex-1 text-center text-lg font-bold text-white">وسم الشعبية</h2>
+          <h2 className="flex-1 text-center text-lg font-bold text-white">{t('gifts.popularityTitle')}</h2>
         </header>
 
         {/* إعلان Native Banner داخل النافذة أسفل العنوان: مساحة محجوزة بحجمه،
@@ -643,7 +646,7 @@ export default function PopularityGiftsSheet({
           <div className="rounded-xl border border-[#333] bg-[#101012] p-[clamp(8px,1.3dvh,12px)]">
             <div className="flex flex-row justify-between gap-2">
               <h3 className="text-right text-xs font-semibold text-zinc-400">
-                إجمالي وسم الشعبية
+                {t('gifts.totalPopularity')}
               </h3>
               {(isOwner || canReadHistory) && (
                 <button
@@ -651,9 +654,9 @@ export default function PopularityGiftsSheet({
                   disabled={sending || showLog}
                   onClick={() => setShowLog(true)}
                   className="rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-1.5 text-xs font-semibold text-white transition disabled:opacity-50 hover:bg-[#2A2A2E]"
-                  aria-label="فتح سجل وسم الشعبية"
+                  aria-label={t('gifts.openHistoryAria')}
                 >
-                  السجل
+                  {t('gifts.history')}
                 </button>
               )}
             </div>
@@ -663,11 +666,11 @@ export default function PopularityGiftsSheet({
               </span>
               {(isOwner || canReadHistory) && (
                 <p className="text-xs text-zinc-500">
-                  {totalReceived} هدية مستلمة
+                  {t('gifts.receivedCount', { count: totalReceived })}
                 </p>
               )}
               {!isOwner && !canReadHistory && (
-                <p className="text-xs text-zinc-500">سجل الهدايا خاص</p>
+                <p className="text-xs text-zinc-500">{t('gifts.historyPrivate')}</p>
               )}
             </div>
           </div>
@@ -675,13 +678,13 @@ export default function PopularityGiftsSheet({
           {/* ===== الرصيد والشحن: رصيد + زرا شحن/اكسب مجاناً موحّدان ===== */}
           <div className="flex flex-col gap-2">
             <div
-              dir="rtl"
+              dir={direction}
               className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-2.5 py-[clamp(4px,0.8dvh,6px)] text-white"
-              aria-label="رصيد العملات"
+              aria-label={t('gifts.coinBalance')}
             >
               <span
                 className="flex items-center gap-1 text-sm font-bold leading-none tabular-nums"
-                title={walletBalanceBreakdown(wallet) || 'جارٍ قراءة الرصيد من الخادم'}
+                title={walletBalanceBreakdown(wallet) || t('gifts.readingBalance')}
               >
                 <GoldCoin size={14} />
                 <span data-wallet-balance>{walletBalanceLabel(wallet)}</span>
@@ -693,11 +696,11 @@ export default function PopularityGiftsSheet({
                 type="button"
                 disabled
                 onClick={onRecharge}
-                title="خدمة الشحن غير متاحة"
+                title={t('gifts.rechargeUnavailableShort')}
                 className="popularity-action-button flex flex-1 min-w-0 items-center justify-center gap-1.5 h-11 rounded-xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 text-sm font-bold text-white/70 transition disabled:opacity-70 hover:bg-[#222226]"
               >
                 <Plus size={14} className="opacity-80" />
-                <span className="leading-none">شحن</span>
+                <span className="leading-none">{t('gifts.recharge')}</span>
               </button>
 
               {/* زر الربح المجاني: نفس مكوّن الإعدادات (إعلان مكافأة + SSV). */}
@@ -711,7 +714,7 @@ export default function PopularityGiftsSheet({
               )}
               {freeGiftAccess && (
                 <div className="flex-1 text-xs text-emerald-400 text-center self-center">
-                  الهدايا مجانية بصلاحية الإدارة
+                  {t('gifts.freeWithAdminAccess')}
                 </div>
               )}
             </div>
@@ -721,7 +724,7 @@ export default function PopularityGiftsSheet({
           {!isOwner && (
             <>
           <p className="text-xs text-zinc-500 text-right">
-            اختر هدية لإرسالها (الهدايا غير المتاحة لرصيدك لا يمكن اختيارها)
+            {t('gifts.chooseGiftHint')}
           </p>
           <div className="grid grid-cols-3 gap-[clamp(6px,1dvh,8px)]">
             {catalogLoading ? (
@@ -767,7 +770,7 @@ export default function PopularityGiftsSheet({
                       {getGiftDisplayName(gift.name)}
                     </span>
                     <span className="flex items-center justify-center gap-0.5 text-xs font-semibold text-[#FBBF24]">
-                      {freeGiftAccess ? 'مجانية' : (<><GoldCoin size={12} /><span>{gift.price}</span></>)}
+                      {freeGiftAccess ? t('gifts.free') : (<><GoldCoin size={12} /><span>{gift.price}</span></>)}
                     </span>
                   </button>
                 );
@@ -793,11 +796,11 @@ export default function PopularityGiftsSheet({
                   {getGiftDisplayName(selectedGift.name)}
                 </span>
                 <span className="text-xs text-zinc-500">
-                  {selectedGift.popularity_points} نقطة شعبية للمستلم
+                  {t('gifts.pointsForRecipient', { count: selectedGift.popularity_points })}
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#FBBF24] font-semibold">
-                {freeGiftAccess ? 'مجانية' : (<>السعر {selectedGift.price}<GoldCoin size={13} /></>)}
+                {freeGiftAccess ? t('gifts.free') : (<>{t('gifts.price')} {selectedGift.price}<GoldCoin size={13} /></>)}
               </span>
             </div>
           )}
@@ -809,7 +812,7 @@ export default function PopularityGiftsSheet({
             className="w-full rounded-xl py-[clamp(8px,1.5dvh,12px)] text-sm font-bold text-white shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {!selectedGift ? (
-              'اختر هدية للإرسال'
+              t('gifts.chooseGiftToSend')
             ) : sending ? (
               <>
                 <svg
@@ -833,13 +836,13 @@ export default function PopularityGiftsSheet({
                     d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
                   ></path>
                 </svg>
-                جارٍ الإرسال…
+                {t('gifts.sending')}
               </>
             ) : attempt?.status === 'inconclusive' ? (
-              'إعادة المحاولة'
+              t('gifts.retrySend')
             ) : (
               <span className="inline-flex items-center justify-center gap-1">
-                {freeGiftAccess ? 'إرسال هدية (مجاني)' : (<>إرسال هدية (السعر {selectedGift.price}<GoldCoin size={14} />)</>)}
+                {freeGiftAccess ? t('gifts.sendGiftFree') : (<>{t('gifts.sendGiftWithPrice', { price: selectedGift.price })}<GoldCoin size={14} /></>)}
               </span>
             )}
           </button>
@@ -889,11 +892,11 @@ export default function PopularityGiftsSheet({
   const logRoot = (
     <div
       className={cn('popularity-sheet-overlay fixed inset-0 z-[2060]', !showLog ? 'pointer-events-none' : undefined)}
-      dir="rtl"
+      dir={direction}
       role="dialog"
       aria-modal="true"
       aria-hidden={!showLog ? 'true' : undefined}
-      aria-label="سجل وسم الشعبية"
+      aria-label={t('gifts.historyTitle')}
       onPointerDown={stop}
       onPointerMove={stop}
       onPointerUp={stop}
@@ -954,7 +957,7 @@ export default function PopularityGiftsSheet({
             type="button"
             onClick={closeLog}
             className="absolute left-4 top-1/2 -translate-y-1/2 z-20 rounded-full p-1.5 text-zinc-400 transition hover:bg-[#2A2A2E] hover:text-white"
-            aria-label="إغلاق سجل وسم الشعبية"
+            aria-label={t('gifts.closeHistory')}
           >
             <X size={20} />
           </button>
@@ -966,14 +969,14 @@ export default function PopularityGiftsSheet({
               aria-pressed={hideHistory}
               className="absolute right-4 top-1/2 -translate-y-1/2 z-20 rounded-full border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#2A2A2E] disabled:opacity-50"
             >
-              {hideSaving ? 'جارٍ الحفظ…' : hideHistory ? 'إظهار السجل' : 'إخفاء السجل'}
+              {hideSaving ? t('gifts.saving') : hideHistory ? t('gifts.showHistory') : t('gifts.hideHistory')}
             </button>
           )}
           {hideError && (
             <span className="absolute right-4 top-full mt-1 text-xs text-red-400">{hideError}</span>
           )}
           <h2 className="flex-1 text-center text-lg font-bold text-white">
-            سجل وسم الشعبية
+            {t('gifts.historyTitle')}
           </h2>
         </header>
 
@@ -984,8 +987,8 @@ export default function PopularityGiftsSheet({
             <div className="flex flex-col items-center justify-center py-10 text-center">
               <p className="text-sm text-zinc-500">
                 {!isOwner && !canReadHistory
-                  ? 'سجل الهدايا المستلمة خاص لهذا الحساب.'
-                  : 'لا توجد هدايا مستلمة في سجل وسم الشعبية بعد.'}
+                  ? t('gifts.historyPrivateAccount')
+                  : t('gifts.historyEmpty')}
               </p>
             </div>
           ) : (
@@ -1038,23 +1041,23 @@ export default function PopularityGiftsSheet({
                           }}
                           onClick={handleOpenSender}
                           className="flex min-w-0 items-center gap-2 transition hover:opacity-90"
-                          aria-label={`فتح ملف ${sender ? displayName(sender) : 'مُرسل'}`}
+                          aria-label={t('gifts.openSenderProfile', { name: sender ? displayName(sender) : t('gifts.sender') })}
                         >
                           <Avatar profile={sender} />
                           <p className="text-sm font-semibold text-white text-right truncate">
-                            {sender ? displayName(sender) : 'مُرسل'}
+                            {sender ? displayName(sender) : t('gifts.sender')}
                           </p>
                         </Link>
                       ) : (
                         <div className="flex min-w-0 items-center gap-2">
                           <Avatar profile={sender} />
                           <p className="text-sm font-semibold text-white text-right truncate">
-                            {sender ? displayName(sender) : 'مُرسل'}
+                            {sender ? displayName(sender) : t('gifts.sender')}
                           </p>
                         </div>
                       )}
                       <p className="text-xs text-zinc-400 text-right truncate min-w-0 flex-1">
-                        {gift ? `${getGiftDisplayName(gift.name)} · ${gift.popularity_points} نقطة شعبية` : 'هدية'}
+                        {gift ? `${getGiftDisplayName(gift.name)} · ${t('gifts.pointsLabel', { count: gift.popularity_points })}` : t('gifts.gift')}
                       </p>
                     </div>
                     <p className="text-xs text-zinc-500 shrink-0 text-left">
@@ -1082,7 +1085,7 @@ export default function PopularityGiftsSheet({
               disabled={loadingMore}
               className="w-full rounded-xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-2 text-sm text-right transition disabled:opacity-60 hover:bg-[#1A1A1E]/80"
             >
-              {loadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد'}
+              {loadingMore ? t('common.loading') : t('gifts.loadMore')}
             </button>
           )}
         </div>
