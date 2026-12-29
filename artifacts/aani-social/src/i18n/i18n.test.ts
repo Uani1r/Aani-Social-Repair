@@ -309,6 +309,71 @@ test('الترجمة تعمل فوق i18next وreact-i18next لا فوق نظا�
   assert.ok(lock.includes('react-i18next'), 'pnpm-lock.yaml يحتوي react-i18next');
 });
 
+test('قيم ckb ليست نصوصاً إنجليزية كاملة وقيم en ليست عربية/كردية (باستثناءات موثقة)', () => {
+  const flat = (code: LanguageCode) => flatten(RESOURCES[code]);
+  const ar = flat('ar');
+  const ckb = flat('ckb');
+  const en = flat('en');
+  const arabic = /[\u0600-\u06FF]/;
+  const latin = /[A-Za-z]/;
+
+  // استثناءات موثقة: أسماء لغات وأحرف وأسماء منتجات/علامات تقنية داخل نص كردي.
+  const languageNames = new Set([
+    'common.kurdishAlphabet',
+    'settings.arabicLabel',
+    'settings.kurdishLabel',
+    'settings.englishLabel',
+  ]);
+  // كلمات لاتينية مسموحة داخل ckb: علامات تجارية ومصطلحات تقنية ووحدات وأكواد.
+  const allowedLatinTokens = new Set([
+    'English', 'Google', 'Apple', 'Supabase', 'CAPTCHA', 'Secrets', 'Auth', 'URL',
+    'Configuration', 'Redirect', 'URLs', 'HD', 'px', 'username', 'email', 'example', 'com',
+    'profiles', 'SQL', 'Aani', 'iOS', 'Android', 'APK',
+  ]);
+  for (const [key, value] of Object.entries(ckb)) {
+    if (languageNames.has(key)) continue;
+    if (!arabic.test(value)) {
+      assert.fail(`ckb:${key} لا يحتوي حروفاً عربية/كردية: ${value}`);
+    }
+    // لا تُقبل عبارة إنجليزية واضحة (كلمتان لاتينيتان فأكثر ليستا علامة مسموحة).
+    const withoutPlaceholders = value.replace(/\{\{[^}]*\}\}/g, ' ');
+    const latinWords = (withoutPlaceholders.match(/[A-Za-z][A-Za-z0-9_./-]*/g) ?? [])
+      .filter(word => !allowedLatinTokens.has(word) && !/^[0-9]+$/.test(word));
+    // أكواد ومسارات وأسماء ملفات (تحتوي . أو _ أو /) لا تُعدّ ترجمة إنجليزية.
+    const suspicious = latinWords.filter(word => !/[._\-/]/.test(word));
+    assert.ok(
+      suspicious.length < 2,
+      `ckb:${key} يبدو إنجليزياً غير مترجم: ${value}`,
+    );
+  }
+  for (const [key, value] of Object.entries(en)) {
+    if (languageNames.has(key)) continue;
+    assert.ok(!arabic.test(value), `en:${key} يحتوي حروفاً عربية/كردية: ${value}`);
+    assert.notEqual(key, value, `en:${key} قيمة مساوية للمفتاح`);
+  }
+  for (const [key, value] of Object.entries(ar)) {
+    if (languageNames.has(key) || key === 'common.appName' || key === 'settings.fontPreviewWord') continue;
+    assert.ok(arabic.test(value), `ar:${key} لا يحتوي حروفاً عربية: ${value}`);
+  }
+  // لا نقل لترجمة ckb إلى en أو العكس إلا في الأسماء الموثقة.
+  for (const key of Object.keys(ar)) {
+    if (languageNames.has(key)) continue;
+    assert.notEqual(ckb[key], en[key], `${key}: ckb وen متطابقتان`);
+    assert.notEqual(en[key], ar[key], `${key}: en منقول من ar`);
+  }
+});
+
+test('placeholders متطابقة بين اللغات الثلاث', () => {
+  const ar = flatten(RESOURCES.ar);
+  const placeholder = /\{\{\s*[^}]+\s*\}\}/g;
+  const signature = (text: string) => (text.match(placeholder) ?? []).map(item => item.replace(/\s+/g, '')).sort().join('|');
+  for (const [key, arValue] of Object.entries(ar)) {
+    const expected = signature(arValue);
+    assert.equal(signature(flatten(RESOURCES.ckb)[key] ?? ''), expected, `ckb:${key} placeholders مختلفة`);
+    assert.equal(signature(flatten(RESOURCES.en)[key] ?? ''), expected, `en:${key} placeholders مختلفة`);
+  }
+});
+
 test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
   const files = [
     '../pages/AuthPage.tsx',

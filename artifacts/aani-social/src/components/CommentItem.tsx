@@ -19,9 +19,18 @@ import CommentText from './CommentText';
 import UserIdentity from './UserIdentity';
 import { SignedImage } from './SignedMedia';
 import ProfileAvatar from '@/components/ProfileAvatar';
+import FollowButton from '@/components/FollowButton';
 import { cleanUsername, displayName } from '../lib/types';
 import { IDENTITY_BADGE_GAP_PX } from '../lib/textLayout';
 import { t as translate, useTranslation } from '@/i18n';
+
+/** حالة علاقة المتابعة الحقيقية لصاحب التعليق (من مستعلم المستضيف). */
+export interface CommentFollowInfo {
+  isPrivate: boolean;
+  following: boolean;
+  followsMe: boolean;
+  requestPending: boolean;
+}
 
 interface CommentItemProps {
   comment: CommentWithDetails;
@@ -49,6 +58,11 @@ interface CommentItemProps {
   pendingActionIds?: Record<string, boolean>;
   storyOwners?: Set<string>;
   highlightCommentId?: string | null;
+  /** فتح الملف الشخصي لصاحب التعليق (صورته أو اسمه). لا يُمرَّر في العروض المعزولة. */
+  onOpenProfile?: (userId: string) => void;
+  /** خريطة حالات المتابعة لكل أصحاب التعليقات والردود (حسب userId). كل تعليق
+   *  ورد يقرأ حالة صاحبه من comment.user_id ولا يرث حالة التعليق الأب. */
+  commentFollowInfo?: Record<string, CommentFollowInfo>;
 }
 
 type FlatReply = {
@@ -138,9 +152,13 @@ export const CommentItem: React.FC<CommentItemProps> = ({
   pendingActionIds = {},
   storyOwners = new Set<string>(),
   highlightCommentId,
+  onOpenProfile,
+  commentFollowInfo,
 }) => {
   const { t, language } = useTranslation();
   const direction = language === 'en' ? 'ltr' : 'rtl';
+  // حالة متابعة صاحب هذا التعليق وحده (رئيسياً كان أو رداً) من الخريطة.
+  const followInfo = commentFollowInfo?.[comment.user_id] ?? null;
   const flatReplies = flattenReplies(comment.replies ?? []);
   const shouldShowHighlightedReply = Boolean(highlightCommentId && flatReplies.some(reply => reply.comment.id === highlightCommentId));
   const [showReplies, setShowReplies] = useState(shouldShowHighlightedReply);
@@ -187,7 +205,19 @@ export const CommentItem: React.FC<CommentItemProps> = ({
       className="comment-item relative"
     >
       <div className="comment-row relative flex py-2" dir={direction}>
-        <div className="comment-avatar-wrap shrink-0">
+        <div
+          className={`comment-avatar-wrap shrink-0${onOpenProfile ? ' cursor-pointer' : ''}`}
+          role={onOpenProfile ? 'link' : undefined}
+          tabIndex={onOpenProfile ? 0 : undefined}
+          aria-label={onOpenProfile ? t('comments.openProfileAria', { name: authorName }) : undefined}
+          onClick={onOpenProfile ? () => onOpenProfile(comment.user_id) : undefined}
+          onKeyDown={onOpenProfile ? event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              onOpenProfile(comment.user_id);
+            }
+          } : undefined}
+        >
           <ProfileAvatar
             src={author?.avatar_url}
             alt={authorName}
@@ -198,19 +228,44 @@ export const CommentItem: React.FC<CommentItemProps> = ({
         <div className="comment-content min-w-0 flex-1">
           <div className="comment-header">
             <div className="comment-author-line">
-              <UserIdentity
-                name={authorName}
-                username={cleanUsername(author?.username)}
-                verified={author?.is_verified === true}
-                className="comment-author-identity"
-                nameClassName="comment-author-name"
-                usernameClassName="comment-author-username"
-                badgeGapPx={IDENTITY_BADGE_GAP_PX}
-              />
+              <div
+                className="contents"
+                role={onOpenProfile ? 'link' : undefined}
+                tabIndex={onOpenProfile ? 0 : undefined}
+                aria-label={onOpenProfile ? t('comments.openProfileAria', { name: authorName }) : undefined}
+                onClick={onOpenProfile ? () => onOpenProfile(comment.user_id) : undefined}
+                onKeyDown={onOpenProfile ? event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    onOpenProfile(comment.user_id);
+                  }
+                } : undefined}
+              >
+                <UserIdentity
+                  name={authorName}
+                  username={cleanUsername(author?.username)}
+                  verified={author?.is_verified === true}
+                  className="comment-author-identity"
+                  nameClassName="comment-author-name"
+                  usernameClassName="comment-author-username"
+                  badgeGapPx={IDENTITY_BADGE_GAP_PX}
+                />
+              </div>
               <div className="comment-author-meta">
                 <time className="comment-time">
                   {formatRelativeTime(comment.created_at)}
                 </time>
+                {currentUserId && comment.user_id !== currentUserId && followInfo && (
+                  <FollowButton
+                    targetUserId={comment.user_id}
+                    currentUserId={currentUserId}
+                    isPrivate={followInfo.isPrivate}
+                    followsMe={followInfo.followsMe}
+                    initialFollowing={followInfo.following}
+                    initialRequestSent={followInfo.requestPending}
+                    className="!h-7 !min-w-[72px] px-3 text-[11px]"
+                  />
+                )}
                 {canShowMenu && (
                   <div className="comment-options relative shrink-0">
                     <button
@@ -487,6 +542,8 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                   pendingActionIds={pendingActionIds}
                   storyOwners={storyOwners}
                   highlightCommentId={highlightCommentId}
+                  onOpenProfile={onOpenProfile}
+                  commentFollowInfo={commentFollowInfo}
                 />
               ))}
             </div>

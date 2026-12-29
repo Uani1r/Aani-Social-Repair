@@ -54,6 +54,7 @@ import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerifica
 import { useCoreAccount } from '@/features/core-accounts/hooks/useCoreAccount';
 import { coreHasPermissionServer } from '@/features/core-accounts/services/rbac';
 import { FINANCIAL_INVENTORY_PERMISSION } from '@/features/core-accounts/treasury-inventory';
+import { hasProfileVisitorsPermission, recordProfileVisit } from '@/features/profile-visitors/service';
 import QiPurchasesScreen from '@/features/qi-payments/components/QiPurchasesScreen';
 // حالة التوثيق لا تأتي مع PUBLIC_PROFILE_COLUMNS: تُطبَّق هنا بعد الدمج،
 // وتبقى آخر قيمة معروفة إذا فشلت القراءة.
@@ -550,9 +551,44 @@ export default function ProfilePage({
     && coreAccount.role === 'founder'
     && financialInventoryAllowed;
 
+  // زر «زوار الملف»: لصاحب الحساب وحده، وبصلاحية خادمية مؤكدة profile.visitors.read.
+  // عند تعذر التحقق أو فشله يبقى مخفياً (fail-closed) والخادم يفرض الصلاحية أيضاً.
+  const [profileVisitorsAllowed, setProfileVisitorsAllowed] = useState(false);
+  useEffect(() => {
+    if (!own || !supabaseConfigured) {
+      setProfileVisitorsAllowed(false);
+      return;
+    }
+    let active = true;
+    void hasProfileVisitorsPermission().then(granted => {
+      if (active) setProfileVisitorsAllowed(granted === true);
+    }).catch(() => {
+      if (active) setProfileVisitorsAllowed(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [own, currentUserId]);
+
   const [person, setPerson] = useState<Profile | null>(own ? profile : null);
   const [profileUnavailable, setProfileUnavailable] = useState(false);
   const [blockRelationship, setBlockRelationship] = useState<BlockRelationship>('none');
+  // تسجيل زيارة الملف بعد تأكيد تحميل ملف الشخص المقصود فقط (لا ملف ذاتي، ولا
+  // عند فشل التحميل أو حظر الطرف الآخر). مرة واحدة لكل (زائر، صاحب ملف) في الجلسة.
+  const recordedProfileVisitKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!supabaseConfigured || own || !currentUserId || !activeUserId) return;
+    if (profileUnavailable || blockRelationship === 'blocked_by') return;
+    if (!person || person.id !== activeUserId) return;
+    const visitKey = `${currentUserId}:${activeUserId}`;
+    if (recordedProfileVisitKeyRef.current === visitKey) return;
+    recordedProfileVisitKeyRef.current = visitKey;
+    void recordProfileVisit(activeUserId).then(recorded => {
+      if (!recorded && recordedProfileVisitKeyRef.current === visitKey) {
+        recordedProfileVisitKeyRef.current = null;
+      }
+    });
+  }, [activeUserId, blockRelationship, currentUserId, own, person, profileUnavailable]);
   // آخر حالة توثيق معروفة: تبقى إذا فشلت قراءة لاحقة، فلا تُسقط الشارة
   // ولا تتحول إلى false. تُهيّأ من ملف الجلسة إن حملها.
   const lastVerifiedRef = useRef<boolean | null>(
@@ -3289,6 +3325,20 @@ export default function ProfilePage({
                     </Link>
                   )}
                   <p className="profile-settings-section-title">{t('settings.accountPrivacy')}</p>
+                  {own && profileVisitorsAllowed && (
+                    <Link
+                      href="/profile/visitors"
+                      onClick={closeSettingsOverlay}
+                      className="profile-settings-row profile-settings-link"
+                      data-testid="profile-visitors-entry"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Eye size={18} aria-hidden="true" />
+                        <span>{t('settings.profileVisitors')}</span>
+                      </span>
+                      <ChevronLeft size={18} aria-hidden="true" />
+                    </Link>
+                  )}
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={startProfileEditing}>
                     <span>{t('settings.editProfile')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
