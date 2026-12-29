@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
+import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Router } from 'wouter';
 
@@ -21,6 +22,13 @@ Object.defineProperty(globalThis, 'navigator', {
 globalThis.HTMLElement = dom.window.HTMLElement as unknown as typeof HTMLElement;
 globalThis.HTMLInputElement = dom.window.HTMLInputElement as unknown as typeof HTMLInputElement;
 globalThis.Event = dom.window.Event as unknown as typeof Event;
+// tsconfig يستخدم "jsx": "preserve"، فيحوّل tsx الـ JSX إلى React.createElement.
+// الصفحة تستورد الخطافات فقط، فيُتاح React عالمياً لهذا الملف.
+Object.defineProperty(globalThis, 'React', {
+  value: React,
+  writable: true,
+  configurable: true,
+});
 // wouter يقرأ location/history العامّين لا window.location فقط.
 Object.defineProperty(globalThis, 'location', {
   value: dom.window.location,
