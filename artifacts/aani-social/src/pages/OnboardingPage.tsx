@@ -4,7 +4,6 @@ import { useLocation } from 'wouter';
 
 import { ProfileFormFields } from '@/components/auth/ProfileFormFields';
 import { MIN_PASSWORD_LENGTH } from '@/lib/accountAuth';
-import { AUTH_GATE_MESSAGES } from '@/lib/authGate';
 import { looksLikePlaceholderUsername } from '@/lib/onboarding';
 import {
   completeOnboardingWithPassword,
@@ -20,6 +19,7 @@ import { checkUsernameAvailability, type UsernameAvailability } from '@/lib/user
 import { validateUsername } from '@/lib/usernameRules';
 import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/types';
+import { languageDirection, useTranslation } from '@/i18n';
 
 /**
  * إكمال التسجيل بعد Google — واجهة طبيعية لا بوابة تقنية.
@@ -84,6 +84,7 @@ export function OnboardingPage({
   onSignOut,
   flowDeps,
 }: OnboardingPageProps) {
+  const { t, language } = useTranslation();
   const [, setLocation] = useLocation();
   const [draft, setDraft] = useState<ProfileDraft>(() =>
     buildInitialDraft(profile, userId, providerFullName, suggestedUsername));
@@ -146,7 +147,7 @@ export function OnboardingPage({
     usernameNotice = draft.username ? usernameValidation.message : '';
     usernameNoticeTone = draft.username ? 'error' : 'neutral';
   } else if (checking) {
-    usernameNotice = 'جارٍ التحقق من توفر الاسم…';
+    usernameNotice = t('onboarding.checkingUsername');
   } else if (currentAvailability) {
     usernameNotice = currentAvailability.message;
     usernameNoticeTone = currentAvailability.verified && currentAvailability.available ? 'ok' : 'error';
@@ -203,13 +204,13 @@ export function OnboardingPage({
   const missingProfile = profile === null;
 
   return (
-    <div style={styles.page}>
+    <div style={{ ...styles.page, direction: languageDirection(language) }}>
       <div style={styles.card}>
         <div style={styles.hero}>
           <div style={styles.sun} aria-hidden="true" />
           <div style={styles.heroText}>
-            <span style={styles.badge}>خطوة أخيرة</span>
-            <h1 style={styles.title}>أكمل ملفك</h1>
+            <span style={styles.badge}>{t('onboarding.lastStep')}</span>
+            <h1 style={styles.title}>{t('onboarding.completeTitle')}</h1>
           </div>
         </div>
 
@@ -218,7 +219,7 @@ export function OnboardingPage({
 
           {missingProfile && (
             <div style={styles.noticeInfo} role="status">
-              لا يوجد ملف شخصي بعد. حفظ هذا النموذج ينشئه ببياناتك.
+              {t('onboarding.noProfileYet')}
             </div>
           )}
 
@@ -236,7 +237,7 @@ export function OnboardingPage({
               showUsernameHint={false}
               afterUsername={(
                 <div style={styles.formGroup}>
-                  <label style={styles.label} htmlFor="auth-password">كلمة المرور</label>
+                  <label style={styles.label} htmlFor="auth-password">{t('auth.passwordLabel')}</label>
                   <div style={styles.passwordWrap}>
                     <input
                       id="auth-password"
@@ -256,7 +257,7 @@ export function OnboardingPage({
                       type="button"
                       onClick={() => setShowPassword(previous => !previous)}
                       style={styles.passwordToggle}
-                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                       disabled={busy || passwordSet}
                     >
                       {showPassword
@@ -273,7 +274,7 @@ export function OnboardingPage({
               disabled={busy}
               style={{ ...styles.submit, ...(busy ? styles.submitDisabled : {}) }}
             >
-              {busy ? 'جارٍ الحفظ…' : 'حفظ ومتابعة'}
+              {busy ? t('onboarding.saving') : t('onboarding.save')}
             </button>
           </form>
 
@@ -287,7 +288,7 @@ export function OnboardingPage({
             }}
             disabled={busy}
           >
-            {AUTH_GATE_MESSAGES.signOut}
+            {t('settings.signOut')}
           </button>
         </main>
       </div>
@@ -303,7 +304,6 @@ const styles: Record<string, CSSProperties> = {
     display: 'flex',
     justifyContent: 'center',
     alignItems: 'center',
-    direction: 'rtl',
     fontFamily: "'Tajawal', sans-serif",
   },
   card: {

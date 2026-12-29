@@ -25,6 +25,7 @@ import {
   onNativeOAuthResult,
   startNativeGoogleOAuth,
 } from '@/lib/oauthNative';
+import { languageDirection, t as translate, useTranslation } from '@/i18n';
 
 /** نداء دالة الدخول بالهاتف: الجلسة غير مطلوبة قبل الدخول. */
 const invokePhoneLogin = createPhoneFunctionInvoker({
@@ -57,7 +58,7 @@ type CityLookupResult = { ok: true; city: string } | { ok: false; message: strin
  */
 const resolveCityFromDevice = (): Promise<CityLookupResult> => new Promise(resolve => {
   if (!('geolocation' in navigator) || !navigator.geolocation) {
-    resolve({ ok: false, message: 'متصفحك لا يدعم تحديد الموقع تلقائياً. افتح التسجيل من متصفح حديث يسمح بالوصول إلى الموقع.' });
+    resolve({ ok: false, message: translate('auth.locationUnsupported') });
     return;
   }
   navigator.geolocation.getCurrentPosition(
@@ -78,15 +79,15 @@ const resolveCityFromDevice = (): Promise<CityLookupResult> => new Promise(resol
           .map(value => (typeof value === 'string' ? value.trim() : ''))
           .find(value => Boolean(value)) || '';
         if (!city) {
-          resolve({ ok: false, message: 'تعذر استخراج اسم المدينة من موقعك. تأكد من اتصال الإنترنت ثم أعد المحاولة.' });
+          resolve({ ok: false, message: translate('auth.cityExtractFailed') });
           return;
         }
         resolve({ ok: true, city: city.slice(0, 100) });
       } catch {
-        resolve({ ok: false, message: 'تعذر استخراج اسم المدينة من موقعك. تأكد من اتصال الإنترنت ثم أعد المحاولة.' });
+        resolve({ ok: false, message: translate('auth.cityExtractFailed') });
       }
     },
-    () => resolve({ ok: false, message: 'لا يمكن إنشاء الحساب دون السماح بتحديد الموقع. اسمح بالوصول إلى الموقع في المتصفح ثم أعد المحاولة.' }),
+    () => resolve({ ok: false, message: translate('auth.locationRequiredForSignup') }),
     { enableHighAccuracy: false, timeout: 20000, maximumAge: 600000 },
   );
 });
@@ -127,6 +128,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const { t, language } = useTranslation();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -212,7 +214,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
     }
 
     setError('');
-    setStatusNotice('جارٍ إكمال تسجيل الدخول عبر Google…');
+    setStatusNotice(translate('auth.googleCompleting'));
     let cancelled = false;
     // التنظيف بعد أن يتبادله Supabase، فلا يُعاد استخدام رمز واحد مرتين.
     void supabase.auth.getSession().then(() => {
@@ -334,7 +336,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!supabaseConfigured) { setError('إعدادات Supabase غير مكتملة في Secrets.'); return; }
+    if (!supabaseConfigured) { setError(t('auth.supabaseSecretsMissing')); return; }
     setBusy(true); setError(''); setSuccess('');
     try {
       if (isSignup) {
@@ -343,7 +345,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
         const completion = validateProfileDraft({ fullName, username, birthDate, gender, termsAccepted });
         if (!completion.ok) { setError(completion.message); return; }
 
-        setStatusNotice('نحدد موقعك تلقائياً الآن لضبط مدينتك — اسمح بالوصول إلى الموقع عند طلب المتصفح لإكمال التسجيل.');
+        setStatusNotice(t('auth.locatingCity'));
         const geo = await resolveCityFromDevice();
         setStatusNotice('');
         if (!geo.ok) { setError(geo.message); return; }
@@ -385,19 +387,19 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
           afterAuth();
           setLocation('/feed');
         } else {
-          setSuccess('تم إنشاء الحساب. افتح رسالة التفعيل التي أرسلناها إلى بريدك الإلكتروني، ثم سجّل الدخول.');
+          setSuccess(t('auth.signupSuccess'));
         }
       }
     } catch (reason: any) {
       const message = reason?.message || '';
       if (/profiles_username_lower_idx|duplicate key|unique constraint/i.test(message)) {
-        setError('اسم المستخدم مستخدم بالفعل. اختر اسمًا آخر ثم حاول مجددًا.');
+        setError(t('auth.usernameTaken'));
       } else if (/invalid path|request url|redirect/i.test(message)) {
-        setError('رابط التفعيل غير مسموح في إعدادات Supabase. أضف نطاق الموقع المنشور إلى Auth ثم URL Configuration ثم Redirect URLs.');
+        setError(t('auth.redirectUrlNotAllowed'));
       } else if (/database error saving new user/i.test(message)) {
-        setError('تعذر إنشاء ملف الحساب. جرّب اسم مستخدم آخر، وإذا استمر الخطأ فتحقق من تطبيق مخطط profiles ومشغّل إنشاء الحساب في Supabase.');
+        setError(t('auth.profileCreateFailed'));
       } else {
-        setError(message || 'حدث خطأ في الاتصال. حاول مرة أخرى.');
+        setError(message || t('auth.connectionError'));
       }
     } finally { setBusy(false); }
   };
@@ -411,7 +413,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
     const pwd = fallbackPassword;
 
     if (!identifier || !pwd) {
-      setFallbackError('أدخل المعرف وكلمة المرور.');
+      setFallbackError(t('auth.enterIdentifierAndPassword'));
       setFallbackBusy(false);
       return;
     }
@@ -423,10 +425,10 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
       if (parsed.kind === 'phone') {
         // مسار الهاتف: لا يبدأ الطلب بلا رمز CAPTCHA صالح.
         if (!TURNSTILE_SITE_KEY) {
-          throw new Error('الدخول بالهاتف يتطلب حماية CAPTCHA غير المضبوطة بعد. استخدم البريد أو اسم المستخدم في الوقت الحالي.');
+          throw new Error(t('auth.phoneNeedsCaptcha'));
         }
         if (!captchaToken) {
-          throw new Error('أكمل تحقق الأمان (CAPTCHA) ثم أعد المحاولة.');
+          throw new Error(t('auth.captchaRequired'));
         }
         const outcome = await completePhoneLogin(parsed.phone, pwd, captchaToken, {
           login: (phone, password, token) => loginWithPhone(phone, password, invokePhoneLogin, token),
@@ -450,10 +452,10 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
         const usernameIdentifier = parsed.username;
         // مسار اسم المستخدم: لا يبدأ الطلب بلا رمز CAPTCHA صالح، والخادم يتحقق منه.
         if (!TURNSTILE_SITE_KEY) {
-          throw new Error('الدخول باسم المستخدم يتطلب حماية CAPTCHA غير المضبوطة بعد. استخدم البريد في الوقت الحالي.');
+          throw new Error(t('auth.usernameNeedsCaptcha'));
         }
         if (!captchaToken) {
-          throw new Error('أكمل تحقق الأمان (CAPTCHA) ثم أعد المحاولة.');
+          throw new Error(t('auth.captchaRequired'));
         }
         const { data, error: functionError } = await supabase.functions.invoke('login-with-username', {
           body: { username: usernameIdentifier, password: pwd, captchaToken },
@@ -467,7 +469,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
             } catch {
             }
             if (context.status === 401) {
-              throw new Error(typeof responseBody?.error === 'string' ? responseBody.error : 'بيانات تسجيل الدخول غير صحيحة.');
+              throw new Error(typeof responseBody?.error === 'string' ? responseBody.error : t('auth.invalidCredentials'));
             }
             const responseMessage = typeof responseBody?.error === 'string'
               ? responseBody.error
@@ -477,7 +479,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
           throw functionError;
         }
         if (typeof data?.access_token !== 'string' || typeof data?.refresh_token !== 'string') {
-          throw new Error('تعذر إكمال تسجيل الدخول. حاول مرة أخرى.');
+          throw new Error(t('auth.loginFailed'));
         }
         const { error: sessionError } = await supabase.auth.setSession({
           access_token: data.access_token,
@@ -494,9 +496,9 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
       const message = reason?.message || '';
       // رسالة عامة عند فشل بيانات الدخول: لا تكشف وجود الرقم أو الحساب.
       if (/invalid.*(login|credentials|grant)|wrong.*password|incorrect.*password/i.test(message)) {
-        setFallbackError('المعرف أو كلمة المرور غير صحيحة.');
+        setFallbackError(t('auth.wrongCredentials'));
       } else {
-        setFallbackError(message || 'حدث خطأ في الاتصال. حاول مرة أخرى.');
+        setFallbackError(message || t('auth.connectionError'));
       }
     } finally {
       setFallbackBusy(false);
@@ -510,7 +512,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
    */
   const openSupportEmail = () => {
     if (!SUPPORT_EMAIL) {
-      setSupportNotice('قناة الدعم لم تُضبط بعد. ستظهر وسيلة التواصل هنا بعد تفعيلها.');
+      setSupportNotice(t('auth.supportNotConfigured'));
       return;
     }
     setSupportNotice('');
@@ -520,7 +522,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
   };
 
   return (
-    <div style={styles.pageContainer}>
+    <div style={{ ...styles.pageContainer, direction: languageDirection(language) }}>
       <div style={styles.card}>
         <div style={styles.heroSection}>
           <div style={styles.sunWrapper} aria-hidden="true">
@@ -528,22 +530,22 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
             <div style={styles.sunCore} />
           </div>
           <div style={styles.heroTextContent}>
-            <span style={styles.badgeText}>مكانك هنا</span>
+            <span style={styles.badgeText}>{t('auth.heroBadge')}</span>
             <h1 style={styles.mainTitle}>
-              كن حاضراً.<br />
-              كن أنت.
+              {t('auth.heroTitleLine1')}<br />
+              {t('auth.heroTitleLine2')}
             </h1>
-            <p style={styles.subTitle}>تواصل، شارك، واترك أثرك.</p>
+            <p style={styles.subTitle}>{t('auth.heroSubtitle')}</p>
           </div>
         </div>
 
         <main style={styles.formSection}>
-          {!supabaseConfigured && <div style={styles.noticeError} role="alert">أضف إعدادات Supabase للاتصال.</div>}
+          {!supabaseConfigured && <div style={styles.noticeError} role="alert">{t('auth.supabaseMissing')}</div>}
           {statusNotice && <div style={styles.noticeInfo} role="status">{statusNotice}</div>}
           {error && <div style={styles.noticeError} role="alert">{error}</div>}
           {success && <div style={styles.noticeSuccess} role="status">{success}</div>}
 
-          <div style={styles.providerButtonsGrid} role="group" aria-label={isSignup ? 'إنشاء حساب سريع' : 'تسجيل الدخول السريع'}>
+          <div style={styles.providerButtonsGrid} role="group" aria-label={isSignup ? t('auth.quickSignupGroupLabel') : t('auth.quickLoginGroupLabel')}>
             <button
               type="button"
               disabled={providerLoading !== null || nativeGoogleLoading || fallbackBusy || !supabaseConfigured}
@@ -560,32 +562,32 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                   });
                 } else {
                   signInWithProvider('google').catch((reason: any) =>
-                    setError(reason?.message || 'تعذر المتابعة باستخدام Google. حاول مرة أخرى.')
+                    setError(reason?.message || t('auth.googleFailed'))
                   );
                 }
               }}
               style={{ ...styles.providerBtn, ...styles.googleBtn, ...(providerLoading !== null || fallbackBusy || !supabaseConfigured ? styles.btnDisabled : {}) }}
               aria-busy={isGoogleLoading || fallbackBusy}
             >
-              {isGoogleLoading ? (<><Spinner /><span>جاري التوجيه...</span></>) : (<><GoogleIcon /><span>{isSignup ? 'المتابعة عبر Google' : 'الدخول باستخدام Google'}</span></>)}
+              {isGoogleLoading ? (<><Spinner /><span>{t('auth.redirecting')}</span></>) : (<><GoogleIcon /><span>{isSignup ? t('auth.continueWithGoogleSignup') : t('auth.continueWithGoogleLogin')}</span></>)}
             </button>
             <button
               type="button"
               disabled={!isAppleOAuthEnabled() || providerLoading !== null || fallbackBusy || !supabaseConfigured}
               onClick={() => {
                 if (!isAppleOAuthEnabled()) {
-                  setError('تسجيل الدخول عبر Apple غير مفعّل حالياً.');
+                  setError(t('auth.appleDisabled'));
                   return;
                 }
                 setError('');
                 signInWithProvider('apple').catch((reason: any) =>
-                  setError(reason?.message || 'تعذر المتابعة باستخدام Apple. حاول مرة أخرى.')
+                  setError(reason?.message || t('auth.appleFailed'))
                 );
               }}
               style={{ ...styles.providerBtn, ...styles.appleBtn, ...(providerLoading !== null || fallbackBusy || !supabaseConfigured ? styles.btnDisabled : {}) }}
               aria-busy={isAppleLoading || fallbackBusy}
             >
-              {isAppleLoading ? (<><Spinner /><span>جاري التوجيه...</span></>) : (<><AppleIcon /><span>{isSignup ? 'المتابعة عبر Apple' : 'الدخول باستخدام Apple'}</span></>)}
+              {isAppleLoading ? (<><Spinner /><span>{t('auth.redirecting')}</span></>) : (<><AppleIcon /><span>{isSignup ? t('auth.continueWithAppleSignup') : t('auth.continueWithAppleLogin')}</span></>)}
             </button>
           </div>
 
@@ -606,14 +608,14 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                   disabled={busy}
                 />
                 <div style={styles.formGroup}>
-                  <label style={styles.label} htmlFor="email">البريد الإلكتروني</label>
+                  <label style={styles.label} htmlFor="email">{t('auth.emailLabel')}</label>
                   <input
                     id="email"
                     type="email"
                     required
                     autoComplete="email"
                     dir="ltr"
-                    placeholder="أدخل بريدك الإلكتروني"
+                    placeholder={t('auth.emailPlaceholder')}
                     value={email}
                     onChange={event => setEmail(event.target.value)}
                     style={styles.input}
@@ -621,14 +623,14 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                   />
                 </div>
                 <div style={styles.formGroup}>
-                  <label style={styles.label} htmlFor="password">كلمة المرور</label>
+                  <label style={styles.label} htmlFor="password">{t('auth.passwordLabel')}</label>
                   <input
                     id="password"
                     type="password"
                     required
                     minLength={6}
                     autoComplete="new-password"
-                    placeholder="أدخل كلمة المرور"
+                    placeholder={t('auth.passwordPlaceholder')}
                     value={password}
                     onChange={event => setPassword(event.target.value)}
                     style={styles.input}
@@ -641,12 +643,12 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                   disabled={busy || !supabaseConfigured}
                   style={{ ...styles.btnSubmit, ...(busy || !supabaseConfigured ? styles.btnDisabled : {}) }}
                 >
-                  {busy ? 'جاري إنشاء الحساب...' : 'إنشاء حساب'}
+                  {busy ? t('auth.creatingAccount') : t('auth.createAccountButton')}
                 </button>
               </form>
 
               <div style={styles.switchLink}>
-                لديك حساب؟ <Link href="/login" style={styles.link}>تسجيل الدخول</Link>
+                {t('auth.haveAccountQuestion')} <Link href="/login" style={styles.link}>{t('auth.loginLink')}</Link>
               </div>
             </>
           ) : (
@@ -660,16 +662,16 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                 aria-controls="fallback-form"
               >
                 <span style={styles.fallbackTriggerText}>
-                  {showFallbackForm ? 'إخفاء التسجيل الاحتياطي' : 'التسجيل الاحتياطي'}
+                  {showFallbackForm ? t('auth.hideFallback') : t('auth.showFallback')}
                 </span>
                 <ChevronIcon rotated={showFallbackForm} />
               </button>
 
-              <div id="fallback-form" style={showFallbackForm ? styles.fallbackFormVisible : styles.fallbackFormHidden} role="region" aria-label="نموذج التسجيل الاحتياطي">
+              <div id="fallback-form" style={showFallbackForm ? styles.fallbackFormVisible : styles.fallbackFormHidden} role="region" aria-label={t('auth.fallbackRegionLabel')}>
                 <form onSubmit={handleFallbackLogin} style={styles.fallbackForm}>
                   <div style={styles.formGroup}>
                     <label style={styles.label} htmlFor="fallback-identifier">
-                      رقم الهاتف أو اسم المستخدم أو البريد الإلكتروني
+                      {t('auth.fallbackIdentifierLabel')}
                     </label>
                     <input
                       id="fallback-identifier"
@@ -677,7 +679,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                       required
                       autoComplete="username"
                       dir="ltr"
-                      placeholder="07701234567 أو username أو email@example.com"
+                      placeholder={t('auth.fallbackIdentifierPlaceholder')}
                       value={fallbackIdentifier}
                       onChange={event => { setFallbackIdentifier(event.target.value); setFallbackError(''); }}
                       style={styles.input}
@@ -686,14 +688,14 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                   </div>
 
                   <div style={styles.formGroup}>
-                    <label style={styles.label} htmlFor="fallback-password">كلمة المرور</label>
+                    <label style={styles.label} htmlFor="fallback-password">{t('auth.passwordLabel')}</label>
                     <input
                       id="fallback-password"
                       type="password"
                       required
                       minLength={6}
                       autoComplete="current-password"
-                      placeholder="أدخل كلمة المرور"
+                      placeholder={t('auth.passwordPlaceholder')}
                       value={fallbackPassword}
                       onChange={event => { setFallbackPassword(event.target.value); setFallbackError(''); }}
                       style={styles.input}
@@ -703,16 +705,16 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
 
                   {needsCaptcha && (
                     <div style={styles.formGroup}>
-                      <span style={styles.label}>تحقق الأمان</span>
+                      <span style={styles.label}>{t('auth.captchaLabel')}</span>
                       {captchaLoadError ? (
                         <span style={{ ...styles.label, fontWeight: 400, lineHeight: 1.6, color: '#74442e' }}>
-                          تعذر تحميل تحقق الأمان. تحقّق من اتصالك بالإنترنت وأعد المحاولة، أو استخدم البريد أو اسم المستخدم.
+                          {t('auth.captchaLoadFailed')}
                         </span>
                       ) : TURNSTILE_SITE_KEY ? (
                         <div ref={captchaContainerRef} />
                       ) : (
                         <span style={{ ...styles.label, fontWeight: 400, lineHeight: 1.6 }}>
-                          الدخول بالهاتف أو باسم المستخدم يحتاج CAPTCHA غير مضبوطة في هذا البناء. استخدم البريد في الوقت الحالي.
+                          {t('auth.captchaNotConfigured')}
                         </span>
                       )}
                     </div>
@@ -725,13 +727,13 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                     disabled={fallbackBusy || !supabaseConfigured}
                     style={{ ...styles.btnSubmit, ...(fallbackBusy || !supabaseConfigured ? styles.btnDisabled : {}) }}
                   >
-                    {fallbackBusy ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول'}
+                    {fallbackBusy ? t('auth.fallbackSubmitting') : t('auth.fallbackSubmit')}
                   </button>
                 </form>
               </div>
 
               <div style={styles.switchLink}>
-                جديد هنا؟ <Link href="/signup" style={styles.link}>إنشاء حساب</Link>
+                {t('auth.newHereQuestion')} <Link href="/signup" style={styles.link}>{t('auth.signupLink')}</Link>
               </div>
             </>
           )}
@@ -745,7 +747,7 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
             disabled={busy || fallbackBusy}
           >
             <SupportIcon />
-            <span>تواصل مع الدعم</span>
+            <span>{t('auth.contactSupport')}</span>
           </button>
         </main>
       </div>
@@ -761,7 +763,6 @@ const styles: Record<string, CSSProperties> = {
     display: 'flex',
     justifyContent: 'center',
     alignItems: 'center',
-    direction: 'rtl',
     fontFamily: "'Tajawal', sans-serif",
   },
   card: {
