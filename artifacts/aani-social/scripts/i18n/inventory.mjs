@@ -1,23 +1,25 @@
 #!/usr/bin/env node
 /**
- * مولّد جرد نصوص الترجمة (ar / ckb / en) لتطبيق آني.
+ * مولّد جرد نصوص الترجمة (ar / ckb / en) لتطبيق آني — تحليل AST.
  *
- * يفحص كل ملفات الواجهة في `src` ويستخرج:
- *  - كل مفتاح ترجمة مستخدم فعلاً في الكود (`t('...')` و`translateIn('...')`)؛
- *  - كل نص عربي ثابت ما زال مكتوباً في المصدر (literal أو نص JSX) ولم يُحوَّل
- *    إلى مفتاح، مع مساره ورقم سطره وقسمه؛
- *  - الملفات المحوَّلة (التي تستورد وحدة i18n) ونسبة ما بقي فيها.
+ * يفحص كل ملفات الواجهة في `src` بمحلّل TypeScript ويستخرج:
+ *  - النصوص الظاهرة للمستخدم داخل JSX (JSXText).
+ *  - النصوص في خصائص aria-label / title / placeholder / alt / label.
+ *  - نصوص toast / alert / confirm / prompt.
+ *  - النصوص العربية الثابتة داخل أي literal أو template (مع استثناءات موثّقة).
+ *  - النصوص الإنجليزية الظاهرة في JSX والخصائص دون المرور عبر i18n.
+ *  - المفاتيح المستخدمة فعلياً، والمفاتيح الناقصة من ملفات اللغة، والمفاتيح غير المستخدمة.
  *
- * الترجمة تعمل فوق i18next وreact-i18next (انظر `src/i18n/index.ts`)، وهذا
- * الجرد يفحص المصدر وحده فلا يحتاج تشغيل التطبيق ولا شبكة.
+ * التعليقات لا تُحسب لأن AST لا يحتويها أصلاً، وأسماء المسارات والمستوردات
+ * وأنماط className لا تُحسب نصوصاً ظاهرة.
  *
  * الناتج يُكتب في `docs/I18N_AR_CKB_INVENTORY.md`. التشغيل:
  *   node artifacts/aani-social/scripts/i18n/inventory.mjs
- * لا شبكة ولا اعتماديات خارجية.
  */
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = join(here, '..', '..');
@@ -25,12 +27,23 @@ const srcRoot = join(appRoot, 'src');
 const docPath = join(appRoot, 'docs', 'I18N_AR_CKB_INVENTORY.md');
 
 const ARABIC = /[\u0600-\u06FF]/;
+const LATIN_LETTER = /[A-Za-z]/;
 const EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
 const SKIPPED_DIRS = new Set(['test', 'locales', '__snapshots__', 'node_modules']);
+const UI_ATTRIBUTES = new Set([
+  'aria-label',
+  'aria-description',
+  'aria-valuetext',
+  'title',
+  'placeholder',
+  'alt',
+  'label',
+]);
+const UI_CALLS = new Set(['alert', 'confirm', 'prompt']);
+const TOAST_METHODS = new Set(['error', 'success', 'info', 'warning', 'message']);
 
-/** القسم الذي يتبع له الملف حسب مجلد الترجمة (domains في locales/*.json). */
-function sectionOf(path) {
-  const p = path.split(sep).join('/');
+function sectionOf(filePath) {
+  const p = filePath.split(sep).join('/');
   const rules = [
     [/pages\/AuthPage\.tsx$/, 'auth'],
     [/components\/(auth|PasswordRecoverySheet)/, 'auth'],
@@ -41,15 +54,15 @@ function sectionOf(path) {
     [/pages\/ReelsPage\.tsx$|components\/ReelSlide|FeedReelViewer/, 'reels'],
     [/pages\/ProfilePage\.tsx$|components\/Profile|features\/profile/, 'profile'],
     [/NotificationsModal|lib\/notification|modules\/notification/, 'notifications'],
-    [/ProfileSettingsPreferences|pages\/AccountSettingsPage/, 'settings'],
+    [/ProfileSettingsPreferences|pages\/AccountSettingsPage|components\/SettingsModal/, 'settings'],
     [/features\/admin-panel|pages\/AdminSandbox/, 'admin'],
     [/components\/CallManager|lib\/call/, 'calls'],
     [/components\/ads|lib\/ads\//, 'ads'],
     [/components\/gifts|lib\/gifts|lib\/golden|lib\/flower/, 'gifts'],
     [/features\/qi-payments|pages\/QiPurchasesPage/, 'payments'],
     [/components\/CommentsDrawer|components\/Comment|components\/comments\//, 'comments'],
-    [/components\/Stor|components\/story\//, 'stories'],
-    [/components\/share\/|ShareSheet|components\/Shell|components\/shell\//, 'common'],
+    [/components\/StoriesBar|components\/Stor|components\/story\//, 'stories'],
+    [/components\/share\/|ShareSheet|components\/shell\/Shell|components\/Shell/, 'common'],
     [/components\/global|GlobalError|error-boundary/, 'errors'],
     [/^lib\//, 'common'],
   ];
@@ -76,95 +89,236 @@ function walk(dir, out = []) {
   return out;
 }
 
-/** أسباب استثناء النص من الترجمة. */
-function classifyExclusion(text, line, isJsxText) {
-  if (/^\s*(\/\/|\*|\/\*|\*\/)/.test(line)) return 'تعليق';
-  if (/console\.(log|error|warn|info|debug)/.test(line)) return 'سجل تقني (console)';
-  if (/encodeURIComponent|mailto:/.test(line)) return 'قالب بريد/رابط';
-  if (/throw new Error\(/.test(line) && /^[a-z]/.test(text)) return 'رسالة خطأ داخلية (بالإنجليزية)';
-  if (/^(https?:|data:|blob:)/.test(text)) return 'معرّف/رابط';
-  if (!isJsxText && /^[\w.[\]-]+$/.test(text)) return 'معرّف تقني';
-  if (isJsxText && text.length <= 1) return 'رمز مفرد';
+function flatten(value, prefix = '', out = new Map()) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [key, child] of Object.entries(value)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof child === 'string') out.set(path, child);
+    else if (child && typeof child === 'object') flatten(child, path, out);
+  }
+  return out;
+}
+
+const locales = Object.fromEntries(
+  ['ar', 'ckb', 'en'].map(code => [
+    code,
+    flatten(JSON.parse(readFileSync(join(srcRoot, 'i18n', 'locales', `${code}.json`), 'utf8'))),
+  ]),
+);
+
+function classifyText(text, node, parent) {
+  const value = text.replace(/\s+/g, ' ').trim();
+  if (!value) return 'فارغ';
+  if (value.length <= 1) return 'رمز مفرد';
+  if (/@keyframes|@media|transform:|animation:|rgba?\(|var\(--/.test(value)) return 'كود CSS';
+  if (node.parent && ts.isJsxElement(node.parent) && /^style$/.test(node.parent.openingElement.tagName.getText())) return 'كود CSS';
+  if (/^(https?:|data:|blob:|mailto:|tel:)/i.test(value)) return 'معرّف/رابط';
+  if (/^[\w@#./:[\]-]+$/.test(value) && !ARABIC.test(value)) return 'معرّف تقني';
+  if (/^[\d\s٠-٩۰-۹.,:%/+-]+$/.test(value)) return 'رقم/رمز';
+  if (parent && ts.isImportDeclaration(parent)) return 'مسار استيراد';
+  if (parent && ts.isExportDeclaration(parent)) return 'مسار تصدير';
+  if (parent && ts.isCallExpression(parent)) {
+    const callee = parent.expression.getText().slice(0, 80);
+    if (/\bconsole\.(log|error|warn|info|debug)\b/.test(callee)) return 'سجل تقني (console)';
+    if (ts.isNewExpression(parent) && /Error$/.test(callee)) return 'رسالة خطأ داخلية';
+    if (/^throw\b/.test(callee)) return 'رسالة خطأ داخلية';
+  }
+  if (parent && ts.isNewExpression(parent)) {
+    const callee = parent.expression.getText();
+    if (/Error$/.test(callee)) return 'رسالة خطأ داخلية';
+  }
   return '';
 }
 
 const files = walk(srcRoot).sort();
-const convertedFiles = [];
+const keyUses = new Map();
 const remaining = [];
-const excludedCounts = new Map();
-const keysUsed = new Map();
-let totalKeysUsed = 0;
-let totalRemaining = 0;
+const exclusions = new Map();
+const converted = [];
+const untranslatedEnglish = [];
+let keyCallCount = 0;
 
 for (const file of files) {
   const rel = relative(srcRoot, file).split(sep).join('/');
   const source = readFileSync(file, 'utf8');
-  const usesI18n = /from ['"](@\/i18n|\.{1,2}\/[^'"]*i18n)['"]/.test(source)
-    || /useTranslation\s*\(/.test(source);
-  const lines = source.split('\n');
+  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : file.endsWith('.jsx') ? ts.ScriptKind.JSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, kind);
+  const usesI18n = /from ['"](@\/i18n|\.{1,2}\/[^'"]*i18n)['"]/.test(source) || /useTranslation\s*\(/.test(source);
 
-  // المفاتيح المستخدمة فعلاً في هذا الملف.
   let fileKeys = 0;
-  for (const line of lines) {
-    const keyRegex = /\b(?:t|translateIn)\s*\(\s*['"]([A-Za-z0-9_.-]+)['"]/g;
-    let match;
-    while ((match = keyRegex.exec(line)) !== null) {
-      const key = match[1];
-      if (!key.includes('.')) continue;
-      const current = keysUsed.get(key) ?? [];
-      current.push(rel);
-      keysUsed.set(key, current);
-      fileKeys += 1;
-      totalKeysUsed += 1;
-    }
-  }
-
-  // النصوص العربية الثابتة الباقية في المصدر.
   let fileRemaining = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (!ARABIC.test(line)) continue;
-    const isComment = /^\s*(\/\/|\*|\/\*|\*\/)/.test(line);
-    const quoted = [];
-    if (!isComment) {
-      const literalRegex = /(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
-      let match;
-      while ((match = literalRegex.exec(line)) !== null) {
-        if (ARABIC.test(match[2])) quoted.push({ text: match[2], jsx: false });
-      }
-    }
-    const entries = quoted;
-    if (!isComment && quoted.length === 0) {
-      // نص JSX بين وسمين أو سطر إيضاح مرئي.
-      const jsxText = line.replace(/^[^{}<]*>/, '').replace(/<.*$/, '').trim();
-      if (ARABIC.test(jsxText)) entries.push({ text: jsxText, jsx: true });
-    }
-    if (entries.length === 0 && isComment) {
-      excludedCounts.set('تعليق', (excludedCounts.get('تعليق') ?? 0) + 1);
-      continue;
-    }
-    for (const entry of entries) {
-      const reason = classifyExclusion(entry.text, line, entry.jsx);
-      const isDynamic = /`/.test(line) && entry.text.includes('${');
-      if (reason) {
-        excludedCounts.set(reason, (excludedCounts.get(reason) ?? 0) + 1);
-      }
-      remaining.push({
-        file: rel,
-        line: index + 1,
-        text: entry.text.replace(/\s+/g, ' ').slice(0, 140),
-        section: sectionOf(rel),
-        kind: entry.jsx ? 'ثابت (JSX)' : (isDynamic ? 'ديناميكي (template)' : 'ثابت'),
-        status: usesI18n ? 'الملف محوَّل — نص لم يُحوَّل بعد' : 'الملف غير محوَّل',
-        reason,
-      });
-      fileRemaining += 1;
-      totalRemaining += 1;
-    }
-  }
+  const seenInFile = new Set();
 
-  if (usesI18n) {
-    convertedFiles.push({ file: rel, keys: fileKeys, remaining: fileRemaining });
+  const report = (node, text, kindLabel, forcedReason = '') => {
+    const value = text.replace(/\s+/g, ' ').trim();
+    if (!value) return;
+    const keyId = `${node.getStart(sf)}:${value.slice(0, 80)}`;
+    if (seenInFile.has(keyId)) return;
+    seenInFile.add(keyId);
+    const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+    const parent = node.parent;
+    let reason = forcedReason || classifyText(value, node, parent);
+    // جدول أرقام/حروف التطبيع في البحث ليس نص واجهة.
+    if (!reason && /SearchPage\.tsx$/.test(rel) && value.length <= 2 && /^[٠-٩۰-۹اأإآهةيىوئ'\s]+$/.test(value)) {
+      reason = 'جدول تطبيع للبحث';
+    }
+    if (!reason && /^['"]?[a-z0-9:_-]+['"]?$/i.test(value) && !ARABIC.test(value) && kindLabel !== 'JSX') {
+      reason = 'معرّف تقني';
+    }
+    if (reason) {
+      exclusions.set(reason, (exclusions.get(reason) ?? 0) + 1);
+      return;
+    }
+    remaining.push({
+      file: rel,
+      line,
+      text: value.slice(0, 160),
+      section: sectionOf(rel),
+      kind: kindLabel,
+      status: usesI18n ? 'الملف محوَّل — النص لم يُحوَّل' : 'الملف غير محوَّل',
+    });
+    fileRemaining += 1;
+  };
+
+  const visit = (node) => {
+    // مفاتيح الترجمة المستخدمة فعلياً.
+    if (ts.isCallExpression(node)) {
+      const expr = node.expression;
+      const calleeName = ts.isIdentifier(expr) ? expr.text : '';
+      if (calleeName === 't' || calleeName === 'translate') {
+        const arg = node.arguments[0];
+        if (arg && ts.isStringLiteralLike(arg) && arg.text.includes('.')) {
+          const key = arg.text;
+          const list = keyUses.get(key) ?? [];
+          list.push(rel);
+          keyUses.set(key, list);
+          fileKeys += 1;
+          keyCallCount += 1;
+        }
+      }
+      if (calleeName === 'translateIn') {
+        const arg = node.arguments[1];
+        if (arg && ts.isStringLiteralLike(arg) && arg.text.includes('.')) {
+          const key = arg.text;
+          const list = keyUses.get(key) ?? [];
+          list.push(rel);
+          keyUses.set(key, list);
+          fileKeys += 1;
+          keyCallCount += 1;
+        }
+      }
+      // toast.success/etc و alert/confirm/prompt.
+      if (ts.isPropertyAccessExpression(expr)) {
+        const base = ts.isIdentifier(expr.expression) ? expr.expression.text : '';
+        if (base === 'toast' && TOAST_METHODS.has(expr.name.text)) {
+          const arg = node.arguments[0];
+          if (arg && ts.isStringLiteralLike(arg)) report(node, arg.text, 'toast/alert');
+          if (arg && ts.isTemplateExpression(arg)) report(node, templateText(arg), 'toast/alert (ديناميكي)');
+        }
+      }
+      if (ts.isIdentifier(expr) && UI_CALLS.has(expr.text)) {
+        const arg = node.arguments[0];
+        if (arg && ts.isStringLiteralLike(arg)) report(node, arg.text, 'toast/alert');
+        if (arg && ts.isTemplateExpression(arg)) report(node, templateText(arg), 'toast/alert (ديناميكي)');
+      }
+    }
+
+    // سمات JSX الظاهرة.
+    if (ts.isJsxAttribute(node)) {
+      const name = node.name.getText(sf);
+      if (UI_ATTRIBUTES.has(name) && node.initializer) {
+        if (ts.isStringLiteral(node.initializer)) {
+          report(node.initializer, node.initializer.text, 'سمة JSX');
+        } else if (ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+          const expr = node.initializer.expression;
+          if (ts.isStringLiteralLike(expr)) report(expr, expr.text, 'سمة JSX');
+          if (ts.isTemplateExpression(expr)) report(expr, templateText(expr), 'سمة JSX (ديناميكي)');
+        }
+      }
+    }
+
+    // نص JSX المباشر.
+    if (ts.isJsxText(node)) {
+      const text = node.getText(sf).replace(/\s+/g, ' ').trim();
+      if (text && (ARABIC.test(text) || (LATIN_LETTER.test(text) && /[A-Za-z]{2,}/.test(text)))) {
+        report(node, text, 'JSX');
+      }
+    }
+
+    // تعبير JSX نصي: {'...'} أو {`...`}.
+    if (ts.isJsxExpression(node) && node.parent && ts.isJsxElement(node.parent)) {
+      const expr = node.expression;
+      if (expr && ts.isStringLiteralLike(expr) && (ARABIC.test(expr.text) || /[A-Za-z]{2,}/.test(expr.text))) {
+        report(expr, expr.text, 'JSX');
+      }
+      if (expr && ts.isTemplateExpression(expr) && (ARABIC.test(templateText(expr)) || /[A-Za-z]{2,}/.test(templateText(expr)))) {
+        report(expr, templateText(expr), 'JSX (ديناميكي)');
+      }
+    }
+
+    // كل literal عربي متبقٍ في الشيفرة (سواء ظهر في JSX أم لا).
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      const text = node.text;
+      if (ARABIC.test(text) && !isAlreadyUiNode(node)) {
+        report(node, text, 'literal عربي');
+      }
+    }
+    if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      if (ARABIC.test(node.text)) {
+        const full = node.parent && ts.isTemplateExpression(node.parent)
+          ? templateText(node.parent)
+          : node.getText(sf);
+        report(node, full, node.parent && ts.isTemplateExpression(node.parent) ? 'ديناميكي (template)' : 'literal عربي');
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  if (usesI18n) converted.push({ file: rel, keys: fileKeys, remaining: fileRemaining });
+}
+
+function templateText(node) {
+  let out = node.head.text;
+  for (const span of node.templateSpans) {
+    out += '${…}' + span.literal.text;
+  }
+  return out;
+}
+
+function isAlreadyUiNode(node) {
+  let current = node.parent;
+  if (current && ts.isJsxExpression(current) && current.expression === node) return true;
+  if (current && ts.isJsxAttribute(current)) {
+    const name = current.name.getText();
+    if (UI_ATTRIBUTES.has(name)) return true;
+  }
+  if (current && ts.isCallExpression(current)) {
+    const expr = current.expression;
+    if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(expr.expression) && expr.expression.text === 'toast' && TOAST_METHODS.has(expr.name.text)) return true;
+    if (ts.isIdentifier(expr) && UI_CALLS.has(expr.text)) return true;
+  }
+  return false;
+}
+
+// مفاتيح ناقصة/غير مستخدمة/قيم فارغة.
+const allKeys = new Set(locales.ar.keys());
+const missingIn = { ar: [], ckb: [], en: [] };
+for (const code of ['ar', 'ckb', 'en']) {
+  const set = new Set(locales[code].keys());
+  for (const key of allKeys) if (!set.has(key)) missingIn[code].push(key);
+  for (const key of set) if (!allKeys.has(key)) allKeys.add(key);
+}
+for (const key of keyUses.keys()) {
+  if (!locales.ar.has(key)) missingIn.ar.push(key);
+}
+const usedKeys = [...keyUses.keys()].sort();
+const unusedKeys = [...locales.ar.keys()].filter(key => !keyUses.has(key)).sort();
+const emptyValues = [];
+for (const code of ['ar', 'ckb', 'en']) {
+  for (const [key, value] of locales[code]) {
+    if (!value.trim()) emptyValues.push(`${code}:${key}`);
   }
 }
 
@@ -172,111 +326,96 @@ function escapeCell(value) {
   return String(value ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 
-const sortedKeys = [...keysUsed.keys()].sort();
-const convertedList = convertedFiles.sort((a, b) => a.file.localeCompare(b.file));
 const remainingByFile = new Map();
 for (const entry of remaining) {
   remainingByFile.set(entry.file, (remainingByFile.get(entry.file) ?? 0) + 1);
 }
 const remainingFiles = [...remainingByFile.entries()].sort((a, b) => b[1] - a[1]);
+const convertedSorted = converted.sort((a, b) => a.file.localeCompare(b.file));
+const convertedSet = new Set(convertedSorted.map(entry => entry.file));
+const arabicRemaining = remaining.filter(entry => ARABIC.test(entry.text));
+const englishRemaining = remaining.filter(entry => !ARABIC.test(entry.text) && LATIN_LETTER.test(entry.text));
 
-const lines = [];
-lines.push('# جرد نصوص الترجمة ar / ckb / en');
-lines.push('');
-lines.push('> هذا الملف **مولَّد آلياً** بالتشغيل:');
-lines.push('> `node artifacts/aani-social/scripts/i18n/inventory.mjs`.');
-lines.push('> لا تُحرَّر جداوله يدوياً — عدّل الكود ثم أعد التشغيل.');
-lines.push('');
-lines.push('## 1. المنهجية');
-lines.push('');
-lines.push('- المصدر الوحيد للمفاتيح هو [ar.json](../src/i18n/locales/ar.json)، وهو اللغة');
-lines.push('  الافتراضية و`fallbackLng = \'ar\'`.');
-lines.push('- الكردية السورانية (ckb) بالحروف العربية في [ckb.json](../src/i18n/locales/ckb.json)');
-lines.push('  وتحتوي كل مفاتيح `ar.json` دون نقص، والإنجليزية في [en.json](../src/i18n/locales/en.json).');
-lines.push('- الاتجاه: ar وckb من اليمين إلى اليسار (rtl)، وen من اليسار إلى اليمين (ltr).');
-lines.push('- المفاتيح منظّمة في المجالات: common, navigation, settings, auth, onboarding,');
-lines.push('  profile, feed, posts, comments, messages, stories, reels, search, notifications,');
-lines.push('  privacy, errors, validation, success, admin, gifts, ads, payments, media, calls,');
-lines.push('  support, legal.');
-lines.push('- الاختبار الآلي [i18n.test.ts](../src/i18n/i18n.test.ts) يثبت تطابق المفاتيح،');
-lines.push('  وعدم وجود قيم فارغة أو مفاتيح مكررة، والعربية الافتراضية، والحفظ والاستعادة،');
-lines.push('  وتبديل الاتجاه، والأولوية (الاختيار المحلي ثم تفضيل الحساب ثم العربية)،');
-lines.push('  وعدم تأثر بقية التفضيلات، وصيغ الجمع، والحروف الكردية الخاصة.');
-lines.push('');
-lines.push('## 2. أرقام الجرد الحالية');
-lines.push('');
-lines.push(`- ملفات المصدر المفحوصة: ${files.length}`);
-lines.push(`- الملفات المحوَّلة إلى مفاتيح i18n: ${convertedList.length}`);
-lines.push(`- مفاتيح i18n مستخدمة في الكود: ${sortedKeys.length} (موضع استدعاء: ${totalKeysUsed})`);
-lines.push(`- نصوص عربية ثابتة ما زالت في المصدر: ${totalRemaining}`);
-lines.push('');
-lines.push('### أسباب الاستثناء (لا تُترجم)');
-lines.push('');
-lines.push('| السبب | العدد | التوضيح |');
-lines.push('|---|---|---|');
-const exclusionNotes = {
-  'تعليق': 'تعليق في الكود لا يراه المستخدم',
-  'سجل تقني (console)': 'نص تشخيصي في السجلات لا يظهر للمستخدم',
-  'قالب بريد/رابط': 'نص بريد يبقى عربياً لأنه يُرسل إلى فريق الدعم',
-  'رسالة خطأ داخلية (بالإنجليزية)': 'نص تقني داخلي',
-  'معرّف/رابط': 'معرّف لا يُترجم',
-  'معرّف تقني': 'معرّف برمجي',
-  'رمز مفرد': 'رمز أو علامة مفردة',
-};
-for (const [reason, count] of [...excludedCounts.entries()].sort((a, b) => b[1] - a[1])) {
-  lines.push(`| ${escapeCell(reason)} | ${count} | ${escapeCell(exclusionNotes[reason] ?? '')} |`);
+const out = [];
+out.push('# جرد نصوص الترجمة ar / ckb / en');
+out.push('');
+out.push('> هذا الملف **مولَّد آلياً** بالتشغيل:');
+out.push('> `node artifacts/aani-social/scripts/i18n/inventory.mjs`.');
+out.push('> لا تُحرَّر جداوله يدوياً — عدّل الكود ثم أعد التشغيل.');
+out.push('');
+out.push('## 1. المنهجية');
+out.push('');
+out.push('- التحليل يجري على شجرة AST من TypeScript (`typescript.createSourceFile`) وليس regex فقط.');
+out.push('- يُفحص: JSXText، وسمات `aria-label` و`title` و`placeholder` و`alt` و`label`،');
+out.push('  واستدعاءات `toast.*` و`alert` و`confirm` و`prompt`، وكل literal أو template عربي،');
+out.push('  والنصوص الإنجليزية الظاهرة في JSX والسمات دون المرور بـ i18n.');
+out.push('- التعليقات ومستوردات المسارات و`className` وأكواد CSS لا تُعدّ نصوص واجهة.');
+out.push('- يُعدّ النص مغطّى فقط إذا كان موضع عرضه مربوطاً بـ `t()`/`translateIn()`، لا بمجرد وجود مفتاح في JSON.');
+out.push('- الفحص لا يكتشف تلقائياً النصوص المولّدة من الخادم أو المخزّنة في قاعدة البيانات (تُعالج في كود العرض، مثل server message mapping).');
+out.push('- الاتجاه: ar وckb من اليمين إلى اليسار (rtl)، وen من اليسار إلى اليمين (ltr).');
+out.push('');
+out.push('## 2. أرقام الجرد الحالية');
+out.push('');
+out.push(`- ملفات المصدر المفحوصة (AST): ${files.length}`);
+out.push(`- الملفات التي تستورد i18n: ${convertedSorted.length}`);
+out.push(`- مفاتيح i18n مستخدمة فعلياً في الكود: ${usedKeys.length} (موضع استدعاء: ${keyCallCount})`);
+out.push(`- إجمالي المفاتيح في ar.json: ${locales.ar.size} / ckb.json: ${locales.ckb.size} / en.json: ${locales.en.size}`);
+out.push(`- مفاتيح غير مستخدمة في الكود: ${unusedKeys.length}`);
+out.push(`- مفاتيح ناقصة: ar=${missingIn.ar.length} ckb=${missingIn.ckb.length} en=${missingIn.en.length}`);
+out.push(`- قيم فارغة: ${emptyValues.length}`);
+out.push(`- نصوص واجهة ثابتة غير محوَّلة إلى i18n: ${remaining.length} (عربية: ${arabicRemaining.length}، إنجليزية/أخرى: ${englishRemaining.length})`);
+out.push('');
+out.push('### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)');
+out.push('');
+out.push('| السبب | العدد |');
+out.push('|---|---|');
+for (const [reason, count] of [...exclusions.entries()].sort((a, b) => b[1] - a[1])) {
+  out.push(`| ${escapeCell(reason)} | ${count} |`);
 }
-lines.push('');
-lines.push('## 3. الملفات المحوَّلة إلى i18n');
-lines.push('');
-lines.push('| الملف | مفاتيح مستخدمة | نصوص عربية متبقية في الملف |');
-lines.push('|---|---|---|');
-for (const entry of convertedList) {
-  lines.push(`| [${escapeCell(entry.file)}](../src/${escapeCell(entry.file)}) | ${entry.keys} | ${entry.remaining} |`);
+out.push('');
+out.push('## 3. الملفات المحوَّلة إلى i18n');
+out.push('');
+out.push('| الملف | مفاتيح مستخدمة | نصوص واجهة مترجمة | نصوص واجهة متبقية |');
+out.push('|---|---|---|---|');
+for (const entry of convertedSorted) {
+  out.push(`| [${escapeCell(entry.file)}](../src/${escapeCell(entry.file)}) | ${entry.keys} | ${entry.keys > 0 ? 'نعم' : '—'} | ${entry.remaining} |`);
 }
-lines.push('');
-lines.push('## 4. الملفات التي ما زالت تحتوي نصوصاً عربية ثابتة (مرتّبة بالعدد)');
-lines.push('');
-lines.push('| الملف | القسم | عدد النصوص | محوَّل؟ |');
-lines.push('|---|---|---|---|');
-const convertedSet = new Set(convertedList.map(entry => entry.file));
+out.push('');
+out.push('## 4. الملفات التي ما زالت تحتوي نصوص واجهة غير مترجمة (مرتّبة بالعدد)');
+out.push('');
+out.push('| الملف | القسم | عدد النصوص | محوَّل؟ |');
+out.push('|---|---|---|---|');
 for (const [file, count] of remainingFiles) {
-  lines.push(`| [${escapeCell(file)}](../src/${escapeCell(file)}) | ${sectionOf(file)} | ${count} | ${convertedSet.has(file) ? 'نعم (جزئياً)' : 'لا'} |`);
+  out.push(`| [${escapeCell(file)}](../src/${escapeCell(file)}) | ${sectionOf(file)} | ${count} | ${convertedSet.has(file) ? 'نعم (جزئياً)' : 'لا'} |`);
 }
-lines.push('');
-lines.push('## 5. المفاتيح المستخدمة في الكود');
-lines.push('');
-lines.push('| المفتاح | الملفات |');
-lines.push('|---|---|');
-for (const key of sortedKeys) {
-  const filesForKey = [...new Set(keysUsed.get(key))].sort();
-  lines.push(`| \`${escapeCell(key)}\` | ${filesForKey.map(file => escapeCell(file)).join(', ')} |`);
-}
-lines.push('');
-lines.push('## 6. قائمة النصوص العربية الثابتة الباقية (تفصيل كامل)');
-lines.push('');
-lines.push(`<details><summary>${remaining.length} نصاً — المسار والنص والقسم والنوع وحالة ckb وسبب الاستثناء</summary>`);
-lines.push('');
-lines.push('| المسار | السطر | النص | المفتاح | القسم | ثابت/ديناميكي | حالة ckb | سبب الاستثناء |');
-lines.push('|---|---|---|---|---|---|---|---|');
+out.push('');
+out.push('## 5. المفاتيح الناقصة أو غير المستخدمة');
+out.push('');
+out.push(`- ناقصة من ar (${missingIn.ar.length}): ${missingIn.ar.map(key => `\`${key}\``).join(', ') || 'لا يوجد'}`);
+out.push(`- ناقصة من ckb (${missingIn.ckb.length}): ${missingIn.ckb.map(key => `\`${key}\``).join(', ') || 'لا يوجد'}`);
+out.push(`- ناقصة من en (${missingIn.en.length}): ${missingIn.en.map(key => `\`${key}\``).join(', ') || 'لا يوجد'}`);
+out.push(`- قيم فارغة (${emptyValues.length}): ${emptyValues.map(key => `\`${key}\``).join(', ') || 'لا يوجد'}`);
+out.push(`- غير مستخدمة (${unusedKeys.length}): ${unusedKeys.map(key => `\`${key}\``).join(', ') || 'لا يوجد'}`);
+out.push('');
+out.push('## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)');
+out.push('');
+out.push(`<details><summary>${remaining.length} نصاً — المسار والسطر والنص والقسم والنوع</summary>`);
+out.push('');
+out.push('| المسار | السطر | النص | القسم | النوع | الحالة |');
+out.push('|---|---|---|---|---|---|');
 for (const entry of remaining) {
-  lines.push(`| ${escapeCell(entry.file)} | ${entry.line} | ${escapeCell(entry.text)} | — | ${entry.section} | ${entry.kind} | ${escapeCell(entry.status)} | ${escapeCell(entry.reason)} |`);
+  out.push(`| ${escapeCell(entry.file)} | ${entry.line} | ${escapeCell(entry.text)} | ${entry.section} | ${entry.kind} | ${escapeCell(entry.status)} |`);
 }
-lines.push('');
-lines.push('</details>');
-lines.push('');
-lines.push('## 7. اختبار الحروف الكردية والخطوط');
-lines.push('');
-lines.push('- الحروف المختبرة: ڤ گ چ پ ژ ڵ ڕ ێ ۆ ە.');
-lines.push('- اختبار الوحدة يتحقق من وجودها داخل `ckb.json` ومن إدراجها في نص مع');
-lines.push('  interpolation وأرقام، ولا يغيّر الخط العربي ولا أحجام النصوص.');
-lines.push('- في `src/index.css` بديل خطوط للكردية وحدها عبر');
-lines.push('  `html[lang="ckb"] body *` (Noto Sans Arabic / IBM Plex Sans Arabic /');
-lines.push('  Vazirmatn ثم sans-serif)، فلا يمسّ العربية ولا الإنجليزية.');
-lines.push('- اختبار المتصفح `tests/browser/i18n-ckb.spec.ts` يعمل على التطبيق الحقيقي');
-lines.push('  ويتحقق بصرياً من اتصال الحروف وظهورها في واجهة فعلية.');
-lines.push('');
+out.push('');
+out.push('</details>');
+out.push('');
+out.push('## 7. اختبار الحروف الكردية والخطوط');
+out.push('');
+out.push('- الحروف المختبرة: ڤ گ چ پ ژ ڵ ڕ ێ ۆ ە.');
+out.push('- اختبار الوحدة يتحقق من وجودها داخل `ckb.json` ومن إدراجها في نص مع interpolation وأرقام.');
+out.push('- في `src/index.css` بديل خطوط للكردية وحدها عبر `html[lang="ckb"] body *`، فلا يمسّ العربية ولا الإنجليزية.');
+out.push('- اختبار المتصفح `tests/browser/i18n-ckb.spec.ts` يعمل على التطبيق الحقيقي ويتحقق من الاتجاه والتبديل.');
 
 mkdirSync(dirname(docPath), { recursive: true });
-writeFileSync(docPath, lines.join('\n'), 'utf8');
-console.log(`inventory: ${files.length} files, ${convertedList.length} converted, ${sortedKeys.length} keys, ${remaining.length} hardcoded Arabic strings -> ${relative(appRoot, docPath)}`);
+writeFileSync(docPath, out.join('\n') + '\n', 'utf8');
+console.log(`inventory: ${files.length} files, ${convertedSorted.length} i18n files, ${usedKeys.length} keys used, ${remaining.length} untranslated UI strings (${arabicRemaining.length} ar / ${englishRemaining.length} en), ${unusedKeys.length} unused keys, ${emptyValues.length} empty -> ${relative(appRoot, docPath)}`);

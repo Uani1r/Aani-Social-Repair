@@ -318,6 +318,14 @@ test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة
     '../pages/ReelsPage.tsx',
     '../components/NotificationsModal.tsx',
     '../components/auth/ProfileFormFields.tsx',
+    '../components/SettingsModal.tsx',
+    '../components/CommentItem.tsx',
+    '../components/CommentsDrawer.tsx',
+    '../components/FeedPostCard.tsx',
+    '../components/ReelSlide.tsx',
+    '../components/StoriesBar.tsx',
+    '../components/PopularityGiftsSheet.tsx',
+    '../components/error-boundary.tsx',
   ];
   for (const file of files) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');

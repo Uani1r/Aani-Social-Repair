@@ -8,6 +8,7 @@ import {
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import { handleAppError } from '@/lib/appErrors';
 import { captureRenderError, safeErrorSummary } from '@/lib/messagesDiagnostic';
+import { t } from '@/i18n';
 
 export interface ErrorFallbackProps {
   error: Error;
@@ -45,11 +46,10 @@ function DefaultFallback({ error, resetError }: ErrorFallbackProps) {
       <GlobalErrorToast />
       <div className="max-w-lg w-full text-center">
         <h1 className="text-xl font-semibold text-gray-900">
-          Something went wrong
+          {t('errors.crashTitle')}
         </h1>
         <p className="mt-2 text-sm text-gray-600">
-          This part of the app hit an error. The rest of the app is still
-          running.
+          {t('errors.crashDescription')}
         </p>
         {/* Dev only, and still a safe allowlisted summary: the raw message can
             carry API responses, personal data or tokens. */}
@@ -63,7 +63,7 @@ function DefaultFallback({ error, resetError }: ErrorFallbackProps) {
           onClick={resetError}
           className="mt-4 rounded bg-gray-900 px-4 py-2 text-sm text-white hover:bg-gray-700"
         >
-          Try again
+          {t('errors.tryAgain')}
         </button>
       </div>
     </div>
@@ -89,9 +89,9 @@ export class ErrorBoundary extends Component<
     // ملخص آمن من قائمة السماح وحدها (نوع، رمز، رقم HTTP)، فيبقى تنبيه المستخدم
     // ومسار handleAppError كما هو بلا تسريب تفاصيل.
     handleAppError(
-      'تعطل جزء من التطبيق',
+      t('errors.partCrashed'),
       { message: safeErrorSummary(normalizedError) ?? 'type:unknown' },
-      'حدث خطأ غير متوقع. أعد المحاولة.',
+      t('errors.unexpectedRetry'),
     );
   }
 
