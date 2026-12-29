@@ -221,7 +221,11 @@ test('كلمة مرور أقصر من الحد الأدنى تظهر خطأً و
     view.setInputValue(view.input('#auth-password'), '123');
     view.submit();
     await flush();
-    assert.deepEqual(view.calls, []);
+    // الجلسة تُتحقق أولاً، ثم يُرفض الطول قبل أي تحديث أو حفظ.
+    assert.deepEqual(view.calls, ['getUser']);
+    assert.equal(view.calls.includes('updateUser'), false);
+    assert.equal(view.calls.includes('completeOnboarding'), false);
+    assert.equal(view.calls.includes('onCompleted'), false);
     const alert = view.query('[role="alert"]');
     assert.equal(alert.textContent?.includes(String(MIN_PASSWORD_LENGTH)), true);
     assert.equal(view.input('#auth-password').value, '123');
