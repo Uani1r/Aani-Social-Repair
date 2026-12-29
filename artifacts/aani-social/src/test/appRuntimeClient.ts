@@ -1355,10 +1355,8 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
       return { data: { ok: false, error: 'test: visitors load failed' }, error: null };
     }
     const all = Array.isArray(visitorsFixture.rows) ? visitorsFixture.rows : [];
-    const limit = Number(params?.p_limit ?? 30);
-    const offset = Number(params?.p_offset ?? 0);
     return {
-      data: { ok: true, total: all.length, limit, offset, rows: all.slice(offset, offset + limit) },
+      data: { ok: true, total: all.length, limit: all.length, offset: 0, rows: all },
       error: null,
     };
   }

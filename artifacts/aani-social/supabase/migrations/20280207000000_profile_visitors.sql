@@ -22,7 +22,8 @@
 --   5) الصلاحية الجديدة تُضاف إلى نظام الصلاحيات القائم نفسه (aani_admin_permissions
 --      عبر دوال المنح/السحب الحالية): مفتاح profile.visitors.read اختياري
 --      (لا يُمنح افتراضياً)، قابل للتفويض لحساب عادي، ولا يُعدّ وصولاً للوحة
---      (panelAccess لا يحسبه). منحه لا يتطلب أن يملكه المفوّض (كصلاحية الهدايا).
+--      (panelAccess لا يحسبه هو ولا admin.gifts.grant). منحه لا يتطلب أن يملكه
+--      المفوّض (كصلاحية الهدايا).
 --   6) لا تغيير في الخصوصية ولا الإشعارات ولا المنشورات ولا القصص ولا غيرها.
 -- =====================================================================
 begin;
@@ -177,8 +178,7 @@ begin
   values
     (p_profile_owner_id, v_visitor, now(), 1, now())
   on conflict (profile_owner_id, visitor_id) do update
-    set last_visited_at = now(),
-        visit_count = public.profile_visits.visit_count + 1
+    set last_visited_at = now()
   returning last_visited_at into v_last;
 
   return jsonb_build_object('ok', true, 'lastVisitedAt', v_last);
@@ -318,13 +318,16 @@ begin
     'capability', v_cap,
     'permissions', to_jsonb(v_perms),
     'authenticated', true,
-    -- صلاحية ميزة الملف الشخصي وحدها لا تفتح لوحة الإدارة.
+    -- صلاحيتا ميزة الملف الشخصي والهدايا وحدهما لا تفتحان لوحة الإدارة.
     'panelAccess', v_cap = 'admin'
       or (
         v_cap = 'none'
         and exists (
           select 1 from unnest(v_perms) as p (permission)
-          where p.permission <> 'profile.visitors.read'
+          where p.permission not in (
+            'profile.visitors.read',
+            'admin.gifts.grant'
+          )
         )
       )
   );

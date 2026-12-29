@@ -54,7 +54,8 @@ export function parseProfileVisitorsPage(data: unknown): ProfileVisitorsPage | n
   const limit = record.limit;
   const offset = record.offset;
   if (typeof total !== 'number' || !Number.isFinite(total) || total < 0) return null;
-  if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 1) return null;
+  // الخادم يعيد limit = total، فتكون 0 عند غياب الزوار (قائمة فارغة صالحة).
+  if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0) return null;
   if (typeof offset !== 'number' || !Number.isFinite(offset) || offset < 0) return null;
   if (!Array.isArray(record.rows)) return null;
 

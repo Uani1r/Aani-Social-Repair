@@ -23,7 +23,6 @@ import {
   PROFILE_VISITORS_PAGE_SIZE,
   fetchProfileVisitorsPage,
   formatVisitorLastVisit,
-  mergeVisitors,
   type ProfileVisitor,
 } from './service';
 
@@ -31,11 +30,8 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
   const [visitors, setVisitors] = useState<ProfileVisitor[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const activeRef = useRef(true);
-  const loadingMoreRef = useRef(false);
 
   const loadFirstPage = useCallback(async () => {
     if (!currentUserId) {
@@ -47,7 +43,7 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
     }
     setLoading(true);
     setError(null);
-    setLoadMoreError(null);
+    // الخادم يعيد جميع الزوار المؤهلين (خلال آخر 7 أيام) في استجابة واحدة.
     const result = await fetchProfileVisitorsPage(PROFILE_VISITORS_PAGE_SIZE, 0);
     if (!activeRef.current) return;
     if (result.ok) {
@@ -72,32 +68,6 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
       activeRef.current = false;
     };
   }, [loadFirstPage]);
-
-  const loadMore = useCallback(async () => {
-    if (loadingMoreRef.current || loading || visitors.length >= total) return;
-    loadingMoreRef.current = true;
-    setLoadingMore(true);
-    setLoadMoreError(null);
-    const result = await fetchProfileVisitorsPage(PROFILE_VISITORS_PAGE_SIZE, visitors.length);
-    if (!activeRef.current) {
-      loadingMoreRef.current = false;
-      return;
-    }
-    if (result.ok) {
-      setVisitors(previous => mergeVisitors(previous, result.data.rows));
-      setTotal(result.data.total);
-      result.data.rows.forEach(visitor => setFollowState(visitor.userId, {
-        following: visitor.isFollowing,
-        requestSent: visitor.requestPending,
-      }));
-    } else {
-      setLoadMoreError(result.error);
-    }
-    setLoadingMore(false);
-    loadingMoreRef.current = false;
-  }, [loading, total, visitors.length]);
-
-  const hasMore = visitors.length < total;
 
   return (
     <section
@@ -236,23 +206,6 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
                 );
               })}
             </ul>
-
-            {loadMoreError && (
-              <p className="mt-3 text-center text-xs text-red-300" role="alert">{loadMoreError}</p>
-            )}
-            {hasMore && (
-              <div className="flex justify-center py-4">
-                <button
-                  type="button"
-                  onClick={() => void loadMore()}
-                  disabled={loadingMore}
-                  className="rounded-full border border-zinc-700 px-5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-800 disabled:opacity-50"
-                  data-testid="profile-visitors-load-more"
-                >
-                  {loadingMore ? 'جارٍ التحميل…' : 'تحميل المزيد'}
-                </button>
-              </div>
-            )}
           </>
         )}
       </div>

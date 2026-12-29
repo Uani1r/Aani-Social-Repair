@@ -36,6 +36,10 @@ const MIGRATION_SOURCE = readFileSync(
   new URL('../../../../supabase/migrations/20280207000000_profile_visitors.sql', import.meta.url),
   'utf8',
 );
+const RETENTION_MIGRATION_SOURCE = readFileSync(
+  new URL('../../../../supabase/migrations/20280208000000_profile_visitors_retention.sql', import.meta.url),
+  'utf8',
+);
 
 const validRow = {
   userId: 'u-1',
@@ -64,6 +68,36 @@ test('محلّل صفحة الزوار يقبل الشكل الصحيح ويرف
   assert.equal(parseProfileVisitorsPage({ ok: true, total: 1, limit: 30, offset: 0, rows: [{ ...validRow, userId: '' }] }), null);
   assert.equal(parseProfileVisitorsPage({ ok: true, total: 1, limit: 30, offset: 0, rows: [{ ...validRow, lastVisitedAt: 'not-a-date' }] }), null);
   assert.equal(parseProfileVisitorsPage(null), null);
+
+  // الرد الفارغ من الخادم: limit = total = 0 صالح ويُعرض كحالة فراغ.
+  const empty = parseProfileVisitorsPage({ ok: true, total: 0, limit: 0, offset: 0, rows: [] });
+  assert.ok(empty);
+  assert.equal(empty?.total, 0);
+  assert.equal(empty?.rows.length, 0);
+});
+
+test('استجابة واحدة تعيد أكثر من 30 زائراً كاملةً دون تقطيع ودون طلب ثانٍ', () => {
+  const rows = Array.from({ length: 32 }, (_, index) => ({
+    ...validRow,
+    userId: `u-${index + 1}`,
+    lastVisitedAt: new Date(Date.UTC(2026, 1, 2, 10, 0, 0) - index * 60_000).toISOString(),
+  }));
+  const parsed = parseProfileVisitorsPage({ ok: true, total: rows.length, limit: rows.length, offset: 0, rows });
+  assert.ok(parsed);
+  assert.equal(parsed?.total, 32);
+  assert.equal(parsed?.rows.length, 32);
+  assert.equal(parsed?.limit, 32);
+  assert.equal(parsed?.offset, 0);
+  // لا تكرار في visitorId.
+  assert.equal(new Set(parsed?.rows.map(visitor => visitor.userId)).size, 32);
+  // ترتيب الخادم محفوظ: الأحدث أولاً.
+  assert.equal(parsed?.rows[0]?.userId, 'u-1');
+  assert.equal(parsed?.rows[31]?.userId, 'u-32');
+  // الخادم يعيد كل الصفوف دون تقطيع.
+  assert.match(RETENTION_MIGRATION_SOURCE, /jsonb_agg\(/);
+  assert.equal(/row_number\(\)|filter \(where|v_offset|v_limit/.test(RETENTION_MIGRATION_SOURCE), false, 'لا تقطيع بـoffset/limit');
+  assert.match(RETENTION_MIGRATION_SOURCE, /'limit', v_total/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /'offset', 0/);
 });
 
 test('دمج الصفحات يمنع تكرار الزوار ويحافظ على ترتيب الخادم (الأحدث أولاً)', () => {
@@ -84,16 +118,22 @@ test('عرض وقت الزيارة محلياً بالعربية مع الحفا
   assert.match(SCREEN_SOURCE, /formatVisitorLastVisit\(visitor\.lastVisitedAt\)/);
 });
 
-test('الشاشة كاملة مستقلة: عنوان، حالات تحميل/فراغ/خطأ، صفحات، زر رجوع', () => {
+test('الشاشة كاملة مستقلة: عنوان، حالات تحميل/فراغ/خطأ، جميع الزوار بلا تحميل المزيد، زر رجوع', () => {
   assert.match(SCREEN_SOURCE, /زوار الملف/);
   assert.match(SCREEN_SOURCE, /ListSkeleton/);
   assert.match(SCREEN_SOURCE, /profile-visitors-empty/);
   assert.match(SCREEN_SOURCE, /profile-visitors-retry/);
   assert.match(SCREEN_SOURCE, /إعادة المحاولة/);
-  assert.match(SCREEN_SOURCE, /تحميل المزيد/);
+  assert.match(SCREEN_SOURCE, /profile-visitors-total/);
   assert.match(SCREEN_SOURCE, /goBackOrPush\('\/profile'\)/);
   assert.match(SCREEN_SOURCE, /overflow-y-auto/);
-  assert.match(SCREEN_SOURCE, /mergeVisitors\(/);
+  // استدعاء واحد يعيد جميع الزوار من الخادم، ولا زر «تحميل المزيد» ولا منطق صفحات.
+  assert.equal((SCREEN_SOURCE.match(/fetchProfileVisitorsPage\(/g) ?? []).length, 1);
+  assert.match(SCREEN_SOURCE, /fetchProfileVisitorsPage\(PROFILE_VISITORS_PAGE_SIZE, 0\)/);
+  assert.equal(/loadMore|loadingMore|hasMore|profile-visitors-load-more|تحميل المزيد/.test(SCREEN_SOURCE), false);
+  // الصفوف تُعرض كما أعادها الخادم (بلا تكرار) بمفتاح userId.
+  assert.match(SCREEN_SOURCE, /setVisitors\(result\.data\.rows\)/);
+  assert.match(SCREEN_SOURCE, /key=\{visitor\.userId\}/);
   // ليست نافذة ولا Bottom Sheet: لا بوابة createPortal ولا overlay نافذة.
   assert.equal(/createPortal/.test(SCREEN_SOURCE), false);
   // زر المتابعة هو FollowButton القائم، لا زر موازٍ.
@@ -138,8 +178,10 @@ test('تسجيل الزيارة لا يرسل هوية الزائر من الع�
   assert.match(MIGRATION_SOURCE, /profile_owner_id <> visitor_id/);
   assert.match(MIGRATION_SOURCE, /primary key \(profile_owner_id, visitor_id\)/);
   assert.match(MIGRATION_SOURCE, /on conflict \(profile_owner_id, visitor_id\) do update/);
-  assert.match(MIGRATION_SOURCE, /last_visited_at = now\(\)/);
-  assert.match(MIGRATION_SOURCE, /visit_count = public\.profile_visits\.visit_count \+ 1/);
+  // الزيارة المتكررة تحدّث last_visited_at وحده: لا زيادة visit_count ولا تغيير created_at.
+  assert.match(MIGRATION_SOURCE, /on conflict \(profile_owner_id, visitor_id\) do update\s+set last_visited_at = now\(\)/);
+  assert.equal(/visit_count = public\.profile_visits\.visit_count \+ 1/.test(MIGRATION_SOURCE), false, 'لا زيادة لعداد الزيارات عند التكرار');
+  assert.equal(/created_at\s*=/.test(MIGRATION_SOURCE.slice(MIGRATION_SOURCE.indexOf('on conflict (profile_owner_id, visitor_id) do update'))), false, 'created_at لا يتغير عند العودة');
 });
 
 test('ترحيل الزوار: RLS، منع قراءة زوار الآخرين، منع الانتحال، احترام الحظر', () => {
@@ -163,6 +205,31 @@ test('ترحيل الزوار: RLS، منع قراءة زوار الآخرين،
   assert.match(MIGRATION_SOURCE, /revoke all on function public\.aani_profile_visitors\(integer, integer\) from public, anon/);
 });
 
+test('سياسة الاحتفاظ: تظهر زيارة آخر 7 أيام فقط، وتعود الزيارة الجديدة إلى الأعلى', () => {
+  // ترحيل مستقل قابل لإعادة التطبيق بنفس التوقيع ونوع الإرجاع وصلاحيات EXECUTE.
+  assert.match(RETENTION_MIGRATION_SOURCE, /begin;/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /commit;/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /create or replace function public\.aani_profile_visitors\(\s*p_limit integer,\s*p_offset integer\s*\)/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /returns jsonb/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /revoke all on function public\.aani_profile_visitors\(integer, integer\) from public, anon/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /grant execute on function public\.aani_profile_visitors\(integer, integer\) to authenticated/);
+  // حد السبعة أيام محسوب من now() لا من تاريخ ثابت.
+  assert.match(RETENTION_MIGRATION_SOURCE, /v\.last_visited_at >= now\(\) - interval '7 days'/);
+  // القراءة لصاحب الجلسة وحده، بلا زيارة ذاتية، وبفحص الحظر والرؤية.
+  assert.match(RETENTION_MIGRATION_SOURCE, /v\.profile_owner_id = v_uid/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /v\.visitor_id <> v_uid/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /and not public\.aani_profile_blocked_for_viewer\(v\.visitor_id\)/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /and public\.aani_account_profile_visible\(v\.visitor_id\)/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /if not public\._aani_profile_visitors_allowed\(\) then/);
+  // جميع الزوار المؤهلين في استجابة واحدة بالأحدث أولاً، ومصفوفة فارغة عند غيابهم.
+  assert.match(RETENTION_MIGRATION_SOURCE, /order by e\.last_visited_at desc, e\.visitor_id asc/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /'\[\]'::jsonb/);
+  assert.match(RETENTION_MIGRATION_SOURCE, /'total', v_total/);
+  // الزيارة الجديدة تجعل last_visited_at = now() فتعود الزيارة إلى أعلى القائمة بلا صف ثانٍ.
+  assert.match(MIGRATION_SOURCE, /set last_visited_at = now\(\)/);
+  assert.match(MIGRATION_SOURCE, /primary key \(profile_owner_id, visitor_id\)/);
+});
+
 test('الصلاحية مستقلة: اختيارية، قابلة للتفويض لحساب عادي، ولا تفتح لوحة الإدارة', () => {
   const definition = ADMIN_PERMISSION_BY_KEY.get(PROFILE_VISITORS_PERMISSION);
   assert.ok(definition, 'المفتاح غير موجود في كتالوج الصلاحيات');
@@ -178,8 +245,13 @@ test('الصلاحية مستقلة: اختيارية، قابلة للتفوي�
   assert.ok(section, 'قسم الصلاحية غير معروض في اللوحة');
   assert.deepEqual(section?.permissions, [PROFILE_VISITORS_PERMISSION]);
   assert.notEqual(section?.delegable, false);
-  // لا تُعدّ وصولاً للوحة، ومنحها لا يتطلب أن يملكها المفوّض.
-  assert.match(MIGRATION_SOURCE, /where p\.permission <> 'profile\.visitors\.read'/);
+  // لا تُعدّ وصولاً للوحة (لا profile.visitors.read وحدها ولا admin.gifts.grant وحدها)،
+  // ومنحها لا يتطلب أن يملكها المفوّض.
+  assert.match(
+    MIGRATION_SOURCE,
+    /where p\.permission not in \(\s*'profile\.visitors\.read',\s*'admin\.gifts\.grant'\s*\)/,
+  );
+  assert.equal(/where p\.permission <> 'profile\.visitors\.read'/.test(MIGRATION_SOURCE), false, 'الشرط القديم أُزيل');
   assert.match(MIGRATION_SOURCE, /p_permission not in \('admin\.gifts\.grant', 'profile\.visitors\.read'\)/);
 });
 
@@ -218,6 +290,8 @@ test('اختبار المتصفح يمرّر بيانات التفاعلات إ�
   // العميل الوهمي يقرأ من البياناتين: التفاعلات (التعليقات/الإعجابات/المتابعة) والزوار.
   assert.match(APP_CLIENT_SOURCE, /__aaniInteractionsFixture/);
   assert.match(APP_CLIENT_SOURCE, /__aaniProfileVisitorsFixture/);
+  // استجابة الزوار الوهمية تعيد جميع الصفوف دون تقطيع.
+  assert.match(APP_CLIENT_SOURCE, /data: \{ ok: true, total: all\.length, limit: all\.length, offset: 0, rows: all \}/);
   assert.match(APP_CLIENT_SOURCE, /case 'comments': return interactionsFixture\.comments/);
   assert.match(APP_CLIENT_SOURCE, /case 'likes': return interactionsFixture\.likes/);
   assert.match(APP_CLIENT_SOURCE, /case 'follows': return interactionsFixture\.follows/);
@@ -225,6 +299,9 @@ test('اختبار المتصفح يمرّر بيانات التفاعلات إ�
   assert.match(SPEC_SOURCE, /__aaniInteractionsFixture/);
   assert.match(SPEC_SOURCE, /__aaniProfileVisitorsFixture/);
   assert.match(SPEC_SOURCE, /page\.addInitScript\(/);
+  assert.match(SPEC_SOURCE, /Array\.from\(\{ length: 32 \}/);
+  assert.match(SPEC_SOURCE, /toHaveCount\(32\)/);
+  assert.equal(/profile-visitors-load-more'\)\.click/.test(SPEC_SOURCE), false, 'لا زر تحميل المزيد في المتصفح');
   assert.equal(/test\.skip|test\.fixme|test\.only/.test(SPEC_SOURCE), false);
 });
 

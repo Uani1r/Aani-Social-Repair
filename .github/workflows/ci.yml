@@ -1779,12 +1779,15 @@ jobs:
       - name: Run the profile show post views SQL tests
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_show_post_views.test.sql
 
-  # زوار الملف الشخصي (20280207000000) على PostgreSQL مؤقت: بيئة مصغّرة
-  # (auth + profiles + follows/follow_requests/user_blocks + بدائل الحظر والرؤية)،
-  # ثم ترحيلات RBAC وإدارة الصلاحيات الفعلية، ثم الترحيل مرتين (idempotency)،
-  # ثم الاختبار: RLS ومنع قراءة زوار الآخرين، منع الانتحال والزيارة الذاتية،
-  # upsert بلا تكرار وتحديث آخر وقت، احترام الحظر في الاتجاهين، المنح والسحب عبر
-  # نظام الصلاحيات القائم، وأن profile.visitors.read وحدها لا تفتح لوحة الإدارة.
+  # زوار الملف الشخصي (20280207000000 + 20280208000000) على PostgreSQL مؤقت: بيئة
+  # مصغّرة (auth + profiles + follows/follow_requests/user_blocks + بدائل الحظر
+  # والرؤية)، ثم ترحيلات RBAC وإدارة الصلاحيات الفعلية، ثم ترحيل الزوار وترحيل
+  # سياسة الاحتفاظ (7 أيام وعرض جميع الزوار) كلٌّ منهما مرتين (idempotency)، ثم
+  # الاختبار: RLS ومنع قراءة زوار الآخرين، منع الانتحال والزيارة الذاتية، upsert
+  # بلا تكرار وتحديث آخر وقت فقط (بلا زيادة visit_count ولا تغيير created_at)،
+  # احترام الحظر في الاتجاهين، ظهور/اختفاء الزيارة عند حد السبعة أيام وتجديدها،
+  # عرض جميع الزوار دون تقطيع، المنح والسحب عبر نظام الصلاحيات القائم، وأن
+  # profile.visitors.read وحدها وadmin.gifts.grant وحدها لا تفتحان لوحة الإدارة.
   # لا Supabase حقيقي ولا شبكة ولا إنتاج.
   aani-profile-visitors-sql:
     name: Profile visitors SQL and RLS
@@ -1843,6 +1846,12 @@ jobs:
 
       - name: Re-apply the profile visitors migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280207000000_profile_visitors.sql
+
+      - name: Apply the profile visitors retention migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280208000000_profile_visitors_retention.sql
+
+      - name: Re-apply the profile visitors retention migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280208000000_profile_visitors_retention.sql
 
       - name: Assert visitors RLS, recording, blocking and permission grant/revoke
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_visitors.test.sql
@@ -2576,9 +2585,9 @@ jobs:
 
       # زوار الملف وروابط الملفات الشخصية: ظهور الزر فوق «تعديل الملف الشخصي»
       # عند منح الصلاحية واختفاؤه دونها، الشاشة الكاملة (تاريخ محلي عربي وترتيب
-      # وتحميل بالصفحات بلا تكرار)، فتح الملف من الصورة/الاسم في التعليقات
-      # والردود والإعجابات، وزر المتابعة المستقل الذي لا يفتح الملف. يُشغَّل أولاً
-      # حتى لا يحجبه فشل مجموعة أخرى في المهمة نفسها.
+      # بالأحدث وعرض جميع الزوار في استجابة واحدة بلا زر تحميل المزيد)، فتح الملف
+      # من الصورة/الاسم في التعليقات والردود والإعجابات، وزر المتابعة المستقل
+      # الذي لا يفتح الملف. يُشغَّل أولاً حتى لا يحجبه فشل مجموعة أخرى في المهمة نفسها.
       - name: Run the profile visitors and social profile links browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/profile-visitors-and-social.spec.ts --project=chromium --project=webkit

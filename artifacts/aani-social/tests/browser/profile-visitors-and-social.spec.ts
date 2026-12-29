@@ -40,6 +40,22 @@ const VISITOR_ROWS = [
   },
 ];
 
+// 32 زائراً في استجابة واحدة: الأحدث أولاً بأوقات متناقصة ومعرّفات فريدة.
+const VISITORS_32 = Array.from({ length: 32 }, (_, index) => ({
+  userId: `visitor-${index + 1}`,
+  username: `visitor_${index + 1}`,
+  fullName: `زائر ${index + 1}`,
+  displayName: null,
+  avatarUrl: null,
+  isPrivate: index % 7 === 0,
+  isVerified: index === 0,
+  lastVisitedAt: new Date(Date.UTC(2026, 1, 2, 10, 0, 0) - index * 60_000).toISOString(),
+  visitCount: 1,
+  isFollowing: false,
+  followsMe: false,
+  requestPending: false,
+}));
+
 async function openAppProfile(page: Page, fixture: unknown): Promise<void> {
   await page.addInitScript((value) => {
     (window as unknown as { __aaniProfileVisitorsFixture?: unknown }).__aaniProfileVisitorsFixture = value;
@@ -136,7 +152,7 @@ async function expectNoHarnessError(page: Page): Promise<void> {
 }
 
 test.describe('شاشة زوار الملف الكاملة', () => {
-  test('حالة الخطأ مع إعادة المحاولة، ثم الأحمال بالصفحات بلا تكرار', async ({ page }) => {
+  test('حالة الخطأ مع إعادة المحاولة، ثم 32 زائراً كاملةً في استجابة واحدة بلا تكرار ودون تحميل المزيد', async ({ page }) => {
     await openSocialHarness(page, 'visitors', { visitors: { error: true, rows: [] } });
     await expect(page.getByTestId('profile-visitors-retry')).toBeVisible();
     await page.evaluate((rows) => {
@@ -144,18 +160,63 @@ test.describe('شاشة زوار الملف الكاملة', () => {
         allowed: true,
         rows,
       };
-    }, Array.from({ length: 32 }, (_, index) => ({ ...VISITOR_ROWS[0], userId: `visitor-${index + 1}`, username: `visitor_${index + 1}` })));
+    }, VISITORS_32);
     await page.getByTestId('profile-visitors-retry').click();
-    await expect(page.locator('[data-testid^="profile-visitor-visitor-"]')).toHaveCount(30);
-    await page.getByTestId('profile-visitors-load-more').click();
-    await expect(page.locator('[data-testid^="profile-visitor-visitor-"]')).toHaveCount(32);
+
+    const rows = page.locator('[data-testid^="profile-visitor-visitor-"]');
+    await expect(rows).toHaveCount(32);
+    // لا زر «تحميل المزيد»: كل الزوار ظهروا من الطلب الأول.
     await expect(page.getByTestId('profile-visitors-load-more')).toHaveCount(0);
+    // الترتيب من الأحدث إلى الأقدم كما أعاده الخادم، وبلا تكرار في userId.
+    const ids = await rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid') ?? ''));
+    expect(ids).toEqual(VISITORS_32.map(visitor => `profile-visitor-visitor-${visitor.userId}`));
+    expect(new Set(ids).size).toBe(32);
+    // العدد الإجمالي ظاهر وتاريخ آخر زيارة بالدقة الأصلية.
+    await expect(page.getByTestId('profile-visitors-total')).toBeVisible();
+    const timeCell = page.getByTestId('profile-visitor-time-visitor-1');
+    await expect(timeCell).toContainText('آخر زيارة');
+    await expect(timeCell).toHaveAttribute('datetime', VISITORS_32[0].lastVisitedAt);
   });
 
   test('حالة عدم وجود زوار', async ({ page }) => {
     await openSocialHarness(page, 'visitors', { visitors: { allowed: true, rows: [] } });
     await expect(page.getByTestId('profile-visitors-empty')).toBeVisible();
     await expect(page.getByText('لا يوجد زوار للملف بعد.')).toBeVisible();
+    await expect(page.getByTestId('profile-visitors-load-more')).toHaveCount(0);
+  });
+
+  test('فتح الملف الشخصي من صورة الزائر واسمه، والمتابعة المستقلة بلا فتح الملف', async ({ page }) => {
+    const rows = [
+      { ...VISITOR_ROWS[0], userId: 'visitor-newest', username: 'newest_visitor', fullName: 'أحدث زائر' },
+      { ...VISITOR_ROWS[1], userId: 'visitor-older', username: 'older_visitor', fullName: 'زائر أقدم' },
+    ];
+    await openSocialHarness(page, 'visitors', { visitors: { allowed: true, rows } });
+    await expectNoHarnessError(page);
+    await expect(page.locator('[data-testid^="profile-visitor-visitor-"]')).toHaveCount(2);
+    await expect(page.getByTestId('profile-visitors-load-more')).toHaveCount(0);
+
+    // زر المتابعة مستقل: يغيّر حالته الحقيقية ولا يفتح الملف الشخصي.
+    const newest = page.getByTestId('profile-visitor-visitor-newest');
+    await newest.getByRole('button', { name: 'رد المتابعة' }).click();
+    await expect(newest.getByRole('button', { name: 'إلغاء المتابعة' })).toBeVisible();
+    await expect(page.getByTestId('route-location')).toHaveAttribute('data-location', '/profile/visitors');
+    await expect(page.getByTestId('profile-route-open')).toHaveCount(0);
+    await expect(page.getByTestId('profile-visitor-visitor-visitor-older').getByRole('button', { name: 'إلغاء المتابعة' })).toBeVisible();
+
+    // الضغط على صورة الزائر (الأفاتار) داخل الرابط يفتح ملفه الشخصي.
+    const link = page.getByTestId('profile-visitor-link-visitor-newest');
+    await expect(link).toContainText('أحدث زائر');
+    const avatar = link.locator('span[aria-hidden="true"]').first();
+    await expect(avatar).toBeVisible();
+    await avatar.click();
+    await expect(page.getByTestId('route-location')).toHaveAttribute('data-location', '/profile/visitor-newest');
+    await expect(page.getByTestId('profile-route-open')).toBeVisible();
+
+    // الرجوع ثم الضغط على الاسم يفتح الملف الشخصي أيضاً.
+    await page.goBack();
+    await expect(page.getByTestId('profile-visitor-link-visitor-newest')).toBeVisible();
+    await page.getByTestId('profile-visitor-link-visitor-newest').getByText('أحدث زائر').click();
+    await expect(page.getByTestId('route-location')).toHaveAttribute('data-location', '/profile/visitor-newest');
   });
 });
 
