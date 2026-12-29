@@ -8,7 +8,7 @@
 --
 -- يثبت:
 --   * aani_public_profile تقرأ ملف حساب يختاره المستدعي، بحدود ثابتة: وسيط
---     uuid واحد، و22 حقلاً عاماً فقط، والمدينة/الموقع/المهنة/تاريخ الميلاد
+--     uuid واحد، و27 حقلاً عاماً فقط، والمدينة/الموقع/المهنة/تاريخ الميلاد والهاتف/الموقع الإلكتروني/الرقم التأسيسي
 --     تُخفى عن غير صاحبها حسب أعلام الظهور.
 --   * التفضيلات ورموز الدفع والبريد والمهنة المخفية لا تُقرأ لا عبر الدالة
 --     ولا مباشرة (42501 على مستوى العمود) — الدالة ليست تجاوزاً للحجب.
@@ -85,15 +85,16 @@ end
 $$;
 
 -- =====================================================================
--- 1) البنية: وسيط واحد uuid، و22 حقلاً عاماً فقط، authenticated وحدها
+-- 1) البنية: وسيط واحد uuid، و27 حقلاً عاماً فقط، authenticated وحدها
 -- =====================================================================
 do $$
 declare
   v_columns text;
   v_expected constant text :=
     'avatar_url, bio, birth_date, city, cover_position_x, cover_position_y, cover_url, '
-    || 'created_at, display_name, full_name, gender, id, is_deactivated, is_private, '
-    || 'job, location, show_birth_date, show_city, show_job, updated_at, username, website';
+    || 'created_at, display_name, founder_number, full_name, gender, id, is_deactivated, is_private, '
+    || 'job, location, phone_number, show_birth_date, show_city, show_founder_number, show_job, '
+    || 'show_phone, show_website, updated_at, username, website';
   v_reason text;
 begin
   if to_regprocedure('public.aani_public_profile(uuid)') is null then
@@ -120,7 +121,7 @@ begin
       and (proc.proargmodes::text[])[index_value.index + 1] in ('o', 't')
   ) as out_columns;
   if v_columns is distinct from v_expected then
-    raise exception 'ASSERT: the public profile returns other fields than the reviewed 22 (%): %',
+    raise exception 'ASSERT: the public profile returns other fields than the reviewed 27 (%): %',
       v_expected, coalesce(v_columns, 'nothing');
   end if;
 
@@ -388,17 +389,17 @@ select (public.aani_admin_suspend_user(
   :'B'::uuid, 'تعطيل لاختبار الملف العام', null
 ) ->> 'suspension_id') as public_susp \gset
 
--- حساب طبيعي يقرأ ملف الحساب المعطّل: الحارس يفحص المستدعي وحده.
+-- حساب طبيعي يقرأ ملف الحساب المعطّل: الملف مخفي بالكامل (20271224).
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 select public.aani_public_test_assert(
-  (select username from public.aani_public_profile(:'B'::uuid)) = 'normal_user',
-  'a normal account must still read another public profile'
+  (select count(*) from public.aani_public_profile(:'B'::uuid)) = 0,
+  'a suspended account profile must be hidden from a normal reader'
 );
 select public.aani_public_test_assert(
-  (select birth_date from public.aani_public_profile(:'B'::uuid)) is null,
-  'the visibility flags must still apply to the normal reader'
+  (select username from public.aani_public_profile(:'B'::uuid)) is null,
+  'a suspended account username must not leak to a normal reader'
 );
 
 -- الحساب المعطّل: يُرفض قبل أي صف على ملف غيره وملفه.

@@ -21,9 +21,10 @@ import type { Profile } from '@/lib/types';
 export const PUBLIC_PROFILE_COLUMNS = [
   'id', 'username', 'full_name', 'display_name', 'avatar_url',
   'cover_url', 'cover_position_x', 'cover_position_y',
-  'bio', 'website', 'gender',
+  'bio', 'gender',
   'is_private', 'is_nearby_visible', 'is_deactivated',
   'show_city', 'show_job', 'show_birth_date', 'show_post_views',
+  'show_phone', 'show_website', 'show_founder_number',
   'created_at', 'updated_at',
 ].join(',');
 
@@ -85,16 +86,27 @@ export type PublicProfileRow = Omit<Partial<Profile>, 'job'> & Pick<Profile, 'id
  * وbirth_date بـ show_birth_date، وjob بـ show_job). لا تُقرأ مباشرة من الجدول:
  * يُعيدها aani_public_profile فارغة عندما يختار صاحب الحساب إخفاءها.
  */
-export type ConditionalProfileFields = Pick<Profile, 'city' | 'location' | 'birth_date' | 'job'>;
+export type ConditionalProfileFields = Pick<Profile, 'city' | 'location' | 'birth_date' | 'job' | 'website' | 'phone_number' | 'founder_number'>;
+
+/**
+ * نتيجة قراءة الحقول المشروطة: حالة صريحة تميّز نجاح القراءة (حتى لو كانت
+ * القيم null) عن فشلها. الفشل ليس «قيمة فارغة» ولا يجوز أن يمحو قيماً سابقة.
+ */
+export type ConditionalProfileFieldsResult =
+  | { ok: true; fields: ConditionalProfileFields }
+  | { ok: false; error: string };
 
 /**
  * يقرأ حقول الملف المشروطة بأعلام الظهور عبر الدالة المصرّح بها.
- * تُعيد null عند فشل الطلب أو غياب الجلسة، فلا يعرض العميل قيمة مخفية.
+ * تُعيد { ok: true, fields } عند نجاح القراءة، و{ ok: false, error } عند فشل
+ * الطلب أو غياب الجلسة، فلا يعرض العميل قيمة مخفية ولا يفسّر الفشل كفراغ.
  */
 export async function fetchConditionalProfileFields(
   userId: string,
-): Promise<ConditionalProfileFields | null> {
-  if (!supabaseConfigured || !userId) return null;
+): Promise<ConditionalProfileFieldsResult> {
+  if (!supabaseConfigured || !userId) {
+    return { ok: false, error: 'لا جلسة صالحة لقراءة حقول الملف.' };
+  }
 
   try {
     const { data, error } = await supabase.rpc('aani_public_profile', { p_user_id: userId });
@@ -102,23 +114,47 @@ export async function fetchConditionalProfileFields(
       if (error.code !== '42883' && error.code !== 'PGRST202') {
         console.warn('[profile] تعذر تحميل حقول الملف المشروطة:', error.message);
       }
-      return null;
+      return { ok: false, error: error.message || 'تعذر قراءة حقول الملف.' };
     }
 
-    const row = (Array.isArray(data) ? data[0] : data) as
-      | { city?: unknown; location?: unknown; birth_date?: unknown; job?: unknown }
-      | null;
-    if (!row) return null;
-
-    return {
-      city: typeof row.city === 'string' ? row.city : null,
-      location: typeof row.location === 'string' ? row.location : null,
-      birth_date: typeof row.birth_date === 'string' ? row.birth_date : null,
-      job: typeof row.job === 'string' ? row.job : null,
-    };
+    let row: unknown;
+    if (Array.isArray(data)) {
+      if (data.length !== 1) return { ok: false, error: 'لم تُرجِع الدالة صفاً واحداً للملف.' };
+      row = data[0];
+    } else {
+      row = data;
+    }
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      return { ok: false, error: 'لم تُرجِع الدالة بيانات الملف.' };
+    }
+    const record = row as Record<string, unknown>;
+    const hasOwn = (key: string): boolean => Object.prototype.hasOwnProperty.call(record, key);
+    // عقد كامل: كل الحقول المشروطة يجب أن تكون موجودة في الصف. الغياب ليس
+    // «قيمة فارغة» بل استجابة قديمة/ناقصة، فيُرفض الطلب كله للحفاظ على القيم
+    // السابقة وعدم إرسال null للحفظ.
+    const stringKeys = ['city', 'location', 'birth_date', 'job', 'website', 'phone_number'] as const;
+    const fields: Partial<ConditionalProfileFields> = {};
+    for (const key of stringKeys) {
+      if (!hasOwn(key)) return { ok: false, error: `استجابة ناقصة: الحقل ${key} غير موجود.` };
+      const value = record[key];
+      if (value !== null && typeof value !== 'string') {
+        return { ok: false, error: `نوع غير صالح للحقل ${key}.` };
+      }
+      fields[key] = value;
+    }
+    if (!hasOwn('founder_number')) {
+      return { ok: false, error: 'استجابة ناقصة: الحقل founder_number غير موجود.' };
+    }
+    const founder = record.founder_number;
+    if (founder !== null
+        && (typeof founder !== 'number' || !Number.isSafeInteger(founder) || founder < 0)) {
+      return { ok: false, error: 'قيمة غير صالحة للحقل founder_number.' };
+    }
+    fields.founder_number = founder;
+    return { ok: true, fields: fields as ConditionalProfileFields };
   } catch (error) {
     console.warn('[profile] فشل طلب حقول الملف المشروطة:', error);
-    return null;
+    return { ok: false, error: 'فشل طلب حقول الملف.' };
   }
 }
 

@@ -767,6 +767,14 @@ export default function ProfilePage({
   const [currentSessionLoading, setCurrentSessionLoading] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
+  // حالة قراءة الحقول المشروطة (الهاتف/الموقع/الرقم التأسيسي/المدينة/المهنة/الميلاد):
+  // 'ready' فقط تعني أن القيم موثوقة وتجوز كتابتها. عند الفشل تبقى القيم السابقة
+  // للحساب نفسه ولا يُرسل أي حقل حساس بقيمة null.
+  const [conditionalFieldsStatus, setConditionalFieldsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('loading');
+  const personRef = useRef<Profile | null>(person);
+  useEffect(() => {
+    personRef.current = person;
+  }, [person]);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(person?.avatar_url || null);
   const [coverPreview, setCoverPreview] = useState<string | null>(person?.cover_url || null);
   // صورة الملف والغلاف قد تكونان في bucket خاص: تُحوَّلان إلى رابط موقّع،
@@ -803,9 +811,13 @@ export default function ProfilePage({
   const [jobDraft, setJobDraft] = useState(person?.job || '');
   const [birthDateDraft, setBirthDateDraft] = useState(person?.birth_date || '');
   const [websiteDraft, setWebsiteDraft] = useState(person?.website || '');
+  const [profilePhoneDraft, setProfilePhoneDraft] = useState(person?.phone_number || '');
   const [showCityDraft, setShowCityDraft] = useState(person?.show_city ?? Boolean(person?.city || person?.location));
   const [showJobDraft, setShowJobDraft] = useState(Boolean(person?.show_job));
   const [showBirthDateDraft, setShowBirthDateDraft] = useState(Boolean(person?.show_birth_date));
+  const [showPhoneDraft, setShowPhoneDraft] = useState(Boolean(person?.show_phone));
+  const [showWebsiteDraft, setShowWebsiteDraft] = useState(person?.show_website ?? true);
+  const [showFounderNumberDraft, setShowFounderNumberDraft] = useState(person?.show_founder_number ?? true);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const coverImageRef = useRef<HTMLImageElement>(null);
@@ -1048,10 +1060,15 @@ export default function ProfilePage({
   const profileJob = person?.job?.trim() || '';
   const profileBirthDate = person?.birth_date?.trim() || '';
   const profileWebsiteUrl = normalizeWebsiteUrl(person?.website);
+  const profilePhone = person?.phone_number?.trim() || '';
+  const profileFounderNumber = person?.founder_number ?? 0;
   const showPublicCity = person?.show_city ?? Boolean(profileCity);
   const showPublicJob = Boolean(person?.show_job && profileJob);
   const formattedBirthDate = formatProfileBirthDate(profileBirthDate);
   const showPublicBirthDate = Boolean(person?.show_birth_date && formattedBirthDate);
+  const showPublicPhone = Boolean(person?.show_phone && profilePhone);
+  const showPublicWebsite = Boolean((person?.show_website ?? true) && profileWebsiteUrl);
+  const showPublicFounderNumber = Boolean(person?.show_founder_number !== false && profileFounderNumber > 0);
   const currentFontLabel = fontPreferenceLabel(resolveFontPreference(person?.font_preference, readStoredLocalFontPreference()));
   const currentFontSize = readLocalFontSize();
   // شارة المزوّد تظهر لـGoogle/Apple/الهاتف فقط: لا شارة «البريد الإلكتروني»
@@ -1231,10 +1248,14 @@ export default function ProfilePage({
     setJobDraft(person?.job || '');
     setBirthDateDraft(person?.birth_date || '');
     setWebsiteDraft(person?.website || '');
+    setProfilePhoneDraft(person?.phone_number || '');
     setShowCityDraft(person?.show_city ?? Boolean(person?.city || person?.location));
     setShowJobDraft(Boolean(person?.show_job));
     setShowBirthDateDraft(Boolean(person?.show_birth_date));
-  }, [isEditingProfile, person?.id, person?.full_name, person?.display_name, person?.username, person?.bio, person?.city, person?.location, person?.job, person?.birth_date, person?.website, person?.show_city, person?.show_job, person?.show_birth_date]);
+    setShowPhoneDraft(Boolean(person?.show_phone));
+    setShowWebsiteDraft(person?.show_website ?? true);
+    setShowFounderNumberDraft(person?.show_founder_number ?? true);
+  }, [isEditingProfile, person?.id, person?.full_name, person?.display_name, person?.username, person?.bio, person?.city, person?.location, person?.job, person?.birth_date, person?.website, person?.phone_number, person?.show_city, person?.show_job, person?.show_birth_date, person?.show_phone, person?.show_website, person?.show_founder_number]);
 
   useEffect(() => {
     if (!showSettingsOverlay) return;
@@ -1424,6 +1445,9 @@ export default function ProfilePage({
   useEffect(() => {
     if (!supabaseConfigured || !activeUserId) return;
     let active = true;
+    // لا تُورَّث حالة «جاهز» من حساب سابق: حتى تصل قراءة الحساب الحالي تبقى
+    // الحقول المشروطة غير قابلة للتعديل.
+    setConditionalFieldsStatus('loading');
     const loadProfileData = async () => {
       type PageResult<T> = { data: T[] | null; error: { message: string } | null };
 
@@ -1533,7 +1557,7 @@ export default function ProfilePage({
         // حالة التوثيق تُقرأ منفصلة وبالتوازي: PUBLIC_PROFILE_COLUMNS تستثني
         // is_verified، وsetPerson يستبدل الحالة كلها فيُسقط الشارة المحمّلة.
         // القراءة بـ activeUserId وحده، فتعمل لصاحب الحساب ولغيره.
-        const [preferences, conditionalFields, verifiedFlag, roseState] = await Promise.all([
+        const [preferences, conditionalFieldsResult, verifiedFlag, roseState] = await Promise.all([
           own ? fetchMyPreferences() : Promise.resolve(null),
           fetchConditionalProfileFields(activeUserId),
           fetchProfileVerification(activeUserId),
@@ -1542,6 +1566,27 @@ export default function ProfilePage({
           fetchProfileRoseBadge(activeUserId),
         ]);
         if (!active) return;
+        setConditionalFieldsStatus(conditionalFieldsResult.ok ? 'ready' : 'error');
+        // عند فشل القراءة: تبقى القيم السابقة الصحيحة للحساب نفسه، ولا تُستبدل
+        // بقيم غير معروفة ولا تُعالج كفراغ. لا صف سابق ⇒ لا كتابة فوق الصف.
+        let conditionalFields = conditionalFieldsResult;
+        if (!conditionalFieldsResult.ok) {
+          const previous = personRef.current;
+          if (previous && previous.id === activeUserId) {
+            conditionalFields = {
+              ok: true,
+              fields: {
+                city: previous.city ?? null,
+                location: previous.location ?? null,
+                birth_date: previous.birth_date ?? null,
+                job: previous.job ?? null,
+                website: previous.website ?? null,
+                phone_number: previous.phone_number ?? null,
+                founder_number: previous.founder_number ?? null,
+              },
+            };
+          }
+        }
         // قراءة ناجحة تُحدّث آخر قيمة معروفة، وقراءة فاشلة (null) تُبقيها.
         if (verifiedFlag !== null) lastVerifiedRef.current = verifiedFlag;
         // الحالة المقروءة وحدها تُطبَّق؛ الفشل يُبقي الحالة السابقة بلا وسام مخترع.
@@ -1784,6 +1829,18 @@ export default function ProfilePage({
     setNavStack(previous => (previous.length > 1 ? previous.slice(0, -1) : previous));
   };
 
+  const retryConditionalProfileFields = async () => {
+    setConditionalFieldsStatus('loading');
+    const result = await fetchConditionalProfileFields(activeUserId);
+    if (result.ok) {
+      setConditionalFieldsStatus('ready');
+      setPerson(prev => (prev && prev.id === activeUserId ? { ...prev, ...result.fields } : prev));
+    } else {
+      setConditionalFieldsStatus('error');
+      toast.error('تعذر تحميل رقم الهاتف والموقع الإلكتروني. حاول مرة أخرى.');
+    }
+  };
+
   const startProfileEditing = () => {
     if (!person) return;
     setNameDraft(person.full_name || person.display_name || '');
@@ -1793,9 +1850,13 @@ export default function ProfilePage({
     setJobDraft(person.job || '');
     setBirthDateDraft(person.birth_date || '');
     setWebsiteDraft(person.website || '');
+    setProfilePhoneDraft(person.phone_number || '');
     setShowCityDraft(person.show_city ?? Boolean(person.city || person.location));
     setShowJobDraft(Boolean(person.show_job));
     setShowBirthDateDraft(Boolean(person.show_birth_date));
+    setShowPhoneDraft(Boolean(person.show_phone));
+    setShowWebsiteDraft(person.show_website ?? true);
+    setShowFounderNumberDraft(person.show_founder_number ?? true);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -1820,9 +1881,13 @@ export default function ProfilePage({
     setJobDraft(person.job || '');
     setBirthDateDraft(person.birth_date || '');
     setWebsiteDraft(person.website || '');
+    setProfilePhoneDraft(person.phone_number || '');
     setShowCityDraft(person.show_city ?? Boolean(person.city || person.location));
     setShowJobDraft(Boolean(person.show_job));
     setShowBirthDateDraft(Boolean(person.show_birth_date));
+    setShowPhoneDraft(Boolean(person.show_phone));
+    setShowWebsiteDraft(person.show_website ?? true);
+    setShowFounderNumberDraft(person.show_founder_number ?? true);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -2367,13 +2432,21 @@ export default function ProfilePage({
       location: normalizedCity,
       job: jobDraft.trim() || null,
       birth_date: birthDateDraft || null,
-      website: websiteDraft.trim() || null,
       show_city: showCityDraft,
       show_job: showJobDraft,
       show_birth_date: showBirthDateDraft,
+      show_phone: showPhoneDraft,
+      show_website: showWebsiteDraft,
+      show_founder_number: showFounderNumberDraft,
       cover_position_x: coverPosition.x,
       cover_position_y: coverPosition.y,
     };
+    // لا يُرسل website أو phone_number إلا بعد قراءة موثوقة ناجحة. فشل القراءة
+    // لا يعني أن القيمة فارغة: إرسال null هنا يمحو القيمة المحفوظة.
+    if (conditionalFieldsStatus === 'ready') {
+      patch.website = websiteDraft.trim() || null;
+      patch.phone_number = profilePhoneDraft.trim() || null;
+    }
 
     try {
       const uploadPendingImage = async (kind: ProfileImageKind, file: File): Promise<string> => {
@@ -2499,7 +2572,7 @@ export default function ProfilePage({
       if (!isUploadError) {
         if (saveError.code === '23505') {
           toast.error('اسم المستخدم مستخدم بالفعل.');
-        } else if ((saveError.code === 'PGRST204' || saveError.code === '42703') && /city|job|birth_date|show_city|show_job|show_birth_date/i.test(saveError.message || '')) {
+        } else if ((saveError.code === 'PGRST204' || saveError.code === '42703') && /city|job|birth_date|show_city|show_job|show_birth_date|phone|website|founder/i.test(saveError.message || '')) {
           toast.error('تعذر حفظ بيانات الملف الجديدة. طبّق ترحيل بيانات الملف الشخصي في Supabase ثم حاول مجدداً.');
         } else if (/لم يتم (تحديث|تأكيد حفظ)/.test(saveError.message || '')) {
           toast.error(saveError.message);
@@ -2916,10 +2989,43 @@ export default function ProfilePage({
                     {showBirthDateDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
-                <div className="profile-edit-field">
-                  <label htmlFor="profile-edit-website">الموقع الإلكتروني</label>
-                  <input id="profile-edit-website" type="url" value={websiteDraft} onChange={event => setWebsiteDraft(event.target.value)} maxLength={200} dir="ltr" placeholder="https://example.com" />
+                <div className="profile-edit-metadata-row">
+                  <label htmlFor="profile-edit-phone">رقم الهاتف</label>
+                  <input id="profile-edit-phone" type="tel" value={profilePhoneDraft} onChange={event => setProfilePhoneDraft(event.target.value)} maxLength={40} dir="ltr" placeholder="أضف رقم هاتفك" disabled={conditionalFieldsStatus !== 'ready'} />
+                  <button type="button" role="switch" aria-checked={showPhoneDraft} aria-label="إظهار رقم الهاتف في الملف الشخصي العام" onClick={() => setShowPhoneDraft(value => !value)} className={`profile-edit-visibility-toggle${showPhoneDraft ? ' is-enabled' : ''}`}>
+                    {showPhoneDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                  </button>
                 </div>
+                <div className="profile-edit-metadata-row">
+                  <label htmlFor="profile-edit-website">الموقع الإلكتروني</label>
+                  <input id="profile-edit-website" type="url" value={websiteDraft} onChange={event => setWebsiteDraft(event.target.value)} maxLength={200} dir="ltr" placeholder="https://example.com" disabled={conditionalFieldsStatus !== 'ready'} />
+                  <button type="button" role="switch" aria-checked={showWebsiteDraft} aria-label="إظهار الموقع الإلكتروني في الملف الشخصي العام" onClick={() => setShowWebsiteDraft(value => !value)} className={`profile-edit-visibility-toggle${showWebsiteDraft ? ' is-enabled' : ''}`}>
+                    {showWebsiteDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                  </button>
+                </div>
+                <div className="profile-edit-metadata-row">
+                  <label htmlFor="profile-edit-founder-number">الرقم التأسيسي</label>
+                  <span id="profile-edit-founder-number" dir="rtl" className="profile-edit-founder-number-value"># {person?.founder_number ?? 0}</span>
+                  <button type="button" role="switch" aria-checked={showFounderNumberDraft} aria-label="إظهار الرقم التأسيسي في الملف الشخصي العام" onClick={() => setShowFounderNumberDraft(value => !value)} className={`profile-edit-visibility-toggle${showFounderNumberDraft ? ' is-enabled' : ''}`}>
+                    {showFounderNumberDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                  </button>
+                </div>
+                {conditionalFieldsStatus !== 'ready' && (
+                  <div className="profile-edit-fields-load-state" role="alert" data-testid="conditional-fields-load-state">
+                    <span>
+                      {conditionalFieldsStatus === 'loading'
+                        ? 'جارٍ تحميل رقم الهاتف والموقع الإلكتروني…'
+                        : 'تعذر تحميل رقم الهاتف والموقع الإلكتروني. لا يمكن تعديلهما الآن حفاظاً على القيم المحفوظة.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void retryConditionalProfileFields()}
+                      disabled={conditionalFieldsStatus === 'loading'}
+                    >
+                      إعادة المحاولة
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="profile-reorder-launch">
                 <button
@@ -3883,7 +3989,7 @@ export default function ProfilePage({
           {person.bio?.trim() && <p id="bioText" className="whitespace-pre-line text-[15px] leading-relaxed text-[#F7F9F9]">{person.bio}</p>}
         </div>
 
-        {(showPublicCity && profileCity || showPublicJob || showPublicBirthDate || profileWebsiteUrl) && (
+        {(showPublicCity && profileCity || showPublicJob || showPublicBirthDate || showPublicWebsite || showPublicPhone || showPublicFounderNumber) && (
           <div className="profile-public-meta profile-info-reveal" aria-label="معلومات الملف الشخصي">
             {showPublicJob && (
               <span className="profile-public-meta-item"><Briefcase aria-hidden="true" />{profileJob}</span>
@@ -3894,11 +4000,26 @@ export default function ProfilePage({
             {showPublicBirthDate && (
               <span className="profile-public-meta-item"><Cake aria-hidden="true" />{formattedBirthDate}</span>
             )}
-            {profileWebsiteUrl && (
+            {showPublicWebsite && profileWebsiteUrl && (
               <a href={profileWebsiteUrl} target="_blank" rel="noreferrer" className="profile-public-meta-item text-[#1D9BF0] hover:underline">
                 <svg className="h-[15px] w-[15px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" /></svg>
                 {person.website?.trim()}
               </a>
+            )}
+            {showPublicPhone && profilePhone && (
+              <span className="profile-public-meta-item">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <g transform="translate(24, 0) scale(-1, 1)">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+                  </g>
+                </svg>
+                <span dir="ltr" className="profile-public-phone">{profilePhone}</span>
+              </span>
+            )}
+            {showPublicFounderNumber && (
+              <span className="profile-public-meta-item">
+                <span className="founder-number-badge" dir="rtl"># {profileFounderNumber}</span>
+              </span>
             )}
           </div>
         )}

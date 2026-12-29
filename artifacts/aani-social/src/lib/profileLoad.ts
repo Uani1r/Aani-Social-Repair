@@ -1,4 +1,8 @@
-import type { PublicProfileRow } from '@/lib/profileFields';
+import type {
+  ConditionalProfileFields,
+  ConditionalProfileFieldsResult,
+  PublicProfileRow,
+} from '@/lib/profileFields';
 import type { Profile } from '@/lib/types';
 
 /**
@@ -36,13 +40,22 @@ export function shouldPreserveLoadedProfile(params: {
  */
 export function mergeLoadedProfile(
   row: PublicProfileRow | null | undefined,
-  conditionalFields?: object | null,
+  conditionalFields?: ConditionalProfileFieldsResult | Partial<ConditionalProfileFields> | null,
   preferences?: object | null,
 ): Profile | null {
   if (!row) return null;
+  // نتيجة صريحة: النجاح يدمج القيم (حتى null الصريحة)، والفشل لا يكتب شيئاً
+  // فوق الصف فلا تُستبدل قيم معروفة بقيم غير معروفة ولا تتحول إلى null.
+  let fields: Partial<ConditionalProfileFields> | null = null;
+  if (conditionalFields && 'ok' in conditionalFields) {
+    fields = conditionalFields.ok ? conditionalFields.fields : null;
+  } else {
+    // توافق مع استدعاءات قديمة تمرّر كائن الحقول مباشرةً.
+    fields = (conditionalFields as Partial<ConditionalProfileFields> | null | undefined) ?? null;
+  }
   return {
     ...(row as unknown as Profile),
-    ...(conditionalFields ?? {}),
+    ...(fields ?? {}),
     ...(preferences ?? {}),
   } as Profile;
 }

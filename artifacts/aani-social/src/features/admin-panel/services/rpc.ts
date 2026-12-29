@@ -776,6 +776,44 @@ export async function adminAdsSettings(): Promise<AdminRpcResult<AdminAdsSetting
   return callRpc(ADMIN_ADS_SETTINGS_RPC, {}, parseAdminAdsSettings);
 }
 
+// ——— الرقم التأسيسي (Founder Number): قراءة/تغيير بصلاحية admin.system.diagnostics ———
+
+export const ADMIN_FOUNDER_NUMBERS_STATE_RPC = 'aani_admin_founder_numbers_state';
+export const ADMIN_FOUNDER_NUMBERS_SET_ENABLED_RPC = 'aani_admin_founder_numbers_set_enabled';
+
+export interface AdminFounderNumbersState {
+  enabled: boolean;
+  lastFounderNumber: number;
+  updatedAt: string | null;
+}
+
+export function parseAdminFounderNumbersState(data: unknown): AdminFounderNumbersState | null {
+  if (!isRecord(data) || data.ok !== true) return null;
+  // عقد الخادم: enabled منطقية صريحة، وlast_founder_number عدد صحيح آمن غير
+  // سالب، وupdated_at وقت صالح. أي حقل ناقص أو غير صالح → null (خطأ وإعادة
+  // محاولة)، ولا يُحوَّل إلى قيمة افتراضية مثل false أو 0.
+  if (typeof data.enabled !== 'boolean') return null;
+  if (typeof data.last_founder_number !== 'number'
+      || !Number.isSafeInteger(data.last_founder_number)
+      || data.last_founder_number < 0) {
+    return null;
+  }
+  if (typeof data.updated_at !== 'string' || Number.isNaN(Date.parse(data.updated_at))) return null;
+  return {
+    enabled: data.enabled,
+    lastFounderNumber: data.last_founder_number,
+    updatedAt: data.updated_at,
+  };
+}
+
+export async function adminFounderNumbersState(): Promise<AdminRpcResult<AdminFounderNumbersState>> {
+  return callRpc(ADMIN_FOUNDER_NUMBERS_STATE_RPC, {}, parseAdminFounderNumbersState);
+}
+
+export async function adminFounderNumbersSetEnabled(enabled: boolean): Promise<AdminRpcResult<AdminFounderNumbersState>> {
+  return callRpc(ADMIN_FOUNDER_NUMBERS_SET_ENABLED_RPC, { p_enabled: enabled }, parseAdminFounderNumbersState);
+}
+
 /** تحديث إعدادات الإعلانات: التحقق والتدقيق خادمياً وحدها. */
 export async function adminAdsUpdateSettings(input: {
   globalEnabled: boolean;
