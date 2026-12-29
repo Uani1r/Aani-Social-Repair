@@ -25,7 +25,7 @@ self.addEventListener('notificationclick', event => {
     })
     : Promise.resolve();
 
-  event.waitUntil(Promise.all([clickedRecorded, (async () => {
+  event.waitUntil(Promise.all([clickedRecorded, flushPendingDeliveries(), (async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const client of windows) {
       if (new URL(client.url).origin !== self.location.origin) continue;
@@ -48,6 +48,18 @@ const firebaseConfig = {
   messagingSenderId: params.get('messagingSenderId') || '',
   appId: params.get('appId') || '',
 };
+
+/* ===== إثبات تسليم الرسائل من الجهاز (delivery proof) =====
+ * عنوان Supabase ومفتاحه العام (publishable) يأتيان في معاملات رابط العامل
+ * (pushNotifications.ts)؛ لا جلسة مستخدم ولا سر خادم هنا. رمز التأكيد نفسه هو
+ * الإذن: مقيد برسالة واحدة وجهاز واحد ومحدود الصلاحية، ولا يُرسل إلا مجزّأً
+ * SHA-256 (aani_confirm_message_delivery لا تعرف الرمز الخام أصلاً).
+ * ===== */
+const supabaseBaseUrl = (params.get('supabaseUrl') || '').trim().replace(/\/+$/, '');
+const supabaseAnonKey = (params.get('supabaseAnonKey') || '').trim();
+const deliveryEndpoint = /^https:\/\//i.test(supabaseBaseUrl) && supabaseAnonKey
+  ? `${supabaseBaseUrl}/rest/v1/rpc/aani_confirm_message_delivery`
+  : '';
 
 if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagingSenderId && firebaseConfig.appId) {
   firebase.initializeApp(firebaseConfig);
@@ -132,6 +144,20 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
       },
     );
 
+    // إثبات التسليم إلى الخادم: يُستدل بوصول حدث Push إلى الجهاز **وعرض
+    // الإشعار فعلاً**. فشل العرض أو غياب الرمز أو عنوان الخادم يعني عدم إثبات
+    // التسليم، فلا يُسجَّل delivered_at. نجاح FCM وحده ليس دليلاً.
+    const deliveryToken = firstText(data.delivery_token);
+    const deliveryMessageId = firstText(data.message_id);
+    const deliveryProof = firstText(data.type) === 'message' && deliveryToken && deliveryMessageId && deliveryEndpoint
+      ? shown.then(
+        () => aaniEnqueueDeliveryProof(deliveryToken, deliveryMessageId),
+        () => undefined,
+      )
+      : Promise.resolve();
+    // أي تأكيد معلّق من محاولة سابقة (انقطاع شبكة مثلاً) يُعاد إرساله الآن.
+    const pendingDeliveryFlush = flushPendingDeliveries();
+
     // لا ينتهي معالج Push قبل اكتمال العرض وتأكيد الحجز، ولو بلا diag_id.
     // حفظ نتيجة العرض التشخيصي يُنتظر معه عند وجود diag_id.
     const recorded = diagnosticId
@@ -140,7 +166,8 @@ if (firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.messagin
         () => aaniDiagnosticEvent({ diagnosticId, stage: 'notification_show_failed', at: Date.now(), tag, detail: 'فشل showNotification.' }),
       )
       : Promise.resolve();
-    return Promise.all([receivedRecorded, shown, confirmed, recorded]);
+    return Promise.all([receivedRecorded, shown, confirmed, recorded])
+      .then(results => Promise.all([deliveryProof, pendingDeliveryFlush]).then(() => results));
   });
 }
 
@@ -531,3 +558,204 @@ self.addEventListener('message', event => {
   );
   if (typeof event.waitUntil === 'function') event.waitUntil(work);
 });
+
+/* ===== Aani Delivery Proof (إثبات تسليم الرسائل من الجهاز) =====
+ * يعمل والتطبيق مغلق تماماً: بمجرد وصول حدث Push وعرض الإشعار فعلاً يُحفظ
+ * تأكيد التسليم في IndexedDB ثم يُرسل إلى aani_confirm_message_delivery.
+ *
+ *   * الرمز القادم في الإشعار يُجزّأ SHA-256؛ التجزئة وحدها هي ما يُحفظ ويُرسل.
+ *   * كل (رسالة، جهاز) له صف واحد في الطابور (المفتاح = التجزئة)، فوصول الحدث
+ *     نفسه مرتين لا ينتج تأكيدين ولا مخزنَين مكررين.
+ *   * فشل الشبكة يبقي التأكيد في الطابور ويعيد المحاولة بتباعد متزايد عند
+ *     أي استيقاظ لاحق للعامل (Push أو ضغط إشعار)، بسقف محاولات فلا حلقة.
+ *   * فشل العرض أو غياب الرمز أو غياب عنوان الخادم = لا تأكيد إطلاقاً.
+ * ===== */
+const AANI_DELIVERY_DB = 'aani-delivery';
+const AANI_DELIVERY_DB_VERSION = 1;
+const AANI_DELIVERY_STORE = 'pending';
+const AANI_DELIVERY_MAX_ATTEMPTS = 8;
+const AANI_DELIVERY_BASE_DELAY_MS = 5_000;
+const AANI_DELIVERY_MAX_DELAY_MS = 60 * 60 * 1000;
+const AANI_DELIVERY_BATCH = 10;
+
+/** تجزئة SHA-256 hex للرمز. عند غياب crypto.subtle تعود '' (فلا تأكيد). */
+function aaniDeliveryTokenHash(token) {
+  return new Promise(resolve => {
+    try {
+      if (typeof crypto === 'undefined' || !crypto.subtle || typeof TextEncoder === 'undefined') {
+        resolve('');
+        return;
+      }
+      crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)).then(
+        digest => {
+          let hex = '';
+          const bytes = new Uint8Array(digest);
+          for (let index = 0; index < bytes.length; index += 1) {
+            hex += bytes[index].toString(16).padStart(2, '0');
+          }
+          resolve(hex);
+        },
+        () => resolve(''),
+      );
+    } catch {
+      resolve('');
+    }
+  });
+}
+
+/**
+ * ينفّذ عملية على مخزن التأكيدات ويحسم الوعد عند اكتمال المعاملة فقط،
+ * بالقواعد نفسها المتبعة في مخزن منع التكرار: fail-open عند تعذر IndexedDB.
+ */
+function aaniDeliveryRun(mode, work, onFail) {
+  return new Promise(resolve => {
+    let stored = null;
+    let hasStoredResult = false;
+    let settled = false;
+    let db = null;
+    const setResult = value => {
+      stored = value;
+      hasStoredResult = true;
+    };
+    const settle = value => {
+      if (settled) return;
+      settled = true;
+      try {
+        if (db) db.close();
+      } catch {
+        /* لا شيء */
+      }
+      resolve(value);
+    };
+    try {
+      if (typeof indexedDB === 'undefined') {
+        settle(onFail);
+        return;
+      }
+      const request = indexedDB.open(AANI_DELIVERY_DB, AANI_DELIVERY_DB_VERSION);
+      request.onupgradeneeded = () => {
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains(AANI_DELIVERY_STORE)) {
+          opened.createObjectStore(AANI_DELIVERY_STORE, { keyPath: 'tokenHash' });
+        }
+      };
+      request.onerror = () => settle(onFail);
+      request.onblocked = () => settle(onFail);
+      request.onsuccess = () => {
+        try {
+          db = request.result;
+          const transaction = db.transaction(AANI_DELIVERY_STORE, mode);
+          transaction.oncomplete = () => settle(hasStoredResult ? stored : onFail);
+          transaction.onerror = () => settle(onFail);
+          transaction.onabort = () => settle(onFail);
+          work(transaction.objectStore(AANI_DELIVERY_STORE), setResult);
+        } catch {
+          settle(onFail);
+        }
+      };
+    } catch {
+      settle(onFail);
+    }
+  });
+}
+
+/** إرسال تأكيد واحد إلى الخادم: يعيد true فقط عند استجابة 2xx. */
+function aaniPostDeliveryProof(tokenHash) {
+  if (!deliveryEndpoint || !tokenHash) return Promise.resolve(false);
+  return fetch(deliveryEndpoint, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      apikey: supabaseAnonKey,
+      authorization: `Bearer ${supabaseAnonKey}`,
+    },
+    body: JSON.stringify({ p_token_hash: tokenHash }),
+  }).then(response => Boolean(response) && response.ok, () => false);
+}
+
+/** حفظ تأكيد جديد في الطابور (مرة واحدة لكل تجزئة)، ثم محاولة إرساله. */
+function aaniEnqueueDeliveryProof(token, messageId) {
+  if (!deliveryEndpoint) return Promise.resolve();
+  return aaniDeliveryTokenHash(token).then(tokenHash => {
+    if (!tokenHash) return undefined;
+    return aaniDeliveryRun('readwrite', (store, finish) => {
+      const get = store.get(tokenHash);
+      get.onsuccess = () => {
+        if (!get.result) {
+          try {
+            store.put({
+              tokenHash,
+              messageId: typeof messageId === 'string' ? messageId : '',
+              at: Date.now(),
+              attempts: 0,
+              nextAt: 0,
+            });
+          } catch {
+            /* لا شيء */
+          }
+        }
+        finish(true);
+      };
+      get.onerror = () => finish(true);
+    }, true).then(() => undefined);
+  }).then(() => flushPendingDeliveries());
+}
+
+/** قراءة التأكيدات المستحقة الآن (بلا كتابة: معاملة قراءة وحدها). */
+function aaniReadDueDeliveries() {
+  return aaniDeliveryRun('readonly', (store, finish) => {
+    const all = store.getAll();
+    all.onsuccess = () => {
+      const now = Date.now();
+      const rows = (all.result || [])
+        .filter(row => row && typeof row.tokenHash === 'string')
+        .filter(row => (Number(row.nextAt) || 0) <= now)
+        .slice(0, AANI_DELIVERY_BATCH);
+      finish(rows);
+    };
+    all.onerror = () => finish([]);
+  }, []);
+}
+
+/** إنهاء تأكيد بعد المحاولة: حذف عند النجاح، أو جدولة إعادة محاولة محدودة. */
+function aaniSettleDeliveryProof(row, delivered) {
+  return aaniDeliveryRun('readwrite', (store, finish) => {
+    try {
+      if (delivered) {
+        store.delete(row.tokenHash);
+        finish(true);
+        return;
+      }
+      const attempts = (Number(row.attempts) || 0) + 1;
+      if (attempts >= AANI_DELIVERY_MAX_ATTEMPTS) {
+        store.delete(row.tokenHash);
+        finish(true);
+        return;
+      }
+      const delay = Math.min(
+        AANI_DELIVERY_BASE_DELAY_MS * 2 ** (attempts - 1),
+        AANI_DELIVERY_MAX_DELAY_MS,
+      );
+      store.put({ ...row, attempts, nextAt: Date.now() + delay });
+      finish(true);
+    } catch {
+      finish(false);
+    }
+  }, false);
+}
+
+/** إرسال كل التأكيدات المستحقة تباعاً؛ لا يرمي أبداً ولا يعطّل معالج Push. */
+function flushPendingDeliveries() {
+  if (!deliveryEndpoint) return Promise.resolve();
+  return aaniReadDueDeliveries()
+    .then(rows => {
+      let chain = Promise.resolve();
+      (Array.isArray(rows) ? rows : []).forEach(row => {
+        chain = chain
+          .then(() => aaniPostDeliveryProof(row.tokenHash))
+          .then(delivered => aaniSettleDeliveryProof(row, delivered));
+      });
+      return chain;
+    })
+    .catch(() => undefined);
+}

@@ -291,6 +291,17 @@ async function readChannelLog(page: Page): Promise<ChannelLogEntry[]> {
   return await page.evaluate(() => (window as unknown as { __aaniChannelLog?: ChannelLogEntry[] }).__aaniChannelLog ?? []);
 }
 
+/**
+ * قناة جلسات المكالمة (`aani-call-sessions-<owner>`) اشتراك postgres_changes
+ * محصور بصفوف صاحبها عبر RLS ولا تنشر شيئاً، فهي القناة غير الخاصة الوحيدة
+ * المسموح بها؛ ما عداها يجب أن يكون خاصاً (private) وألا يحمل معرّف الطرف الآخر.
+ */
+function expectOnlyPrivateChannels(log: ChannelLogEntry[]) {
+  expect(
+    log.every(entry => entry.private === true || entry.topic === `aani-call-sessions-${ID_A}`),
+  ).toBe(true);
+}
+
 test('المكالمات: فشل RPC حالة الحظر يمنع المكالمة ولا يفتح أي قناة عامة', async ({ page }) => {
   await openBlockHarness(page, {
     account: 'account-a',
@@ -306,7 +317,7 @@ test('المكالمات: فشل RPC حالة الحظر يمنع المكالم
   await page.waitForTimeout(300);
   const log = await readChannelLog(page);
   expect(log.length).toBeGreaterThan(0);
-  expect(log.every(entry => entry.private === true)).toBe(true);
+  expectOnlyPrivateChannels(log);
   expect(log.some(entry => entry.topic.includes(ID_B))).toBe(false);
 });
 
@@ -325,7 +336,7 @@ test('المكالمات: الحظر المؤكد يمنع بدء المكالم
 
   await page.waitForTimeout(300);
   const log = await readChannelLog(page);
-  expect(log.every(entry => entry.private === true)).toBe(true);
+  expectOnlyPrivateChannels(log);
   expect(log.some(entry => entry.topic.includes(ID_B))).toBe(false);
 });
 
@@ -344,6 +355,8 @@ test('المكالمات: فشل/انتهاء مهلة القناة الخاصة
   ).toBeGreaterThan(1);
 
   const log = await readChannelLog(page);
-  expect(log.every(entry => entry.private === true)).toBe(true);
-  expect(log.every(entry => entry.topic === `aani-call-user-${ID_A}`)).toBe(true);
+  expectOnlyPrivateChannels(log);
+  expect(
+    log.every(entry => entry.topic === `aani-call-user-${ID_A}` || entry.topic === `aani-call-sessions-${ID_A}`),
+  ).toBe(true);
 });
