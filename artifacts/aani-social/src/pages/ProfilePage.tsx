@@ -79,6 +79,7 @@ import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 import { SignedImage } from '@/components/SignedMedia';
 import { fontPreferenceLabel, readLocalFontSize, readStoredLocalFontPreference, resolveFontPreference } from '@/lib/fontPreferences';
 import { readLocalBlockedUserIds, readLocalMutedUserIds, writeLocalBlockedUserIds, writeLocalMutedUserIds } from '@/lib/comments/localModeration';
+import { fetchBlockRelationship, notifyBlockChanged, subscribeBlockChanged, type BlockRelationship } from '@/lib/blockState';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
 import { endSessionAfterAccountDeletion, signOutThisDevice } from '@/lib/pushSignOut';
 import './ProfilePage.css';
@@ -549,6 +550,8 @@ export default function ProfilePage({
     && financialInventoryAllowed;
 
   const [person, setPerson] = useState<Profile | null>(own ? profile : null);
+  const [profileUnavailable, setProfileUnavailable] = useState(false);
+  const [blockRelationship, setBlockRelationship] = useState<BlockRelationship>('none');
   // آخر حالة توثيق معروفة: تبقى إذا فشلت قراءة لاحقة، فلا تُسقط الشارة
   // ولا تتحول إلى false. تُهيّأ من ملف الجلسة إن حملها.
   const lastVerifiedRef = useRef<boolean | null>(
@@ -1320,13 +1323,28 @@ export default function ProfilePage({
       const ids = isBlockedScreen ? readLocalBlockedUserIds(currentUserId) : readLocalMutedUserIds(currentUserId);
       const hiddenStoryIds = new Set<string>();
       if (isBlockedScreen && supabaseConfigured) {
-        const { data, error } = await supabase.from('user_blocks').select('blocked_user_id').eq('blocker_id', currentUserId);
-        if (error) {
-          console.error('[profile settings] تعذر تحميل قائمة الحظر:', error);
-          if (!ids.size) toast.error('تعذر تحميل الحسابات المحظورة.');
-        } else {
-          (data || []).forEach(row => ids.add(row.blocked_user_id));
+        // قائمة الحسابات المحظورة من الخادم (تتعامل مع العمودين القياسي والقديم).
+        const rpcResult = await supabase.rpc('aani_list_blocked_users');
+        if (!active) return;
+        if (!rpcResult.error && Array.isArray(rpcResult.data)) {
+          setBlockedProfiles(rpcResult.data as Profile[]);
+          setManagedProfilesLoading(false);
+          return;
         }
+        // احتياط إن لم يكن الترحيل مطبقاً بعد: القراءة القديمة ثم الملفات.
+        let rows: Array<Record<string, unknown>> = [];
+        const modern = await supabase.from('user_blocks').select('blocked_user_id').eq('blocker_id', currentUserId);
+        if (!modern.error) {
+          rows = (modern.data || []) as Array<Record<string, unknown>>;
+        } else {
+          const legacy = await supabase.from('user_blocks').select('blocked_id').eq('blocker_id', currentUserId);
+          if (!legacy.error) rows = (legacy.data || []) as Array<Record<string, unknown>>;
+          else console.error('[profile settings] تعذر تحميل قائمة الحظر:', modern.error);
+        }
+        rows.forEach(row => {
+          const id = row.blocked_user_id ?? row.blocked_id;
+          if (typeof id === 'string' && id) ids.add(id);
+        });
       } else if (!isBlockedScreen && supabaseConfigured) {
         const [storyHides, legacyStoryHides] = await Promise.all([
           supabase.from('story_hides').select('hidden_user_id').eq('hider_id', currentUserId),
@@ -1372,6 +1390,36 @@ export default function ProfilePage({
     if (reorderGesture?.timer !== null && reorderGesture?.timer !== undefined) window.clearTimeout(reorderGesture.timer);
     profileReorderGestureRef.current = null;
   }, []);
+
+  // الحساب المحظور من صاحبه: الملف يُقرأ من RLS فيُرجع فارغاً، فنعرض شاشة
+  // «هذا المستخدم غير متوفر» النظيفة بدل الهيكل العالق. الحاظر يرى ملف
+  // المحظور ويظهر له زر إلغاء الحظر.
+  useEffect(() => {
+    let active = true;
+    setProfileUnavailable(false);
+    setBlockRelationship('none');
+    if (own || !activeUserId || !currentUserId || !supabaseConfigured) return () => { active = false; };
+    void fetchBlockRelationship(activeUserId).then(relationship => {
+      if (!active) return;
+      // تعذر التحقق من الخادم لا يُعرض كـ 'none' ولا يغيّر واجهة الملف.
+      if (relationship === 'unknown') return;
+      setBlockRelationship(relationship);
+      if (relationship === 'blocked_by') setProfileUnavailable(true);
+    });
+    return () => { active = false; };
+  }, [activeUserId, currentUserId, own]);
+
+  useEffect(() => subscribeBlockChanged(detail => {
+    if (detail.actorId && detail.actorId !== currentUserId) return;
+    if (detail.targetId !== activeUserId) return;
+    if (detail.blocked) {
+      setBlockRelationship('blocked');
+    } else {
+      setBlockRelationship('none');
+      setProfileUnavailable(false);
+      void profileLoaderRef.current?.();
+    }
+  }), [activeUserId, currentUserId]);
 
   useEffect(() => {
     if (!supabaseConfigured || !activeUserId) return;
@@ -1454,7 +1502,7 @@ export default function ProfilePage({
         }
       };
 
-      const [{ data: prof }, { count: fCount }, { count: fingCount }, { data: checkFollow }, { data: checkFollowsMe }, { data: checkRequest }, { data: collectionRows, error: collectionsError }, { data: highlightRows, error: highlightsError }] = await Promise.all([
+      const [{ data: prof, error: profError }, { count: fCount }, { count: fingCount }, { data: checkFollow }, { data: checkFollowsMe }, { data: checkRequest }, { data: collectionRows, error: collectionsError }, { data: highlightRows, error: highlightsError }] = await Promise.all([
         supabase.from('profiles').select(PUBLIC_PROFILE_COLUMNS).eq('id', activeUserId).returns<PublicProfileRow>().maybeSingle(),
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', activeUserId),
         supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', activeUserId),
@@ -1477,6 +1525,7 @@ export default function ProfilePage({
       }
 
       if (prof) {
+        setProfileUnavailable(false);
         // أعمدة التفضيلات الشخصية لم تعد ممنوحة للقراءة عبر REST، فتُقرأ
         // لصاحب الملف نفسه عبر aani_my_preferences (ترحيل 20270206000000).
         // city/location/birth_date مشروطة بأعلام الظهور: تُقرأ عبر الدالة
@@ -1502,6 +1551,9 @@ export default function ProfilePage({
           verifiedFlag,
           lastVerifiedRef.current,
         ));
+      } else if (!own && !profError) {
+        // RLS تُخفي ملف من حظرني (أو حساباً محذوفاً): شاشة «غير متوفر» النظيفة.
+        setProfileUnavailable(true);
       }
       setFollowers(fCount || 0);
       setFollowing(fingCount || 0);
@@ -1575,12 +1627,37 @@ export default function ProfilePage({
       const ids = readLocalBlockedUserIds(currentUserId);
       ids.add(activeUserId);
       writeLocalBlockedUserIds(currentUserId, ids);
+      setBlockRelationship('blocked');
+      setFollowState(activeUserId, { following: false, requestSent: false });
+      notifyBlockChanged({ actorId: currentUserId, targetId: activeUserId, blocked: true });
       setShowProfileMenu(false);
       toast.success('تم حظر الحساب وإلغاء المتابعة.');
       setLocation('/');
     } catch (error) {
       console.error('[profile] تعذر حظر الحساب:', error);
       toast.error(error instanceof Error ? error.message : 'تعذر حظر الحساب. تأكد من تطبيق تحديث الحظر في Supabase.');
+    } finally {
+      setProfileActionBusy(false);
+    }
+  };
+
+  const unblockFromProfile = async () => {
+    if (!supabaseConfigured || own || !currentUserId || profileActionBusy) return;
+    setProfileActionBusy(true);
+    try {
+      const { error } = await supabase.rpc('aani_unblock_user', { p_blocked_user_id: activeUserId });
+      if (error) throw error;
+      const ids = readLocalBlockedUserIds(currentUserId);
+      ids.delete(activeUserId);
+      writeLocalBlockedUserIds(currentUserId, ids);
+      setBlockRelationship('none');
+      setFollowState(activeUserId, { following: false, requestSent: false });
+      notifyBlockChanged({ actorId: currentUserId, targetId: activeUserId, blocked: false });
+      toast.success('تم إلغاء الحظر.');
+      void profileLoaderRef.current?.();
+    } catch (error) {
+      console.error('[profile] تعذر إلغاء الحظر:', error);
+      toast.error(error instanceof Error ? error.message : 'تعذر إلغاء الحظر. حاول مرة أخرى.');
     } finally {
       setProfileActionBusy(false);
     }
@@ -2011,6 +2088,7 @@ export default function ProfilePage({
       const ids = readLocalBlockedUserIds(currentUserId);
       ids.delete(blockedUserId);
       writeLocalBlockedUserIds(currentUserId, ids);
+      notifyBlockChanged({ actorId: currentUserId, targetId: blockedUserId, blocked: false });
       setBlockedProfiles(current => current.filter(item => item.id !== blockedUserId));
       toast.success('تم إلغاء حظر الحساب.');
     } catch (error) {
@@ -2709,6 +2787,28 @@ export default function ProfilePage({
     }
   };
 
+  if (profileUnavailable && !own) {
+    return (
+      <section
+        className="profile-screen mx-auto flex min-h-[100dvh] w-full max-w-[600px] flex-col items-center justify-center gap-5 px-6"
+        dir={pageDirection}
+        data-testid="profile-unavailable"
+      >
+        <p className="text-center text-base font-semibold text-white">هذا المستخدم غير متوفر</p>
+        <button
+          type="button"
+          onClick={() => {
+            if (window.history.length > 1) window.history.back();
+            else setLocation('/');
+          }}
+          className="rounded-full border border-white/25 px-6 py-2 text-sm font-semibold text-white"
+        >
+          إغلاق
+        </button>
+      </section>
+    );
+  }
+
   if (!person) {
     return (
       <section className="profile-screen mx-auto w-full max-w-[600px]" dir={pageDirection}>
@@ -2955,10 +3055,12 @@ export default function ProfilePage({
                 <span>{storyHiddenFromTarget ? 'إلغاء إخفاء الستوري' : 'إخفاء الستوري عن هذا الشخص'}</span>
               </button>
               <div role="separator" className="my-2 border-t border-[#2F3336]" />
-              <button type="button" role="menuitem" onClick={() => void blockProfile()} disabled={profileActionBusy} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm text-red-400 hover:bg-red-500/10 disabled:opacity-50">
-                <Ban size={17} aria-hidden="true" />
-                <span>حظر</span>
-              </button>
+              {blockRelationship !== 'blocked' && (
+                <button type="button" role="menuitem" onClick={() => void blockProfile()} disabled={profileActionBusy} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm text-red-400 hover:bg-red-500/10 disabled:opacity-50">
+                  <Ban size={17} aria-hidden="true" />
+                  <span>حظر</span>
+                </button>
+              )}
               <button type="button" role="menuitem" onClick={openProfileReportDialog} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm hover:bg-white/10">
                 <Flag size={17} aria-hidden="true" />
                 <span>الإبلاغ</span>
@@ -3724,18 +3826,29 @@ export default function ProfilePage({
         <div className="mb-4 flex items-center justify-between profile-info-reveal">
           {!own && (
             <div className="flex items-center gap-2">
-              <FollowButton
-                targetUserId={activeUserId}
-                currentUserId={currentUserId}
-                isPrivate={person.is_private}
-                followsMe={followsMe}
-                initialFollowing={isFollowing}
-                initialRequestSent={followRequestSent}
-                onFollowingChange={next => {
-                  setFollowers(prev => Math.max(0, prev + (next ? 1 : -1)));
-                  setIsFollowing(next);
-                }}
-              />
+              {blockRelationship === 'blocked' ? (
+                <button
+                  type="button"
+                  onClick={() => void unblockFromProfile()}
+                  disabled={profileActionBusy}
+                  className="relative inline-flex h-9 min-w-[100px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold text-black transition hover:bg-neutral-200 disabled:opacity-50"
+                >
+                  {profileActionBusy ? 'جارٍ...' : 'إلغاء الحظر'}
+                </button>
+              ) : (
+                <FollowButton
+                  targetUserId={activeUserId}
+                  currentUserId={currentUserId}
+                  isPrivate={person.is_private}
+                  followsMe={followsMe}
+                  initialFollowing={isFollowing}
+                  initialRequestSent={followRequestSent}
+                  onFollowingChange={next => {
+                    setFollowers(prev => Math.max(0, prev + (next ? 1 : -1)));
+                    setIsFollowing(next);
+                  }}
+                />
+              )}
               <Link href={`/messages/${activeUserId}`} aria-label="إرسال رسالة" className="flex h-9 w-9 items-center justify-center rounded-full border border-[#53575B] text-white transition hover:bg-white/10">
                 <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />

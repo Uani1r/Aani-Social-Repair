@@ -3,6 +3,7 @@ import { ChevronLeft, UserPlus, X } from 'lucide-react';
 import ProfileAvatar from '@/components/ProfileAvatar';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { subscribeBlockChanged } from '@/lib/blockState';
 import { displayName, type Profile } from '@/lib/types';
 import { ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
@@ -184,6 +185,10 @@ export default function FollowRequestsSection({
     refreshUnreadCountRef.current = () => { void refreshUnreadCount(); };
     void loadRequests();
     void refreshUnreadCount();
+    const unsubscribeBlock = subscribeBlockChanged(() => {
+      void loadRequests();
+      void refreshUnreadCount();
+    });
 
     const channel = supabase
       .channel(`follow-requests-notifications-${currentUserId}`)
@@ -210,6 +215,7 @@ export default function FollowRequestsSection({
 
     return () => {
       active = false;
+      unsubscribeBlock();
       refreshUnreadCountRef.current = null;
       void supabase.removeChannel(channel);
     };

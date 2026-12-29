@@ -25,6 +25,7 @@ import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import EmptyState from '@/components/EmptyState';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { subscribeBlockChanged } from '@/lib/blockState';
 import {
   LEGACY_NOTIFICATION_TYPE_FILTER,
   isLegacyMessageCallNotification,
@@ -508,6 +509,20 @@ export default function NotificationsModal({
   // استعادة سياق الاقتراحات عند الرجوع من ملف شخصي فُتح من بطاقة اقتراح.
   const restoreSuggestionsRef = useRef(false);
   const [restoreScrollTarget, setRestoreScrollTarget] = useState<number | null>(null);
+  const [blockRefreshToken, setBlockRefreshToken] = useState(0);
+
+  // الحظر يزيل صاحب الحساب من الإشعارات والاقتراحات المحمّلة فوراً، ورفع
+  // الحظر يعيد الجلب من الخادم فتُستعاد الإشعارات والاقتراحات.
+  useEffect(() => subscribeBlockChanged(detail => {
+    if (detail.actorId && detail.actorId !== currentUserId) return;
+    suggestionsSessionByUser.delete(currentUserId);
+    if (detail.blocked) {
+      setItems(current => current.filter(item => item.actor_id !== detail.targetId));
+      setSuggestions(current => current.filter(row => row.id !== detail.targetId));
+    } else {
+      setBlockRefreshToken(token => token + 1);
+    }
+  }), [currentUserId]);
 
   // استعادة جلسة الإشعارات عند الرجوع من وجهة داخلية فُتحت من إشعار.
   const notificationOffsetRef = useRef(0);
@@ -809,7 +824,7 @@ export default function NotificationsModal({
       if (loadMoreRef.current === loadMore) loadMoreRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [isOpen, currentUserId]);
+  }, [isOpen, currentUserId, blockRefreshToken]);
 
   useEffect(() => {
     // تبويب الاقتراحات له تحميله المستقل؛ مراقب الإشعارات لا يعمل فيه.
@@ -990,7 +1005,7 @@ export default function NotificationsModal({
     setSuggestionsHasMore(true);
     setDismissedSuggestionIds(new Set());
     return undefined;
-  }, [isOpen, currentUserId, restoreSuggestionsSession]);
+  }, [isOpen, currentUserId, restoreSuggestionsSession, blockRefreshToken]);
 
   // احتياط الرجوع من ملف شخصي فُتح من بطاقة اقتراح: إن فُقد aaniOverlayRestore
   // من history.state (WebView/استعادة جلسة) نُطلق حدث الاستعادة بأنفسنا عند
