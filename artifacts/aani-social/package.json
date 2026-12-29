@@ -98,6 +98,8 @@
     "@capacitor/push-notifications": "^8.1.4",
     "@mediabunny/aac-encoder": "1.65.2",
     "@supabase/supabase-js": "^2.118.0",
-    "mediabunny": "1.65.2"
+    "i18next": "^27.2.17",
+    "mediabunny": "1.65.2",
+    "react-i18next": "^18.0.5"
   }
 }
