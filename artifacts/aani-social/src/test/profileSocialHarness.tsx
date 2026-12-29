@@ -82,13 +82,18 @@ function LikesView() {
   );
 }
 
-function Harness() {
-  const params = new URLSearchParams(window.location.search);
-  const view = params.get('view') ?? 'visitors';
+// العرض ومسار البداية يُقرآن مرة واحدة قبل الرسم الأول: replaceState يغيّر
+// المسار ويمسح ?view=، فلو قُرئ العرض بعده سقط الاختبار على العرض الافتراضي.
+const initialParams = new URLSearchParams(window.location.search);
+const view = initialParams.get('view') ?? 'visitors';
+const initialPath = initialParams.get('path') ?? (view === 'visitors' ? '/profile/visitors' : '/profile');
+window.history.replaceState({}, '', initialPath);
+
+function Harness({ initialView }: { initialView: string }) {
   return (
     <Router>
       <LocationProbe />
-      {view === 'comments' ? <CommentsView /> : view === 'likes' ? <LikesView /> : <VisitorsView />}
+      {initialView === 'comments' ? <CommentsView /> : initialView === 'likes' ? <LikesView /> : <VisitorsView />}
     </Router>
   );
 }
@@ -131,19 +136,13 @@ window.addEventListener('unhandledrejection', event => {
 });
 
 // مسار البداية يُضبط قبل الرسم الأول (history.replaceState) حتى تعمل المسارات.
-{
-  const params = new URLSearchParams(window.location.search);
-  const view = params.get('view') ?? 'visitors';
-  const initialPath = params.get('path') ?? (view === 'visitors' ? '/profile/visitors' : '/profile');
-  window.history.replaceState({}, '', initialPath);
-}
 
 const container = document.getElementById('root');
 if (container) {
   createRoot(container).render(
     <HarnessBoundary>
       <Toaster />
-      <Harness />
+      <Harness initialView={view} />
     </HarnessBoundary>,
   );
 }
