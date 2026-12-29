@@ -456,13 +456,23 @@ export async function consoleProblemReportImageUrl(
 export const CONSOLE_HIDE_FOLLOW_LISTS_RPC = 'aani_admin_hide_follow_lists';
 export const CONSOLE_UNHIDE_FOLLOW_LISTS_RPC = 'aani_admin_unhide_follow_lists';
 export const CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC = 'aani_admin_get_follow_list_hidden';
-// أسماء بديلة (aliases) لتوافق الاختبارات/المرجع.
-export const CONSOLE_HIDE_FOLLOWERS_RPC = 'aani_admin_hide_followers';
-export const CONSOLE_UNHIDE_FOLLOWERS_RPC = 'aani_admin_unhide_followers';
-export const CONSOLE_HIDE_FOLLOW_LIST_RPC = 'aani_admin_hide_follow_list';
-export const CONSOLE_UNHIDE_FOLLOW_LIST_RPC = 'aani_admin_unhide_follow_list';
-export const CONSOLE_FOLLOW_LIST_STATUS_RPC = 'aani_admin_follow_list_status';
-export const CONSOLE_IS_FOLLOW_LIST_HIDDEN_RPC = 'aani_admin_is_follow_list_hidden';
+export const CONSOLE_SEARCH_FOLLOW_LIST_ACCOUNTS_RPC = 'aani_admin_search_follow_list_accounts';
+export const CONSOLE_PROFILE_FOLLOW_COUNTS_RPC = 'aani_profile_follow_counts';
+
+export async function consoleProfileFollowCounts(userId: string): Promise<AdminRpcResult<{ followers_count: number; following_count: number }>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_PROFILE_FOLLOW_COUNTS_RPC, { p_user_id: userId });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || typeof data.followers_count !== 'number' || typeof data.following_count !== 'number') {
+      return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
+    }
+    return { ok: true, data: { followers_count: data.followers_count, following_count: data.following_count } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
 
 export async function consoleHideFollowLists(userId: string): Promise<AdminRpcResult<{ ok: true; hidden: boolean }>> {
   const supabase = getAdminPanelSupabaseClient();
@@ -470,10 +480,13 @@ export async function consoleHideFollowLists(userId: string): Promise<AdminRpcRe
   try {
     const { data, error } = await supabase.rpc(CONSOLE_HIDE_FOLLOW_LISTS_RPC, { p_user_id: userId });
     if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
-    if (!isRecord(data) || data.ok !== true) {
+    if (!isRecord(data) || data.ok !== true || data.hidden !== true) {
       return { ok: false, error: isRecord(data) && typeof data.error === 'string' ? data.error : 'رُفض الإخفاء على الخادم.' };
     }
-    return { ok: true, data: { ok: true, hidden: data.hidden === true } };
+    if (typeof data.user_id === 'string' && data.user_id !== userId) {
+      return { ok: false, error: 'نتيجة خادم لا تطابق الحساب المطلوب.' };
+    }
+    return { ok: true, data: { ok: true, hidden: true } };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
   }
@@ -485,22 +498,74 @@ export async function consoleUnhideFollowLists(userId: string): Promise<AdminRpc
   try {
     const { data, error } = await supabase.rpc(CONSOLE_UNHIDE_FOLLOW_LISTS_RPC, { p_user_id: userId });
     if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
-    if (!isRecord(data) || data.ok !== true) {
+    if (!isRecord(data) || data.ok !== true || data.hidden !== false) {
       return { ok: false, error: isRecord(data) && typeof data.error === 'string' ? data.error : 'رُفض إلغاء الإخفاء على الخادم.' };
     }
-    return { ok: true, data: { ok: true, hidden: data.hidden === true } };
+    if (typeof data.user_id === 'string' && data.user_id !== userId) {
+      return { ok: false, error: 'نتيجة خادم لا تطابق الحساب المطلوب.' };
+    }
+    return { ok: true, data: { ok: true, hidden: false } };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
   }
 }
 
+export interface ConsoleFollowListAccount {
+  id: string;
+  username: string | null;
+  full_name: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
+  is_hidden: boolean;
+}
+
+/** بحث خادمي لقسم إخفاء المتابعين: يعيد الحقول المسموحة فقط مع الحالة الصريحة. */
 export async function consoleFollowListHiddenStatus(userId: string): Promise<AdminRpcResult<boolean>> {
   const supabase = getAdminPanelSupabaseClient();
   if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
   try {
     const { data, error } = await supabase.rpc(CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC, { p_user_id: userId });
     if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    // strict boolean only
+    if (data !== true && data !== false) {
+      return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
+    }
     return { ok: true, data: data === true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+export async function consoleSearchFollowListAccounts(
+  search: string,
+  limit = 20,
+): Promise<AdminRpcResult<ConsoleFollowListAccount[]>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_SEARCH_FOLLOW_LIST_ACCOUNTS_RPC, {
+      p_search: search,
+      p_limit: limit,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || !Array.isArray(data.rows)) {
+      return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفض البحث.' };
+    }
+    const rows: ConsoleFollowListAccount[] = [];
+    for (const row of data.rows as unknown[]) {
+      if (!isRecord(row) || typeof row.id !== 'string' || typeof row.is_hidden !== 'boolean') {
+        return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفض البحث.' };
+      }
+      rows.push({
+        id: row.id,
+        username: typeof row.username === 'string' ? row.username : null,
+        full_name: typeof row.full_name === 'string' ? row.full_name : null,
+        display_name: typeof row.display_name === 'string' ? row.display_name : null,
+        avatar_url: typeof row.avatar_url === 'string' ? row.avatar_url : null,
+        is_hidden: row.is_hidden,
+      });
+    }
+    return { ok: true, data: rows };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
   }

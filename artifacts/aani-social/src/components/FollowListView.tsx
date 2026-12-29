@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type TouchEvent as ReactTouchEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type TouchEvent as ReactTouchEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight } from 'lucide-react';
 import { useLocation } from 'wouter';
@@ -20,6 +20,10 @@ import { displayName, type Profile } from '@/lib/types';
  * شاشة كاملة بتبويبين: «أتابع» (من يتابعهم صاحب الملف) و«المتابعون» (من يتابعونه)،
  * تفتح على التبويب المطلوب وتنتقل بينهما بسلاسة مع حفظ كل قائمة في الذاكرة.
  * كل الاستعلامات تمر حصراً عبر جدول public.follows.
+ *
+ * الخصوصية: لا تُستعاد أي قائمة محفوظة ولا تُحمّل أي صفوف قبل أن يؤكد الخادم
+ * (aani_is_follow_list_hidden) أن قوائم الحساب المستهدف ظاهرة لهذا المشاهد.
+ * أي فشل أو نتيجة غير Boolean = حالة مجهولة = لا عرض.
  */
 export type FollowListKind = 'followers' | 'following';
 
@@ -36,8 +40,22 @@ const TAB_LABELS: Record<FollowListKind, string> = {
   followers: 'المتابعون',
 };
 
-// جلسة القائمة لكل ملف شخصي: تبويب نشط + قوائم + موضع تمرير، لتستعاد عند الرجوع
-const sessionCacheByTarget = new Map<string, SessionCache>();
+const HIDDEN_MESSAGE = 'لا يمكن الوصول إلى متابعين هذا المستخدم';
+
+const EMPTY_LISTS: Record<FollowListKind, ListState> = { followers: null, following: null };
+
+type Visibility =
+  | { key: string; status: 'checking' }
+  | { key: string; status: 'visible' }
+  | { key: string; status: 'hidden' }
+  | { key: string; status: 'failed' };
+
+// جلسة القائمة لكل (مشاهد + حساب مستهدف): لا يتسرب كاش مستخدم إلى مستخدم آخر.
+const sessionCacheBySession = new Map<string, SessionCache>();
+
+function sessionKeyOf(viewerId: string, targetId: string): string {
+  return `${viewerId}:${targetId}`;
+}
 
 export default function FollowListView({ kind, targetUserId, currentUserId, onClose, onDismiss, restoreSession = false }: {
   kind: FollowListKind;
@@ -49,52 +67,91 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
   /** افتح من سياق محفوظ (رجوع من ملف مزار): نفس التبويب والقوائم وموضع التمرير */
   restoreSession?: boolean;
 }) {
-  const cachedSession = sessionCacheByTarget.get(targetUserId);
-  const [activeKind, setActiveKind] = useState<FollowListKind>(
-    restoreSession ? cachedSession?.activeKind ?? kind : kind,
-  );
-  const [lists, setLists] = useState<Record<FollowListKind, ListState>>(() =>
-    restoreSession && cachedSession
-      ? cachedSession.lists
-      : { followers: null, following: null },
-  );
-  // حالة إخفاء قوائم الحساب المستهدف: null = جارٍ التحقق (لا تحميل)،
-  // true = مخفية، false = ظاهرة.
-  const [hidden, setHidden] = useState<boolean | null>(null);
-  const [viewerFollowingIds, setViewerFollowingIds] = useState<Set<string>>(new Set());
+  const sessionKey = sessionKeyOf(currentUserId, targetUserId);
+  const isOwner = Boolean(targetUserId) && targetUserId === currentUserId;
+  const cachedForSession = sessionCacheBySession.get(sessionKey);
 
-  // التحقق من حالة إخفاء قوائم الحساب المستهدف قبل أي تحميل.
-  // فشل التحقق => hidden يبقى null (منع عرض القائمة، لا افتراض ظهور).
+  const [activeKind, setActiveKind] = useState<FollowListKind>(
+    restoreSession ? cachedForSession?.activeKind ?? kind : kind,
+  );
+  // القوائم مرتبطة بمفتاح الجلسة الذي حُمّلت له: قوائم جلسة أخرى لا تُعرض أبداً.
+  const [listsState, setListsState] = useState<{ key: string; lists: Record<FollowListKind, ListState> }>(() => ({
+    key: sessionKey,
+    lists: restoreSession && cachedForSession ? cachedForSession.lists : EMPTY_LISTS,
+  }));
+  // حالة إخفاء قوائم الحساب المستهدف مرتبطة بمفتاح (المشاهد + الهدف).
+  // لا تُعرض القائمة إلا عندما تكون الحالة 'visible' لنفس المفتاح.
+  const [visibility, setVisibility] = useState<Visibility>({ key: sessionKey, status: 'checking' });
+  const [verifyNonce, setVerifyNonce] = useState(0);
+  const [viewerFollowingIds, setViewerFollowingIds] = useState<Set<string>>(new Set());
+  const [, navigate] = useLocation();
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const backGestureRef = useRef<{ x: number; y: number } | null>(null);
+  const restoredScrollForRef = useRef<string | null>(null);
+
+  const lists = listsState.key === sessionKey ? listsState.lists : EMPTY_LISTS;
+  const updateLists = useCallback((updater: (current: Record<FollowListKind, ListState>) => Record<FollowListKind, ListState>) => {
+    setListsState(prev => {
+      const base = prev.key === sessionKey ? prev.lists : EMPTY_LISTS;
+      return { key: sessionKey, lists: updater(base) };
+    });
+  }, [sessionKey]);
+
+  const visible = visibility.key === sessionKey && visibility.status === 'visible';
+
+  // إعادة ضبط التبويب عند تغيير الجلسة/الحساب المستهدف دون إعادة إنشاء المكوّن.
   useEffect(() => {
-    if (!supabaseConfigured || !targetUserId) {
-      setHidden(false);
-      return undefined;
-    }
+    const cached = sessionCacheBySession.get(sessionKey);
+    setActiveKind(restoreSession && cached ? cached.activeKind : kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionKey]);
+
+  // التحقق الصارم من الخادم قبل أي تحميل. true = مخفية، false = ظاهرة،
+  // أي شيء آخر (null، خطأ، انقطاع، Supabase غير مهيأ) = مجهول (لا عرض).
+  useEffect(() => {
     let active = true;
-    setHidden(null);
+    const key = sessionKey;
+    setVisibility({ key, status: 'checking' });
+    setListsState(prev => (prev.key === key ? prev : { key, lists: EMPTY_LISTS }));
+
+    // صاحب الحساب يرى قائمتيه دائماً (يطابق سياسة RLS: هو طرف في العلاقة).
+    if (isOwner) {
+      setVisibility({ key, status: 'visible' });
+      return () => { active = false; };
+    }
+    if (!supabaseConfigured || !targetUserId || !currentUserId) {
+      setVisibility({ key, status: 'failed' });
+      return () => { active = false; };
+    }
     void supabase
       .rpc('aani_is_follow_list_hidden', { p_user_id: targetUserId })
       .then(({ data, error }) => {
         if (!active) return;
-        if (error) {
-          setHidden(null);
+        if (error || (data !== true && data !== false)) {
+          setVisibility({ key, status: 'failed' });
           return;
         }
-        const isHidden = data === true;
-        setHidden(isHidden);
-        if (isHidden) {
-          // مسح القوائم والكاش (لا بيانات قديمة)
-          setLists({ followers: null, following: null });
-          sessionCacheByTarget.delete(targetUserId);
+        if (data === true) {
+          setVisibility({ key, status: 'hidden' });
+          setListsState({ key, lists: EMPTY_LISTS });
+          sessionCacheBySession.delete(key);
+          return;
         }
+        setVisibility({ key, status: 'visible' });
       });
     return () => {
       active = false;
     };
-  }, [targetUserId]);
-  const [, navigate] = useLocation();
-  const listScrollRef = useRef<HTMLDivElement | null>(null);
-  const backGestureRef = useRef<{ x: number; y: number } | null>(null);
+  }, [sessionKey, isOwner, targetUserId, currentUserId, verifyNonce]);
+
+  // إعادة التحقق عند عودة التطبيق إلى الواجهة والقائمة مفتوحة.
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') setVerifyNonce(value => value + 1);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   // إيماءة السحب للرجوع داخل القائمة: من الحافة اليمنى نحو اليسار →
   // تستهدف سجل الصفحات حصراً فيغلق السجل الكامل الأعلى (هذه الشاشة) ويعود للخلف
@@ -123,20 +180,22 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
   });
   useModalBodyScrollLock();
 
-  // استعادة موضع التمرير المحفوظ عند الفتح من سياق محفوظ (رجوع من ملف مزار)
+  // استعادة موضع التمرير المحفوظ فقط بعد تأكيد أن القائمة ظاهرة (لا قبل التحقق).
   useEffect(() => {
-    if (!restoreSession) return undefined;
-    const savedScrollTop = sessionCacheByTarget.get(targetUserId)?.scrollTop ?? 0;
+    if (!restoreSession || !visible) return undefined;
+    if (restoredScrollForRef.current === sessionKey) return undefined;
+    restoredScrollForRef.current = sessionKey;
+    const savedScrollTop = sessionCacheBySession.get(sessionKey)?.scrollTop ?? 0;
     const frame = window.requestAnimationFrame(() => {
       if (listScrollRef.current) listScrollRef.current.scrollTop = savedScrollTop;
     });
     return () => window.cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [restoreSession, visible, sessionKey]);
 
-  // جلب كسول لكل تبويب مع تخزين القائمة في الذاكرة للتنقل السريع بينهما
+  // جلب كسول لكل تبويب مع تخزين القائمة في الذاكرة للتنقل السريع بينهما.
+  // لا يبدأ الجلب إلا بحالة 'visible' مؤكدة من الخادم لهذه الجلسة.
   useEffect(() => {
-    if (hidden !== false) return undefined;
+    if (!visible) return undefined;
     if (lists[activeKind] !== null) return undefined;
     let active = true;
     void (async () => {
@@ -157,7 +216,7 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
           .map((row: Record<string, unknown>) => row[relationColumn])
           .filter((id): id is string => typeof id === 'string' && Boolean(id));
         if (ids.length === 0) {
-          if (active) setLists(current => ({ ...current, [activeKind]: [] }));
+          if (active) updateLists(current => ({ ...current, [activeKind]: [] }));
           return;
         }
 
@@ -170,20 +229,21 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
 
         const byId = new Map<string, Profile>((profileRows || []).map(profile => [profile.id, profile]));
         if (active) {
-          setLists(current => ({
+          updateLists(current => ({
             ...current,
             [activeKind]: ids.map(id => byId.get(id)).filter((person): person is Profile => Boolean(person)),
           }));
         }
       } catch {
-        if (active) setLists(current => ({ ...current, [activeKind]: 'failed' }));
+        if (active) updateLists(current => ({ ...current, [activeKind]: 'failed' }));
       }
     })();
     return () => { active = false; };
-  }, [activeKind, lists, targetUserId, hidden]);
+  }, [activeKind, lists, targetUserId, visible, updateLists]);
 
   // حالات متابعة المستخدم الحالي (لزر المتابعة/إلغاء المتابعة)
   useEffect(() => {
+    setViewerFollowingIds(new Set());
     if (!currentUserId || !supabaseConfigured) return undefined;
     let active = true;
     void supabase
@@ -201,18 +261,19 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
     return () => { active = false; };
   }, [currentUserId]);
 
-  // عمليات المتابعة تديرها أزرار FollowButton الموحدة عبر مخزن followState
-
   // الحظر يلغي المتابعة في الاتجاهين فوراً: نزيل الحساب من القوائم المفتوحة.
   useEffect(() => subscribeBlockChanged(detail => {
     if (detail.actorId && detail.actorId !== currentUserId) return;
     const isTarget = (person: Profile) => person.id !== detail.targetId;
     const filterList = (items: ListState): ListState => (Array.isArray(items) ? items.filter(isTarget) : items);
-    setLists(current => ({
-      followers: filterList(current.followers),
-      following: filterList(current.following),
+    setListsState(current => ({
+      ...current,
+      lists: {
+        followers: filterList(current.lists.followers),
+        following: filterList(current.lists.following),
+      },
     }));
-    sessionCacheByTarget.forEach(cache => {
+    sessionCacheBySession.forEach(cache => {
       cache.lists = {
         followers: filterList(cache.lists.followers),
         following: filterList(cache.lists.following),
@@ -229,10 +290,12 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
   const activeList = lists[activeKind];
 
   // النقر على بطاقة: احفظ سياق القائمة في مدخل السجل الخاص بها، أغلق الشاشة
-  // نظيفة (بدون قفل تمرير أو خلفية)، ثم انتقل للملف الشخصي
+  // نظيفة (بدون قفل تمرير أو خلفية)، ثم انتقل للملف الشخصي.
+  // لا حفظ لأي سياق قبل تأكيد صلاحية عرض القائمة.
   const openProfileFromCard = (personId: string) => {
+    if (!visible) return;
     const scrollTop = listScrollRef.current?.scrollTop ?? 0;
-    sessionCacheByTarget.set(targetUserId, { lists, activeKind, scrollTop });
+    sessionCacheBySession.set(sessionKey, { lists, activeKind, scrollTop });
     try {
       window.history.replaceState(
         { ...window.history.state, aaniOverlayRestore: { type: 'follow-list', kind: activeKind, targetUserId } },
@@ -246,10 +309,11 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
     navigate(`/profile/${encodeURIComponent(personId)}`);
   };
 
-  // حفظ موضع التمرير باستمرار في جلسة القائمة
+  // حفظ موضع التمرير باستمرار في جلسة القائمة، بعد تأكيد الصلاحية فقط.
   const handleListScroll = () => {
-    const cached = sessionCacheByTarget.get(targetUserId)
-      ?? sessionCacheByTarget.set(targetUserId, { lists, activeKind, scrollTop: 0 }).get(targetUserId);
+    if (!visible) return;
+    const cached = sessionCacheBySession.get(sessionKey)
+      ?? sessionCacheBySession.set(sessionKey, { lists, activeKind, scrollTop: 0 }).get(sessionKey);
     if (cached) cached.scrollTop = listScrollRef.current?.scrollTop ?? 0;
   };
 
@@ -302,15 +366,30 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
       </header>
 
       <div ref={listScrollRef} onScroll={handleListScroll} className="min-h-0 flex-1 overflow-y-auto">
-        {hidden === true && (
+        {visibility.key === sessionKey && visibility.status === 'checking' && (
+          <ListSkeleton count={6} avatarClass="h-12 w-12" className="px-4 py-2" />
+        )}
+        {visibility.key === sessionKey && visibility.status === 'hidden' && (
           <div className="flex min-h-64 items-center justify-center px-4 text-center text-zinc-400">
-            لا يمكن الوصول إلى متابعين هذا المستخدم
+            {HIDDEN_MESSAGE}
           </div>
         )}
-        {hidden !== true && activeList === null && <ListSkeleton count={6} avatarClass="h-12 w-12" className="px-4 py-2" />}
-        {hidden !== true && activeList === 'failed' && <EmptyState className="min-h-64" />}
-        {hidden !== true && Array.isArray(activeList) && activeList.length === 0 && <EmptyState className="min-h-64" />}
-        {hidden !== true && Array.isArray(activeList) && activeList.length > 0 && (
+        {visibility.key === sessionKey && visibility.status === 'failed' && (
+          <div className="flex min-h-64 flex-col items-center justify-center gap-3 px-4 text-center text-zinc-400">
+            <span>تعذّر التحقق من حالة القوائم.</span>
+            <button
+              type="button"
+              onClick={() => setVerifyNonce(value => value + 1)}
+              className="rounded-full border border-white/20 px-4 py-1.5 text-sm text-white transition hover:bg-white/10"
+            >
+              إعادة المحاولة
+            </button>
+          </div>
+        )}
+        {visible && activeList === null && <ListSkeleton count={6} avatarClass="h-12 w-12" className="px-4 py-2" />}
+        {visible && activeList === 'failed' && <EmptyState className="min-h-64" />}
+        {visible && Array.isArray(activeList) && activeList.length === 0 && <EmptyState className="min-h-64" />}
+        {visible && Array.isArray(activeList) && activeList.length > 0 && (
           <ul>
             {activeList.map(person => {
               return (

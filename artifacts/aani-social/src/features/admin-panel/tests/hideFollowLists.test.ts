@@ -4,7 +4,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 import { CONSOLE_SECTIONS, CONSOLE_SECTION_BY_ID } from '../console/sections';
@@ -29,7 +29,7 @@ test('ConsoleShell يعرض المكوّن المستقل تحت صلاحية ا
 
 test('قسم الإدارة يبحث خادمياً ويعرض الأزرار حسب الحالة', () => {
   const section = read('../components/console/HideFollowListsSection.tsx');
-  assert.match(section, /consoleListUsers/);
+  assert.match(section, /consoleSearchFollowListAccounts/);
   assert.match(section, /إخفاء المتابعين/);
   assert.match(section, /إخفاء متابعين/);
   assert.match(section, /إلغاء إخفاء المتابعين/);
@@ -39,7 +39,7 @@ test('قسم الإدارة يبحث خادمياً ويعرض الأزرار ح
 });
 
 test('الترحيل ينشئ الجدول والحماية والتدقيق', () => {
-  const sql = read('../../../../supabase/migrations/20280203000000_aani_hide_follow_lists.sql');
+  const sql = read('../../../../supabase/migrations/20280207000000_aani_hide_follow_lists.sql');
   assert.match(sql, /create table if not exists public\.aani_follow_list_visibility/);
   assert.match(sql, /user_id uuid primary key/);
   assert.match(sql, /enable row level security/);
@@ -48,6 +48,7 @@ test('الترحيل ينشئ الجدول والحماية والتدقيق', (
   assert.match(sql, /aani_admin_hide_follow_lists/);
   assert.match(sql, /aani_admin_unhide_follow_lists/);
   assert.match(sql, /aani_admin_get_follow_list_hidden/);
+  assert.match(sql, /aani_admin_search_follow_list_accounts/);
   assert.match(sql, /_aani_admin_write_audit/);
   assert.match(sql, /restrictive for select to authenticated/);
   assert.match(sql, /aani_follow_list_hide_select_guard/);
@@ -56,11 +57,19 @@ test('الترحيل ينشئ الجدول والحماية والتدقيق', (
   assert.doesNotMatch(sql, /delete from public\.follows/);
 });
 
+test('لا يوجد إصدار Migration مكرر', () => {
+  const dir = new URL('../../../../supabase/migrations/', import.meta.url);
+  const files = readdirSync(dir).filter((f: string) => /^\d{14}_/.test(f));
+  const versions = files.map((f: string) => f.slice(0, 14));
+  const dupes = versions.filter((v: string, i: number) => versions.indexOf(v) !== i);
+  assert.deepEqual(dupes, [], `duplicate migration versions: ${dupes.join(', ')}`);
+});
+
 test('FollowListView yتحقق من الإخفاء قبل التحميل ويعرض الرسالة الحرفية', () => {
   const view = read('../../../components/FollowListView.tsx');
   assert.match(view, /rpc\('aani_is_follow_list_hidden'/);
-  assert.match(view, /if \(hidden !== false\) return undefined;/);
+  assert.match(view, /visibility\.key === sessionKey && visibility\.status === 'visible'/);
   assert.match(view, /لا يمكن الوصول إلى متابعين هذا المستخدم/);
-  assert.match(view, /sessionCacheByTarget\.delete\(targetUserId\)/);
-  assert.match(view, /hidden !== true && activeList === null/);
+  assert.match(view, /sessionCacheBySession/);
+  assert.match(view, /visible && activeList === null/);
 });

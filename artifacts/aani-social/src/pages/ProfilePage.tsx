@@ -1502,10 +1502,8 @@ export default function ProfilePage({
         }
       };
 
-      const [{ data: prof, error: profError }, { count: fCount }, { count: fingCount }, { data: checkFollow }, { data: checkFollowsMe }, { data: checkRequest }, { data: collectionRows, error: collectionsError }, { data: highlightRows, error: highlightsError }] = await Promise.all([
+      const [{ data: prof, error: profError }, { data: checkFollow }, { data: checkFollowsMe }, { data: checkRequest }, { data: collectionRows, error: collectionsError }, { data: highlightRows, error: highlightsError }] = await Promise.all([
         supabase.from('profiles').select(PUBLIC_PROFILE_COLUMNS).eq('id', activeUserId).returns<PublicProfileRow>().maybeSingle(),
-        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', activeUserId),
-        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', activeUserId),
         own ? Promise.resolve({ data: null }) : supabase.from('follows').select('*').eq('follower_id', currentUserId).eq('following_id', activeUserId).maybeSingle(),
         // هل الشخص يتابعني؟ (follower_id = صاحب الملف، following_id = أنا) — لزر «رد المتابعة»
         own ? Promise.resolve({ data: null }) : supabase.from('follows').select('*').eq('follower_id', activeUserId).eq('following_id', currentUserId).maybeSingle(),
@@ -1513,6 +1511,21 @@ export default function ProfilePage({
         loadHighlightCollections(),
         loadHighlightStories(),
       ]);
+
+      // الأعداد: عبر RPC ضيقة (عددين فقط، بلا معرفات) للحفاظ على سلوك الأعداد
+      // (RLS للإخفاء لا يغيّر العدد الإجمالي). فشل RPC لا يُخفّض العدد إلى 0.
+      let fCount: number | null = null;
+      let fingCount: number | null = null;
+      try {
+        const { data: countsData, error: countsError } = await supabase.rpc('aani_profile_follow_counts', { p_user_id: activeUserId });
+        if (!countsError && countsData && typeof countsData === 'object') {
+          const cd = countsData as { followers_count?: unknown; following_count?: unknown };
+          if (typeof cd.followers_count === 'number') fCount = cd.followers_count;
+          if (typeof cd.following_count === 'number') fingCount = cd.following_count;
+        }
+      } catch {
+        // keep previous counts (don't overwrite with 0)
+      }
 
       if (!active) return;
       if (collectionsError) {
@@ -1555,8 +1568,8 @@ export default function ProfilePage({
         // RLS تُخفي ملف من حظرني (أو حساباً محذوفاً): شاشة «غير متوفر» النظيفة.
         setProfileUnavailable(true);
       }
-      setFollowers(fCount || 0);
-      setFollowing(fingCount || 0);
+      if (fCount !== null) setFollowers(fCount);
+      if (fingCount !== null) setFollowing(fingCount);
       setIsFollowing(Boolean(checkFollow));
       setFollowsMe(Boolean(checkFollowsMe));
       setFollowRequestSent(Boolean(checkRequest));
