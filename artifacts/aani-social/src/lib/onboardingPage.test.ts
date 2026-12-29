@@ -17,6 +17,13 @@ Object.defineProperty(globalThis, 'navigator', {
 globalThis.HTMLElement = dom.window.HTMLElement as unknown as typeof HTMLElement;
 globalThis.HTMLInputElement = dom.window.HTMLInputElement as unknown as typeof HTMLInputElement;
 globalThis.Event = dom.window.Event as unknown as typeof Event;
+// لا شبكة في الاختبار: فحص توفر اسم المستخدم في الخلفية يفشل فوراً محلياً
+// بدل انتظار طلب حقيقي إلى Supabase.
+Object.defineProperty(globalThis, 'fetch', {
+  value: () => Promise.reject(new Error('offline-test')),
+  writable: true,
+  configurable: true,
+});
 // wouter يقرأ location/history العامّين لا window.location فقط.
 Object.defineProperty(globalThis, 'location', {
   value: dom.window.location,
