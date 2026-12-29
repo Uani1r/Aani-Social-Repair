@@ -1853,7 +1853,7 @@ jobs:
       - name: Assert visitors RLS, recording, blocking and permission grant/revoke
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_visitors.test.sql
 
-  # إخفاء قوائم المتابعين (20280207000000) على PostgreSQL 17 مؤقت: بيئة مصغّرة
+  # إخفاء قوائم المتابعين (20280208000000) على PostgreSQL 17 مؤقت: بيئة مصغّرة
   # مستقلة (auth + profiles + follows + سياسة خصوصية/حظر قائمة + أدوار)، ثم
   # ترحيلات RBAC الفعلية اللازمة، ثم الترحيل مرتين (idempotency)، ثم الاختبار:
   # صلاحيات RPC (الإداري/العادي/anon)، حد البحث (1/20/50/500 والبحث الفارغ)،
@@ -1913,10 +1913,10 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280120000000_aani_admin_gifts_grant_delegation.sql
 
       - name: Apply the hide follow lists migration
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280207000000_aani_hide_follow_lists.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280208000000_aani_hide_follow_lists.sql
 
       - name: Re-apply the hide follow lists migration (idempotency)
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280207000000_aani_hide_follow_lists.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280208000000_aani_hide_follow_lists.sql
 
       - name: Assert follow list RPC privileges, search limits, RLS, counts, hide/unhide and audit
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_hide_follow_lists.test.sql
