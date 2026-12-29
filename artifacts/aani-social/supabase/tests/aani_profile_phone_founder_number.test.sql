@@ -86,4 +86,22 @@ select public.aani_pf_test_assert(
   'shown phone/website/founder must be readable'
 );
 
+-- 3) منع قراءة القيم المخفية مباشرة عبر REST.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+
+select public.aani_pf_test_expect(
+  $sql$select phone_number from public.profiles where id = 'a0000000-0000-0000-0000-000000000001'$sql$,
+  '42501'
+);
+select public.aani_pf_test_expect(
+  $sql$select website from public.profiles where id = 'a0000000-0000-0000-0000-000000000001'$sql$,
+  '42501'
+);
+select public.aani_pf_test_expect(
+  $sql$select founder_number from public.profiles where id = 'a0000000-0000-0000-0000-000000000001'$sql$,
+  '42501'
+);
+
 \echo 'PASS: profile phone/founder migration behavior verified'
