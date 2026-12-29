@@ -47,14 +47,21 @@ ITER_GRANT=6
 OUT_DIR="$(mktemp -d)"
 trap 'rm -rf "$OUT_DIR"' EXIT
 FAIL=0
+FAIL_LOG="$OUT_DIR/failures.txt"
+: > "$FAIL_LOG"
 
 q() { "${PSQL[@]}" -tAc "$1" | tr -d '[:space:]'; }
+
+record_fail() {
+  echo "FAIL: $1"
+  echo "FAIL: $1" >> "$FAIL_LOG"
+  FAIL=1
+}
 
 assert_eq() {
   local actual="$1" expected="$2" label="$3"
   if [ "$actual" != "$expected" ]; then
-    echo "FAIL: $label (expected '$expected', got '$actual')"
-    FAIL=1
+    record_fail "$label (expected '$expected', got '$actual')"
   fi
 }
 
@@ -63,9 +70,7 @@ assert_no_deadlock() {
   local hits
   hits="$(grep -l -i -E 'deadlock|40P01' "$OUT_DIR"/*.out 2>/dev/null || true)"
   if [ -n "$hits" ]; then
-    echo "FAIL: $label detected a deadlock / 40P01:"
-    grep -i -E 'deadlock|40P01' $hits || true
-    FAIL=1
+    record_fail "$label detected a deadlock / 40P01: $(grep -i -E 'deadlock|40P01' $hits | tr '\n' ' ')"
   fi
 }
 
@@ -472,6 +477,8 @@ for i in $(seq 1 "$ITER_GRANT"); do
 done
 
 if [ "$FAIL" != "0" ]; then
+  echo "---- failure summary ----"
+  cat "$FAIL_LOG"
   echo "FAIL: lock-order concurrency assertions failed (no retries were used)"
   exit 1
 fi
