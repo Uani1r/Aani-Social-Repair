@@ -68,9 +68,7 @@ function mountPage(options: MountOptions = {}) {
     },
     completeOnboarding: async () => {
       calls.push('completeOnboarding');
-      const next = options.completeSequence?.length
-        ? options.completeSequence.shift()
-        : options.completeResult;
+      const next = options.completeSequence?.shift() ?? options.completeResult;
       return next ?? { ok: true as const, username: 'chosen' };
     },
   };
