@@ -1,4 +1,4 @@
--- SQL/RLS proof for 20280202000000_message_delivery_proof_and_call_sessions.sql
+-- SQL/RLS proof for 20280202000001_message_delivery_proof_and_call_sessions.sql
 -- on a throwaway CI database only. Runs inside one transaction and rolls back.
 -- Covers: anon token confirmation (delivered_at once, read_at untouched), token
 -- expiry/binding, authenticated-only call lifecycle, expiry/decline/accept rules,

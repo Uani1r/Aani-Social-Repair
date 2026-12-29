@@ -43,7 +43,7 @@
      (`mutable-content`)، يحسب SHA-256 hex، ويرسل
      `aani_confirm_message_delivery` بالمفتاح العام بلا جلسة، ثم يسلّم الإشعار.
      مهلة داخلية 12 ثانية مع `serviceExtensionTimeWillExpire` احتراماً لحدود النظام.
-5. **الخادم** (`supabase/migrations/20280202000000_message_delivery_proof_and_call_sessions.sql`):
+5. **الخادم** (`supabase/migrations/20280202000001_message_delivery_proof_and_call_sessions.sql`):
    * `message_delivery_receipts`: صف تسليم مستقل لكل (رسالة، جهاز) بفهرس فريد.
    * `delivered_at = coalesce(delivered_at, now())` — لا يُكتب فوق قيمة قائمة.
    * `read_at` لا يُمَس إطلاقاً: القراءة تبقى مرتبطة بفتح المحادثة وحده.
@@ -166,7 +166,7 @@ JavaScript/TypeScript: `src/components/CallManager.tsx`, `src/components/shell/S
 `src/lib/callSessions.test.ts`, `callIce.test.ts`, `callFlow.test.ts`,
 `callAudioRoute.test.ts`.
 
-الخادم: `supabase/migrations/20280202000000_message_delivery_proof_and_call_sessions.sql`،
+الخادم: `supabase/migrations/20280202000001_message_delivery_proof_and_call_sessions.sql`،
 `supabase/functions/_shared/pushOutbox.ts`, `supabase/functions/_shared/apnsPush.ts`,
 `supabase/functions/push-outbox/index.ts`,
 `supabase/functions/tests/push-delivery-proof.test.ts`,
@@ -223,7 +223,7 @@ CI: `.github/workflows/ci.yml` (تشغيل `test:call-delivery` واختبار A
 
 ## إعدادات خارج المستودع (لم يُنفَّذ هنا ولا يُدَّعى إنجازه)
 
-1. **تطبيق الترحيل** `20280202000000_message_delivery_proof_and_call_sessions.sql`
+1. **تطبيق الترحيل** `20280202000001_message_delivery_proof_and_call_sessions.sql`
    على Supabase بعد المراجعة (لم يُطبق على الإنتاج)، ثم إعادة نشر `push-outbox`.
 2. **أسرار APNs في Edge Function**: `APNS_KEY_ID`، `APNS_TEAM_ID`،
    `APNS_PRIVATE_KEY` (محتوى مفتاح `.p8`)، `APNS_BUNDLE_ID` (افتراضي

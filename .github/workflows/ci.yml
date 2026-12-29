@@ -3283,13 +3283,13 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/call_sessions_delivery_schema.sql
 
       - name: Apply the delivery proof and call sessions migration
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_message_delivery_proof_and_call_sessions.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000001_message_delivery_proof_and_call_sessions.sql
 
       - name: Assert delivery, calls, ICE and RLS as three different users
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/call_sessions_delivery.test.sql
 
       - name: Re-apply the migration (idempotency)
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_message_delivery_proof_and_call_sessions.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000001_message_delivery_proof_and_call_sessions.sql
 
       - name: Re-run the assertions after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/call_sessions_delivery.test.sql
