@@ -5,11 +5,11 @@
 -- وعدم حجز رقم عند فشل، ورفض RPC الإدارية لغير صاحب الصلاحية.
 -- =====================================================================
 
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 
-\\set A 'a0000000-0000-0000-0000-000000000001'
-\\set B 'a0000000-0000-0000-0000-000000000004'
-\\set C 'a0000000-0000-0000-0000-000000000002'
+\set A 'a0000000-0000-0000-0000-000000000001'
+\set B 'a0000000-0000-0000-0000-000000000004'
+\set C 'a0000000-0000-0000-0000-000000000002'
 
 create or replace function public.aani_pf_test_assert(p_condition boolean, p_message text)
 returns void
@@ -250,4 +250,4 @@ select public.aani_pf_test_assert(
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
-\\echo 'PASS: profile phone/founder migration behavior verified'
+\echo 'PASS: profile phone/founder migration behavior verified'
