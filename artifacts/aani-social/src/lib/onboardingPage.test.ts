@@ -1,13 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { act, createElement } from 'react';
-import * as React from 'react';
-import { createRoot } from 'react-dom/client';
-import { Router } from 'wouter';
 
 import { MIN_PASSWORD_LENGTH } from './accountAuth';
-import { OnboardingPage } from '../pages/OnboardingPage';
 import { USERNAME_HINT } from './usernameRules';
 import type { Profile } from './types';
 
@@ -22,13 +17,6 @@ Object.defineProperty(globalThis, 'navigator', {
 globalThis.HTMLElement = dom.window.HTMLElement as unknown as typeof HTMLElement;
 globalThis.HTMLInputElement = dom.window.HTMLInputElement as unknown as typeof HTMLInputElement;
 globalThis.Event = dom.window.Event as unknown as typeof Event;
-// tsconfig يستخدم "jsx": "preserve"، فيحوّل tsx الـ JSX إلى React.createElement.
-// الصفحة تستورد الخطافات فقط، فيُتاح React عالمياً لهذا الملف.
-Object.defineProperty(globalThis, 'React', {
-  value: React,
-  writable: true,
-  configurable: true,
-});
 // wouter يقرأ location/history العامّين لا window.location فقط.
 Object.defineProperty(globalThis, 'location', {
   value: dom.window.location,
@@ -49,6 +37,22 @@ for (const name of ['addEventListener', 'removeEventListener'] as const) {
   });
 }
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// react-dom يقرأ window لحظة استيراده (canUseDOM)، فيُستورد بعد تهيئة jsdom
+// وإلا تجاهل أحداث input على حقول الكتابة.
+const React = await import('react');
+const { act, createElement } = React;
+const { createRoot } = await import('react-dom/client');
+const { Router } = await import('wouter');
+const { OnboardingPage } = await import('../pages/OnboardingPage');
+
+// tsconfig يستخدم "jsx": "preserve"، فيحوّل tsx الـ JSX إلى React.createElement.
+// الصفحة تستورد الخطافات فقط، فيُتاح React عالمياً لهذا الملف.
+Object.defineProperty(globalThis, 'React', {
+  value: React,
+  writable: true,
+  configurable: true,
+});
 after(() => { dom.window.close(); });
 
 const USER_ID = 'google-user-1';
