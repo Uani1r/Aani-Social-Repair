@@ -3998,6 +3998,11 @@ jobs:
       - name: Re-apply the profile phone and founder number migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000002_aani_profile_phone_founder_number.sql
 
+      - name: Apply the founder number zero display fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
+      - name: Re-apply the founder number zero display fix (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
+
       # كما في الإنتاج: Trigger التسجيل موجود ومفعّل على auth.users. الاختبارات
       # لا تحذفه ولا تعيد إنشائه، بل تتحقق من وجوده وتختبر الدالة القائمة عبره.
       - name: Install the production registration trigger on auth.users

@@ -111,6 +111,22 @@ select public.aani_pf_test_assert(
   'shown phone/website/founder must be readable'
 );
 
+-- 2أ) الرقم التأسيسي صفر: يجب إظهاره للآخرين إذا كان الإظهار مفعّلاً.
+reset role;
+update public.profiles
+set founder_number = 0,
+    show_founder_number = true
+where id = :'C'::uuid;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+select public.aani_pf_test_assert(
+  (
+    select founder_number
+    from public.aani_public_profile(:'C'::uuid)
+  ) = 0,
+  'a legacy profile with founder_number 0 must expose zero when visibility is enabled'
+);
+
 -- 2ب) الحفاظ على حجب الحظر (20280202000000): المحظور لا يراه غيره، وصاحبه يراه.
 reset role;
 create or replace function public.aani_profile_blocked_for_viewer(p_profile_id uuid)

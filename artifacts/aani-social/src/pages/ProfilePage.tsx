@@ -1061,14 +1061,21 @@ export default function ProfilePage({
   const profileBirthDate = person?.birth_date?.trim() || '';
   const profileWebsiteUrl = normalizeWebsiteUrl(person?.website);
   const profilePhone = person?.phone_number?.trim() || '';
-  const profileFounderNumber = person?.founder_number ?? 0;
+  const profileFounderNumberRaw = person?.founder_number;
+  const profileFounderNumber = typeof profileFounderNumberRaw === 'number' ? profileFounderNumberRaw : 0;
   const showPublicCity = person?.show_city ?? Boolean(profileCity);
   const showPublicJob = Boolean(person?.show_job && profileJob);
   const formattedBirthDate = formatProfileBirthDate(profileBirthDate);
   const showPublicBirthDate = Boolean(person?.show_birth_date && formattedBirthDate);
   const showPublicPhone = Boolean(person?.show_phone && profilePhone);
   const showPublicWebsite = Boolean((person?.show_website ?? true) && profileWebsiteUrl);
-  const showPublicFounderNumber = Boolean(person?.show_founder_number !== false && profileFounderNumber > 0);
+  const showPublicFounderNumber = Boolean(
+    person?.show_founder_number !== false
+    && conditionalFieldsStatus === 'ready'
+    && typeof profileFounderNumberRaw === 'number'
+    && Number.isSafeInteger(profileFounderNumberRaw)
+    && profileFounderNumberRaw >= 0,
+  );
   const currentFontLabel = fontPreferenceLabel(resolveFontPreference(person?.font_preference, readStoredLocalFontPreference()));
   const currentFontSize = readLocalFontSize();
   // شارة المزوّد تظهر لـGoogle/Apple/الهاتف فقط: لا شارة «البريد الإلكتروني»
