@@ -209,9 +209,11 @@ export type TurnstileExpectation = {
 
 /**
  * تحقق خادمي كامل من CAPTCHA (Cloudflare Turnstile) قبل أي محاولة دخول:
- * - نجاح صريح (`success === true`) وبلا `error-codes`.
+ * - نجاح صريح (`success === true`) وبلا أكواد خطأ فعلية.
  * - `hostname` ضمن المضيفات المسموح بها.
  * - `action` مطابق للإجراء المتوقع.
+ * Cloudflare تعيد `"error-codes": []` (مصفوفة فارغة) مع النجاح، فالمصفوفة
+ * الفارغة مقبولة، وأي كود خطأ غير فارغ أو شكل غير متوقع يُرفض.
  * أي استجابة ناقصة أو غير متوقعة أو خطأ شبكة أو غياب السر أو الرمز تعني
  * الرفض (fail-closed). `fetchImpl` يُمرَّر للاختبار.
  */
@@ -244,8 +246,12 @@ export async function verifyTurnstileToken(
   }
 
   if (payload.success !== true) return false;
-  // أي وجود لـ error-codes — حتى مصفوفة فارغة أو قيمة غير متوقعة — رفض.
-  if ("error-codes" in payload) return false;
+  // استجابة النجاح الحقيقية من Cloudflare تحمل "error-codes": []؛ المصفوفة
+  // الفارغة وحدها مقبولة، وأي كود خطأ أو قيمة غير مصفوفة تُرفض.
+  if ("error-codes" in payload) {
+    const errorCodes = payload["error-codes"];
+    if (!Array.isArray(errorCodes) || errorCodes.length > 0) return false;
+  }
 
   const hostname = typeof payload.hostname === "string" ? payload.hostname.toLowerCase() : "";
   if (!hostname || !expectation.expectedHostnames.includes(hostname)) return false;

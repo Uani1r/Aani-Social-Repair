@@ -3,6 +3,8 @@ package com.aani.social;
 import android.content.Intent;
 import android.os.Bundle;
 
+import androidx.core.view.WindowCompat;
+
 import com.getcapacitor.BridgeActivity;
 
 /**
@@ -23,6 +25,10 @@ public class MainActivity extends BridgeActivity {
         // جسر إجراءات المكالمة الأصلية (إشعار ملء الشاشة) يُسجَّل قبل الجسر.
         registerPlugin(NativeCallPlugin.class);        // إجراء من إشعار فتح التطبيق (بارد): يُحفظ حتى يقرأه React بعد التحميل.
         handleIntent(getIntent(), false);
+        // Edge-to-Edge على كل الإصدارات المدعومة: يُلغي حشوة النظام عن محتوى
+        // الـWebView ويجعل شريط الحالة وشريط التنقل شفافين بلا حواف رمادية.
+        // معالجة الـWindow Insets تبقى لـSystemBars في Capacitor وحده.
+        WindowCompat.enableEdgeToEdge(getWindow());
         super.onCreate(savedInstanceState);
         // WebChromeClient مخصّص يرث سلوك Capacitor كاملاً ويقيّد طلبات الكاميرا
         // والميكروفون والموقع بأصل التطبيق الموثوق وحده (AaniWebChromeClient).
