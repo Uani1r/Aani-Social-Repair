@@ -39,7 +39,8 @@ const DESCRIPTION = 'إدارة اليوزرات المحجوزة والمميز
 
 function formatCount(value: number | null): string {
   if (typeof value !== 'number') return '—';
-  return new Intl.NumberFormat('ar').format(value);
+  // أرقام لاتينية صريحة مع لغة عربية: عرض موحّد بين المتصفحات (Chromium/WebKit).
+  return new Intl.NumberFormat('ar-u-nu-latn').format(value);
 }
 
 export default function UsernamesSection() {

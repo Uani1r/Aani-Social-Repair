@@ -5,6 +5,10 @@
 --
 -- لا يُشغَّل على الإنتاج: قاعدة PostgreSQL مؤقتة وحدها (harness + ترحيل 20270314
 -- + إصلاح الحارس 20271202 + هذا الترحيل مرتين).
+--
+-- ملاحظة الأدوار: العميل (authenticated) لا يملك صلاحية قراءة السجلات الداخلية؛
+-- لذلك كل فحص على username_registry/_audit/aani_admin_audit_log/grant_context
+-- يجري بدور المالك بعد reset role، والعميل يستدعي RPC الإدارية وحدها.
 
 set client_min_messages = warning;
 
@@ -19,6 +23,14 @@ create table public.aani_test_premium_names (name text primary key);
 insert into public.aani_test_premium_names (name)
 select unnest(public._aani_username_premium_names());
 grant select on public.aani_test_premium_names to authenticated;
+
+-- نقاط تفتيش لعدّادات التدقيق (يكتبها المالك ويقرأها لاحقاً: العميل لا يقرأها).
+create table public.aani_test_counts (
+  label text primary key,
+  registry_count bigint not null,
+  admin_count bigint not null
+);
+revoke all on table public.aani_test_counts from public, anon, authenticated;
 
 -- =====================================================================
 -- 1) البنية والقوائم الخادمية والصلاحيات
@@ -208,8 +220,8 @@ begin
 end $$;
 
 -- =====================================================================
--- 2) المستخدم العادي: كل الأسماء المحمية والمميزة مرفوضة، والرسالة موحدة بلا
---    كشف الفئة (الدوال تعيد الحالة وحدها)، والمطالبة عبر RPC وREST تفشل معاً
+-- 2) المستخدم العادي: كل الأسماء المحمية والمميزة مرفوضة، والحالة لا تكشف الفئة،
+--    والمطالبة عبر RPC وREST تفشل معاً
 -- =====================================================================
 select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
 set role authenticated;
@@ -284,7 +296,7 @@ begin
   if public.aani_username_status('a') <> 'claimed' then
     raise exception 'ASSERT: a premium name owned by another account must read as claimed';
   end if;
-  if public.aani_username_status('user.b') <> 'claimed' then
+  if public.aani_username_status('target_one') <> 'claimed' then
     raise exception 'ASSERT: an existing username must read as claimed for another account';
   end if;
   if public.aani_username_status('fresh.name') <> 'available' then
@@ -447,7 +459,6 @@ set role authenticated;
 
 do $$
 declare
-  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   v_result jsonb;
   v_rows jsonb;
   v_row jsonb;
@@ -574,49 +585,23 @@ begin
 end $$;
 
 -- =====================================================================
--- 7) الحجز اليدوي: نجاح، رفض المكرر والمستخدم والمحمي والمميز وغير الصالح،
---    تسجيل التدقيق، عدة حجوزات متتابعة بلا حد، وبقاء الاسم محجوزاً
+-- 7) الحجز اليدوي: النداءات والرفض من جهة العميل، ثم التدقيق من دور المالك
 -- =====================================================================
 do $$
 declare
-  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   v_result jsonb;
   v_index integer;
   v_name text;
-  v_row public.username_registry%rowtype;
 begin
   v_result := public.aani_admin_reserve_username('  Manual.One  ');
   if (v_result ->> 'ok') is distinct from 'true' or (v_result ->> 'username') <> 'manual.one' then
     raise exception 'ASSERT: reserving a valid free username must succeed (%)', v_result;
   end if;
 
-  select * into v_row from public.username_registry where username = 'manual.one';
-  if v_row.state <> 'reserved' or v_row.user_id is not null or v_row.reserved_until is not null then
-    raise exception 'ASSERT: a manual reservation must be a permanent reserved row (%)', v_row;
-  end if;
-  if v_row.actor_kind <> 'admin' or v_row.actor_id is distinct from v_admin then
-    raise exception 'ASSERT: the manual reservation must record the admin actor';
-  end if;
-
-  if (select count(*) from public.username_registry_audit
-      where username = 'manual.one' and new_state = 'reserved'
-        and actor_kind = 'admin' and actor_id = v_admin) <> 1 then
-    raise exception 'ASSERT: the manual reservation must be audited with actor_kind=admin';
-  end if;
-  if (select count(*) from public.aani_admin_audit_log
-      where action = 'reserve_username' and ref_id = 'manual.one'
-        and actor_user_id = v_admin and result = 'ok') <> 1 then
-    raise exception 'ASSERT: the manual reservation must be written to the admin audit log';
-  end if;
-
-  -- رفض الحجز المكرر بلا سطر تدقيق جديد.
+  -- رفض الحجز المكرر.
   v_result := public.aani_admin_reserve_username('manual.one');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: reserving the same username twice must be refused';
-  end if;
-  if (select count(*) from public.username_registry_audit
-      where username = 'manual.one' and new_state = 'reserved') <> 1 then
-    raise exception 'ASSERT: a refused duplicate reservation must not add an audit row';
   end if;
 
   -- عدة حجوزات متتابعة بلا حد عددي ثابت.
@@ -627,18 +612,11 @@ begin
       raise exception 'ASSERT: manual reservation % must succeed (%)', v_name, v_result;
     end if;
   end loop;
-  if (select count(*) from public.username_registry
-      where username like 'manual%' and state = 'reserved' and user_id is null) <> 13 then
-    raise exception 'ASSERT: every sequential manual reservation must persist';
-  end if;
 
   -- الاسم المستخدم حالياً من حساب مرفوض.
   v_result := public.aani_admin_reserve_username('target_one');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: reserving a username used by an account must be refused';
-  end if;
-  if (select username from public.profiles where id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') <> 'target_one' then
-    raise exception 'ASSERT: a manual reservation must not rename any account';
   end if;
 
   -- الاسم المحمي ضمن القوائم المخفية مرفوض بالرسالة العامة الموحدة.
@@ -676,6 +654,42 @@ begin
 end $$;
 
 reset role;
+
+do $$
+declare
+  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_row public.username_registry%rowtype;
+begin
+  select * into v_row from public.username_registry where username = 'manual.one';
+  if not found then
+    raise exception 'ASSERT: the manual reservation must persist in the registry';
+  end if;
+  if v_row.state <> 'reserved' or v_row.user_id is not null or v_row.reserved_until is not null then
+    raise exception 'ASSERT: a manual reservation must be a permanent reserved row (%)', v_row;
+  end if;
+  if v_row.actor_kind <> 'admin' or v_row.actor_id is distinct from v_admin then
+    raise exception 'ASSERT: the manual reservation must record the admin actor';
+  end if;
+  if (select count(*) from public.username_registry
+      where username like 'manual%' and state = 'reserved' and user_id is null) <> 13 then
+    raise exception 'ASSERT: every sequential manual reservation must persist';
+  end if;
+
+  if (select count(*) from public.username_registry_audit
+      where username = 'manual.one' and new_state = 'reserved'
+        and actor_kind = 'admin' and actor_id = v_admin) <> 1 then
+    raise exception 'ASSERT: the manual reservation must be audited once with actor_kind=admin';
+  end if;
+  if (select count(*) from public.aani_admin_audit_log
+      where action = 'reserve_username' and ref_id = 'manual.one'
+        and actor_user_id = v_admin and result = 'ok') <> 1 then
+    raise exception 'ASSERT: the manual reservation must be written to the admin audit log';
+  end if;
+  if (select count(*) from public.aani_admin_audit_log
+      where action = 'reserve_username' and result = 'ok') <> 13 then
+    raise exception 'ASSERT: each successful reservation must have exactly one admin audit row';
+  end if;
+end $$;
 
 -- الحجز اليدوي يبقى محجوزاً: مستخدم آخر يراه غير متاح ولا يطالب به ولا يكتبه REST.
 select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
@@ -715,19 +729,18 @@ reset role;
 -- 8) منح الأسماء المميزة: معاملة واحدة، تحرير الاسم السابق، التدقيق،
 --    idempotency، الرفض، والتراجع الكامل
 -- =====================================================================
+insert into public.aani_test_counts (label, registry_count, admin_count)
+select 'before_grant',
+       (select count(*) from public.username_registry_audit),
+       (select count(*) from public.aani_admin_audit_log);
+
 select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
 set role authenticated;
 
 do $$
 declare
-  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  v_target_one constant uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  v_target_two constant uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   v_result jsonb;
-  v_audit_before bigint;
-  v_admin_audit_before bigint;
-  v_claim_audit bigint;
-  v_release_audit bigint;
+  v_target_one constant uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 begin
   -- منح 'B' (أحرف كبيرة) إلى target_one.
   v_result := public.aani_admin_grant_premium_username('B', 'target_one');
@@ -737,10 +750,18 @@ begin
      or (v_result ->> 'previousUsername') <> 'target_one' then
     raise exception 'ASSERT: granting a premium name must succeed (%)', v_result;
   end if;
-
   if (select username from public.profiles where id = v_target_one) <> 'b' then
     raise exception 'ASSERT: profiles.username must be updated by the grant';
   end if;
+end $$;
+
+reset role;
+
+do $$
+declare
+  v_admin constant uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_target_one constant uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+begin
   if (select state from public.username_registry where username = 'b') <> 'claimed'
      or (select user_id from public.username_registry where username = 'b') is distinct from v_target_one then
     raise exception 'ASSERT: the registry must mark the premium name claimed by the target';
@@ -754,17 +775,15 @@ begin
   end if;
 
   -- تدقيق التحرير والمنح بـactor_kind=admin وهوية auth.uid().
-  select count(*) into v_release_audit from public.username_registry_audit
-  where username = 'target_one' and previous_state = 'claimed' and new_state = 'available'
-    and previous_user_id = v_target_one and actor_kind = 'admin' and actor_id = v_admin
-    and reason like '%rename%';
-  if v_release_audit <> 1 then
+  if (select count(*) from public.username_registry_audit
+      where username = 'target_one' and previous_state = 'claimed' and new_state = 'available'
+        and previous_user_id = v_target_one and actor_kind = 'admin' and actor_id = v_admin
+        and reason like '%rename%') <> 1 then
     raise exception 'ASSERT: releasing the previous username must be audited as an admin action';
   end if;
-  select count(*) into v_claim_audit from public.username_registry_audit
-  where username = 'b' and previous_state = 'reserved' and new_state = 'claimed'
-    and new_user_id = v_target_one and actor_kind = 'admin' and actor_id = v_admin;
-  if v_claim_audit <> 1 then
+  if (select count(*) from public.username_registry_audit
+      where username = 'b' and previous_state = 'reserved' and new_state = 'claimed'
+        and new_user_id = v_target_one and actor_kind = 'admin' and actor_id = v_admin) <> 1 then
     raise exception 'ASSERT: granting the premium name must be audited as an admin action';
   end if;
   if (select count(*) from public.aani_admin_audit_log
@@ -772,17 +791,28 @@ begin
         and target_id = v_target_one and ref_id = 'b' and result = 'ok') <> 1 then
     raise exception 'ASSERT: the grant must be written to the admin audit log';
   end if;
+end $$;
 
-  -- idempotent: المنح نفسه للمالك نفسه يعيد changed=false بلا سجلات جديدة.
-  select count(*) into v_audit_before from public.username_registry_audit;
-  select count(*) into v_admin_audit_before from public.aani_admin_audit_log;
+insert into public.aani_test_counts (label, registry_count, admin_count)
+select 'after_grant',
+       (select count(*) from public.username_registry_audit),
+       (select count(*) from public.aani_admin_audit_log)
+on conflict (label) do update
+  set registry_count = excluded.registry_count,
+      admin_count = excluded.admin_count;
+
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+set role authenticated;
+
+do $$
+declare
+  v_result jsonb;
+  v_target_two constant uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+begin
+  -- idempotent: المنح نفسه للمالك نفسه يعيد changed=false.
   v_result := public.aani_admin_grant_premium_username('b', 'b');
   if (v_result ->> 'ok') is distinct from 'true' or (v_result ->> 'changed')::boolean is not false then
     raise exception 'ASSERT: re-granting to the same owner must be idempotent (%)', v_result;
-  end if;
-  if (select count(*) from public.username_registry_audit) <> v_audit_before
-     or (select count(*) from public.aani_admin_audit_log) <> v_admin_audit_before then
-    raise exception 'ASSERT: an idempotent grant must not duplicate audit rows';
   end if;
 
   -- اسم مميز ثانٍ للحساب نفسه مرفوض.
@@ -825,9 +855,6 @@ begin
   if (select username from public.profiles where id = v_target_two) <> 'x' then
     raise exception 'ASSERT: the target must own the granted premium name';
   end if;
-  if (select state from public.username_registry where username = 'fresh.name') <> 'available' then
-    raise exception 'ASSERT: an ordinary previous username must be released on a premium grant';
-  end if;
 
   -- حساب آخر لا يراه متاحاً ولا self (يُعرض محجوزاً/مملوكاً بلا كشف الفئة).
   if public.aani_username_status('x') not in ('reserved', 'claimed') then
@@ -835,16 +862,48 @@ begin
   end if;
 end $$;
 
--- التراجع الكامل: فشل داخل المعاملة بعد خطوات المنح لا يترك أي تغيير.
+reset role;
+
 do $$
 declare
-  v_target constant uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  v_audit_before bigint;
-  v_admin_audit_before bigint;
+  v_before jsonb;
 begin
-  select count(*) into v_audit_before from public.username_registry_audit;
-  select count(*) into v_admin_audit_before from public.aani_admin_audit_log;
+  -- الرفضات وإعادة المنح لم تضف أي سطر تدقيق قبل منح 'x'.
+  select to_jsonb(t) into v_before from public.aani_test_counts t where label = 'after_grant';
+  -- سطرا منح 'x' (تحرير fresh.name + منح x) وسطرًا تدقيق إداري: ثلاثة إضافات فقط.
+  if (select count(*) from public.username_registry_audit) <> (v_before ->> 'registry_count')::bigint + 2 then
+    raise exception 'ASSERT: only the x grant may add registry audit rows (refusals and idempotent grants stay silent)';
+  end if;
+  if (select count(*) from public.aani_admin_audit_log) <> (v_before ->> 'admin_count')::bigint + 1 then
+    raise exception 'ASSERT: only the x grant may add an admin audit row';
+  end if;
+  if (select state from public.username_registry where username = 'fresh.name') <> 'available' then
+    raise exception 'ASSERT: an ordinary previous username must be released on a premium grant';
+  end if;
+  if (select state from public.username_registry where username = 'x') <> 'claimed'
+     or (select user_id from public.username_registry where username = 'x')
+        is distinct from 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' then
+    raise exception 'ASSERT: the granted premium name must be claimed by its new owner';
+  end if;
+  if (select count(*) from public.aani_username_grant_context) <> 0 then
+    raise exception 'ASSERT: the grant context must never be left behind';
+  end if;
+end $$;
 
+-- التراجع الكامل: فشل داخل المعاملة بعد خطوات المنح لا يترك أي تغيير.
+insert into public.aani_test_counts (label, registry_count, admin_count)
+select 'before_rollback',
+       (select count(*) from public.username_registry_audit),
+       (select count(*) from public.aani_admin_audit_log)
+on conflict (label) do update
+  set registry_count = excluded.registry_count,
+      admin_count = excluded.admin_count;
+
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+set role authenticated;
+
+do $$
+begin
   begin
     perform public.aani_admin_grant_premium_username('e', 'b');
     raise exception 'forced rollback';
@@ -852,7 +911,16 @@ begin
     when others then
       if sqlerrm <> 'forced rollback' then raise; end if;
   end;
+end $$;
 
+reset role;
+
+do $$
+declare
+  v_target constant uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  v_before jsonb;
+begin
+  select to_jsonb(t) into v_before from public.aani_test_counts t where label = 'before_rollback';
   if (select username from public.profiles where id = v_target) <> 'b' then
     raise exception 'ASSERT: a failed grant must roll back the profile change';
   end if;
@@ -863,16 +931,14 @@ begin
   if (select state from public.username_registry where username = 'b') <> 'claimed' then
     raise exception 'ASSERT: a failed grant must keep the previous ownership';
   end if;
-  if (select count(*) from public.username_registry_audit) <> v_audit_before
-     or (select count(*) from public.aani_admin_audit_log) <> v_admin_audit_before then
+  if (select count(*) from public.username_registry_audit) <> (v_before ->> 'registry_count')::bigint
+     or (select count(*) from public.aani_admin_audit_log) <> (v_before ->> 'admin_count')::bigint then
     raise exception 'ASSERT: a failed grant must not leave audit rows';
   end if;
   if (select count(*) from public.aani_username_grant_context) <> 0 then
     raise exception 'ASSERT: a failed grant must clear the grant context';
   end if;
 end $$;
-
-reset role;
 
 -- =====================================================================
 -- 9) حذف الحساب وتعطيله: الاسم المميز يبقى محجوزاً دائماً، والعادي يتحرر
@@ -891,18 +957,23 @@ select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
 set role authenticated;
 
 do $$
+declare
+  v_result jsonb;
 begin
-  -- منح 'd' لحساب ثم حذفه: الاسم المميز يبقى محجوزاً.
-  if (public.aani_admin_grant_premium_username('d', 'normal_del_pre') ->> 'ok') is distinct from 'true' then
-    raise exception 'ASSERT: the premium grant before deletion must succeed';
+  -- منح 'd' لحساب ثم حذفه، ومنح 'c' لحساب target_two لاختبار التعطيل.
+  v_result := public.aani_admin_grant_premium_username('d', 'normal_del_pre');
+  if (v_result ->> 'ok') is distinct from 'true' then
+    raise exception 'ASSERT: the premium grant before deletion must succeed (%)', v_result;
+  end if;
+  v_result := public.aani_admin_grant_premium_username('c', 'target_two');
+  if (v_result ->> 'ok') is distinct from 'true' then
+    raise exception 'ASSERT: the premium grant to target_two must succeed (%)', v_result;
   end if;
 end $$;
 
 reset role;
 
 do $$
-declare
-  v_deleted boolean := false;
 begin
   -- تعطيل/تعديل بيانات الحساب المالك لـ'c' (target_two) لا يحرر الاسم المميز.
   update public.profiles
@@ -912,6 +983,9 @@ begin
      or (select user_id from public.username_registry where username = 'c')
         is distinct from 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' then
     raise exception 'ASSERT: deactivating or editing an account must not release its premium name';
+  end if;
+  if (select username from public.profiles where id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc') <> 'c' then
+    raise exception 'ASSERT: editing a profile must not change the granted premium name';
   end if;
 end $$;
 

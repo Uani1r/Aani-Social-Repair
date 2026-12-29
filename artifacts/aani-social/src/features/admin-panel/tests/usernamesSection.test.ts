@@ -68,8 +68,9 @@ test('المكوّن يعرض العنوان والوصف وصندوق الحج�
 });
 
 test('المكوّن لا يلمس السجل ولا يخترع حالة ولا يعرض القوائم المخفية', () => {
-  assert.equal(/from\(['"]username_registry['"]\)/.test(SECTION_SOURCE), false);
-  assert.ok(!SECTION_SOURCE.includes('username_registry_audit'));
+  // لا استعلام REST مباشر على السجل أو سجل التدقيق (القراءة عبر RPC الإداري).
+  assert.equal(/\.from\(\s*['"]username_registry/.test(SECTION_SOURCE), false);
+  assert.equal(/\.from\(\s*['"]username_registry_audit/.test(SECTION_SOURCE), false);
   assert.ok(!/localStorage/.test(SECTION_SOURCE), 'لا تخزين محلي بديلاً عن الخادم');
 
   // القوائم المحمية (A/B/C) خادمية وحدها: لا تظهر عناصرها في JavaScript العميل.

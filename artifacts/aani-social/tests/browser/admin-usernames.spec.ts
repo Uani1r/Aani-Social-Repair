@@ -29,7 +29,7 @@ const EXPECTED_ORDER = [
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
 ];
 
-const arabicNumber = (value: number): string => new Intl.NumberFormat('ar').format(value);
+const arabicNumber = (value: number): string => new Intl.NumberFormat('ar-u-nu-latn').format(value);
 
 async function openUsernames(page: Page, query = ''): Promise<void> {
   await page.goto(`/admin-panel-test.html?dataset=usernames${query}`);

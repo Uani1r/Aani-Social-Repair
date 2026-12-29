@@ -840,9 +840,8 @@ export interface AdminUsernameReserveResult {
 }
 
 function readCount(value: unknown): number | null {
-  const parsed = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) return null;
-  return Math.trunc(parsed);
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.trunc(value);
 }
 
 /** محلّل قائمة الـ36؛ أي صف ناقص أو غير صالح → null (fail-closed). */
