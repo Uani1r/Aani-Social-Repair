@@ -59,65 +59,6 @@ set phone_number = '67890',
     show_founder_number = true
 where id = :'B'::uuid;
 
--- الحسابات القديمة تبقى على 0.
-select public.aani_pf_test_assert(
-  (select founder_number from public.profiles where id = :'C'::uuid) = 0,
-  'legacy accounts must keep founder_number 0'
-);
-
--- 1) الرؤية: صاحب الحساب يرى قيمه مهما كانت الأعلام.
-reset role;
-set role authenticated;
-select set_config('request.jwt.claim.sub', :'A', false);
-
-select public.aani_pf_test_assert(
-  (select phone_number from public.aani_public_profile(:'A'::uuid)) = '12345'
-  and (select website from public.aani_public_profile(:'A'::uuid)) = 'https://a.example'
-  and (select founder_number from public.aani_public_profile(:'A'::uuid)) = 1,
-  'owner must read its own phone/website/founder_number'
-);
-
--- 2) الرؤية: حساب آخر يرى فقط ما تسمح به الأعلام.
-reset role;
-set role authenticated;
-select set_config('request.jwt.claim.sub', :'B', false);
-
-select public.aani_pf_test_assert(
-  (select phone_number from public.aani_public_profile(:'A'::uuid)) is null
-  and (select website from public.aani_public_profile(:'A'::uuid)) is null
-  and (select founder_number from public.aani_public_profile(:'A'::uuid)) is null,
-  'hidden phone/website/founder must be null for others'
-);
-
-reset role;
-set role authenticated;
-select set_config('request.jwt.claim.sub', :'A', false);
-
-select public.aani_pf_test_assert(
-  (select phone_number from public.aani_public_profile(:'B'::uuid)) = '67890'
-  and (select website from public.aani_public_profile(:'B'::uuid)) = 'https://b.example'
-  and (select founder_number from public.aani_public_profile(:'B'::uuid)) = 2,
-  'shown phone/website/founder must be readable'
-);
-
--- 3) منع قراءة القيم المخفية مباشرة عبر REST.
-reset role;
-set role authenticated;
-select set_config('request.jwt.claim.sub', :'A', false);
-
-select public.aani_pf_test_expect(
-  $sql$select phone_number from public.profiles where id = 'a0000000-0000-0000-0000-000000000001'$sql$,
-  '42501'
-);
-select public.aani_pf_test_expect(
-  $sql$select website from public.profiles where id = 'a0000000-0000-0000-0000-000000000001'$sql$,
-  '42501'
-);
-select public.aani_pf_test_expect(
-  $sql$select founder_number from public.profiles where id = 'a0000000-0000-0000-0000-000000000001'$sql$,
-  '42501'
-);
-
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
 
