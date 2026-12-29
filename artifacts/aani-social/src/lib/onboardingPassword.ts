@@ -7,6 +7,8 @@
  *
  * الضمانات:
  * - لا تحديث لكلمة المرور قبل تأكيد الجلسة الفعلية ومطابقة هوية المستخدم.
+ * - التحقق من الجلسة والهوية إلزامي في كل محاولة، حتى في إعادة المحاولة التي
+ *   تتخطى تحديث كلمة المرور (`skipPassword`): لا يتخطى إلا التحديث نفسه.
  * - لا إكمال للملف إذا فشل تعيين كلمة المرور.
  * - لا signOut ولا إنشاء حساب جديد ولا ربط هوية.
  * - كلمة المرور لا تُخزَّن ولا تُطبع، ولا تدخل في رسائل الخطأ.
@@ -62,6 +64,8 @@ export function isOnboardingPasswordLongEnough(password: string): boolean {
 /**
  * يتحقق من الجلسة الفعلية، يعيّن كلمة المرور على الحساب الحالي، ثم يكمل
  * الملف ويتحقق من اكتماله. الترتيب مقصود: لا حفظ للملف إذا فشل التعيين.
+ *
+ * `skipPassword` يتخطى تحديث كلمة المرور فقط، لا التحقق من الجلسة والهوية.
  */
 export async function completeOnboardingWithPassword(
   input: OnboardingPasswordFlowInput,
@@ -70,42 +74,42 @@ export async function completeOnboardingWithPassword(
   const { draft, password, userId, skipPassword = false } = input;
   let passwordUpdated = false;
 
+  let sessionUser: OnboardingAuthUser;
+  try {
+    const { data, error } = await deps.getUser();
+    if (error) {
+      return {
+        ok: false,
+        stage: 'password',
+        message: ONBOARDING_PASSWORD_MESSAGES.sessionInvalid,
+        passwordUpdated: false,
+      };
+    }
+    sessionUser = data?.user;
+  } catch {
+    return {
+      ok: false,
+      stage: 'password',
+      message: ONBOARDING_PASSWORD_MESSAGES.sessionInvalid,
+      passwordUpdated: false,
+    };
+  }
+
+  if (!sessionUser || !sessionUser.id || sessionUser.id !== userId) {
+    return {
+      ok: false,
+      stage: 'password',
+      message: ONBOARDING_PASSWORD_MESSAGES.sessionInvalid,
+      passwordUpdated: false,
+    };
+  }
+
   if (!skipPassword) {
     if (!isOnboardingPasswordLongEnough(password)) {
       return {
         ok: false,
         stage: 'password',
         message: ONBOARDING_PASSWORD_MESSAGES.tooShort,
-        passwordUpdated: false,
-      };
-    }
-
-    let sessionUser: OnboardingAuthUser;
-    try {
-      const { data, error } = await deps.getUser();
-      if (error) {
-        return {
-          ok: false,
-          stage: 'password',
-          message: ONBOARDING_PASSWORD_MESSAGES.sessionInvalid,
-          passwordUpdated: false,
-        };
-      }
-      sessionUser = data?.user;
-    } catch {
-      return {
-        ok: false,
-        stage: 'password',
-        message: ONBOARDING_PASSWORD_MESSAGES.sessionInvalid,
-        passwordUpdated: false,
-      };
-    }
-
-    if (!sessionUser || sessionUser.id !== userId) {
-      return {
-        ok: false,
-        stage: 'password',
-        message: ONBOARDING_PASSWORD_MESSAGES.sessionInvalid,
         passwordUpdated: false,
       };
     }

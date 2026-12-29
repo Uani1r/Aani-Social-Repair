@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { MIN_PASSWORD_LENGTH } from './accountAuth';
 import {
@@ -72,12 +75,12 @@ function createDeps(options: {
   return { deps, calls, receivedPasswords, receivedDrafts };
 }
 
-test('كلمة المرور الأقصر من MIN_PASSWORD_LENGTH لا تبدأ أي طلب', async () => {
+test('كلمة المرور الأقصر من MIN_PASSWORD_LENGTH لا تحدّث كلمة المرور ولا تكمل الملف', async () => {
   assert.equal(isOnboardingPasswordLongEnough(PASSWORD), true);
   assert.equal(isOnboardingPasswordLongEnough(PASSWORD.slice(0, MIN_PASSWORD_LENGTH - 1)), false);
   assert.equal(isOnboardingPasswordLongEnough(''), false);
 
-  const { deps, calls } = createDeps();
+  const { deps, calls, receivedDrafts } = createDeps();
   const result = await completeOnboardingWithPassword(
     { draft: DRAFT, password: 'short', userId: USER_ID },
     deps,
@@ -86,7 +89,9 @@ test('كلمة المرور الأقصر من MIN_PASSWORD_LENGTH لا تبدأ 
   assert.equal(result.ok === false && result.stage, 'password');
   assert.equal(result.ok === false && result.message, ONBOARDING_PASSWORD_MESSAGES.tooShort);
   assert.equal(result.ok === false && result.passwordUpdated, false);
-  assert.deepEqual(calls, []);
+  // الجلسة تُتحقق أولاً في كل محاولة، ثم يُرفض الطول قبل أي تحديث أو حفظ.
+  assert.deepEqual(calls, ['getUser']);
+  assert.deepEqual(receivedDrafts, []);
 });
 
 test('جلسة غير صالحة أو هوية مختلفة: لا updateUser ولا إكمال للملف', async () => {
@@ -190,7 +195,105 @@ test('نجاح تعيين كلمة المرور ثم فشل حفظ الملف: �
     retry.deps,
   );
   assert.deepEqual(retryResult, { ok: true, passwordUpdated: false });
-  assert.deepEqual(callsRetry, ['completeOnboarding', 'verify']);
+  assert.deepEqual(retry.receivedPasswords, [], 'the retry never updates the password again');
+  assert.equal(callsRetry.includes('signOut'), false);
+  // إعادة المحاولة تتحقق من الجلسة والهوية أولاً، ثم تكمل الملف وتتحقق منه.
+  assert.deepEqual(callsRetry, ['getUser', 'completeOnboarding', 'verify']);
+});
+
+test('إعادة المحاولة بـ skipPassword: التحقق من الجلسة أولاً ثم الحفظ ثم التحقق', async () => {
+  const { deps, calls, receivedPasswords, receivedDrafts } = createDeps();
+  const result = await completeOnboardingWithPassword(
+    { draft: DRAFT, password: '', userId: USER_ID, skipPassword: true },
+    deps,
+  );
+  assert.deepEqual(result, { ok: true, passwordUpdated: false });
+  assert.deepEqual(calls, ['getUser', 'completeOnboarding', 'verify']);
+  assert.equal(calls.filter(call => call === 'getUser').length, 1, 'getUser is called once');
+  assert.equal(calls.includes('updateUser'), false);
+  assert.deepEqual(receivedPasswords, []);
+  assert.deepEqual(receivedDrafts, [DRAFT]);
+  assert.equal(calls.includes('signOut'), false);
+});
+
+test('إعادة المحاولة مع جلسة مفقودة: تتوقف بلا حفظ ولا تحقق', async () => {
+  for (const options of [
+    { user: null },
+    { user: {} },
+    { user: { id: '' } },
+    { user: { id: null } },
+  ]) {
+    const { deps, calls, receivedDrafts } = createDeps(options);
+    const result = await completeOnboardingWithPassword(
+      { draft: DRAFT, password: '', userId: USER_ID, skipPassword: true },
+      deps,
+    );
+    assert.equal(result.ok, false, JSON.stringify(options));
+    assert.equal(result.ok === false && result.stage, 'password', JSON.stringify(options));
+    assert.equal(result.ok === false && result.message, ONBOARDING_PASSWORD_MESSAGES.sessionInvalid);
+    assert.equal(result.ok === false && result.passwordUpdated, false);
+    assert.deepEqual(calls, ['getUser'], JSON.stringify(options));
+    assert.deepEqual(receivedDrafts, [], JSON.stringify(options));
+    assert.equal(calls.includes('verify'), false);
+    assert.equal(calls.includes('signOut'), false);
+  }
+});
+
+test('إعادة المحاولة مع اختلاف هوية الجلسة: تتوقف برسالة الجلسة غير الصالحة', async () => {
+  const { deps, calls, receivedDrafts } = createDeps({ user: { id: 'another-user' } });
+  const result = await completeOnboardingWithPassword(
+    { draft: DRAFT, password: '', userId: USER_ID, skipPassword: true },
+    deps,
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.ok === false && result.stage, 'password');
+  assert.equal(result.ok === false && result.message, ONBOARDING_PASSWORD_MESSAGES.sessionInvalid);
+  assert.deepEqual(calls, ['getUser']);
+  assert.deepEqual(receivedDrafts, []);
+  assert.equal(calls.includes('updateUser'), false);
+  assert.equal(calls.includes('verify'), false);
+  assert.equal(calls.includes('signOut'), false);
+});
+
+test('إعادة المحاولة مع خطأ من getUser أو استثناء: لا حفظ ولا تحقق ولا تسريب', async () => {
+  for (const options of [
+    { getUserError: { message: 'session missing' } },
+    { getUserThrows: true },
+  ]) {
+    const { deps, calls, receivedDrafts } = createDeps(options);
+    const result = await completeOnboardingWithPassword(
+      { draft: DRAFT, password: '', userId: USER_ID, skipPassword: true },
+      deps,
+    );
+    assert.equal(result.ok, false, JSON.stringify(options));
+    assert.equal(result.ok === false && result.stage, 'password');
+    assert.equal(result.ok === false && result.message, ONBOARDING_PASSWORD_MESSAGES.sessionInvalid);
+    assert.equal(result.ok === false && result.passwordUpdated, false);
+    assert.deepEqual(calls, ['getUser']);
+    assert.deepEqual(receivedDrafts, []);
+    assert.equal(calls.includes('updateUser'), false);
+    assert.equal(calls.includes('verify'), false);
+    assert.equal(calls.includes('signOut'), false);
+  }
+});
+
+test('skipPassword يتخطى تحديث كلمة المرور فقط ولا يتجاوز التحقق من الجلسة', async () => {
+  const src = readFileSync(
+    join(fileURLToPath(new URL('.', import.meta.url)), 'onboardingPassword.ts'),
+    'utf8',
+  );
+  const skipBlock = src.indexOf('if (!skipPassword)');
+  const getUserIndex = src.indexOf('deps.getUser()');
+  const updateIndex = src.indexOf('deps.updateUser(');
+  assert.ok(skipBlock >= 0, 'skipPassword guards a block');
+  assert.ok(getUserIndex >= 0 && updateIndex >= 0);
+  assert.ok(getUserIndex < skipBlock, 'getUser runs outside the skipPassword block');
+  assert.ok(updateIndex > skipBlock, 'updateUser stays inside the skipPassword block');
+  assert.equal(
+    /signOut\s*\(|signUp\s*\(|resetPasswordForEmail\s*\(/.test(src),
+    false,
+    'no signOut, signUp or password reset email is issued',
+  );
 });
 
 test('فشل التحقق بعد الحفظ يُبلغ عنه ولا يمسح ما حُفظ', async () => {

@@ -35,9 +35,14 @@ const PROFILE = {
   gender: 'male',
 } as unknown as Profile;
 
+type CompleteResult =
+  | { ok: true; username: string }
+  | { ok: false; field: 'save'; code: string; message: string };
+
 type MountOptions = {
   updateError?: unknown;
-  completeResult?: { ok: true; username: string } | { ok: false; field: 'save'; code: string; message: string };
+  completeResult?: CompleteResult;
+  completeSequence?: CompleteResult[];
   user?: { id?: string | null } | null;
 };
 
@@ -46,11 +51,13 @@ function mountPage(options: MountOptions = {}) {
   dom.window.document.body.appendChild(container);
   const calls: string[] = [];
   const passwords: string[] = [];
+  let sessionUser: { id?: string | null } | null =
+    options.user === undefined ? { id: USER_ID } : options.user;
   const flowDeps = {
     getUser: async () => {
       calls.push('getUser');
       return {
-        data: { user: options.user === undefined ? { id: USER_ID } : options.user },
+        data: { user: sessionUser },
         error: null,
       };
     },
@@ -61,7 +68,10 @@ function mountPage(options: MountOptions = {}) {
     },
     completeOnboarding: async () => {
       calls.push('completeOnboarding');
-      return options.completeResult ?? { ok: true as const, username: 'chosen' };
+      const next = options.completeSequence?.length
+        ? options.completeSequence.shift()
+        : options.completeResult;
+      return next ?? { ok: true as const, username: 'chosen' };
     },
   };
 
@@ -114,6 +124,7 @@ function mountPage(options: MountOptions = {}) {
     input,
     setInputValue,
     submit,
+    setSessionUser: (next: { id?: string | null } | null) => { sessionUser = next; },
     unmount: () => {
       act(() => root.unmount());
       container.remove();
@@ -275,9 +286,77 @@ test('نجاح تعيين كلمة المرور وفشل حفظ الملف: تب
 
     view.submit();
     await flush();
-    assert.deepEqual(view.calls, ['getUser', 'updateUser', 'completeOnboarding', 'completeOnboarding']);
+    // إعادة المحاولة تتحقق من الجلسة مرة أخرى ولا تعيد تحديث كلمة المرور.
+    assert.deepEqual(view.calls, ['getUser', 'updateUser', 'completeOnboarding', 'getUser', 'completeOnboarding']);
+    assert.deepEqual(view.passwords, [PASSWORD], 'the password is never sent twice');
     assert.equal(dom.window.location.pathname, '/');
   } finally {
     view.unmount();
+  }
+});
+
+test('إعادة المحاولة بعد فشل الحفظ تتحقق من الجلسة ثم تكمل الملف وتنتقل إلى /feed', async () => {
+  const view = mountPage({
+    completeSequence: [
+      { ok: false, field: 'save', code: 'failed', message: 'تعذر حفظ بياناتك. أعد المحاولة.' },
+      { ok: true, username: 'chosen' },
+    ],
+  });
+  try {
+    view.setInputValue(view.input('#auth-password'), PASSWORD);
+    view.submit();
+    await flush();
+    assert.deepEqual(view.calls, ['getUser', 'updateUser', 'completeOnboarding']);
+    assert.equal(view.input('#auth-password').value, '', 'the password is cleared after it is set');
+    assert.equal(view.input('#auth-password').disabled, true, 'the field stays disabled after it is set');
+    assert.equal(dom.window.location.pathname, '/');
+
+    view.submit();
+    await flush();
+    assert.deepEqual(view.calls, [
+      'getUser',
+      'updateUser',
+      'completeOnboarding',
+      'getUser',
+      'completeOnboarding',
+      'onCompleted',
+    ]);
+    assert.deepEqual(view.passwords, [PASSWORD], 'the retry never updates the password again');
+    assert.equal(view.calls.includes('onSignOut'), false);
+    assert.equal(dom.window.location.pathname, '/feed');
+  } finally {
+    view.unmount();
+  }
+});
+
+test('إعادة المحاولة مع جلسة مفقودة أو هوية مختلفة لا تكمل الملف ولا تنتقل إلى /feed', async () => {
+  for (const user of [null, { id: 'someone-else' }]) {
+    dom.window.history.replaceState({}, '', '/');
+    const view = mountPage({
+      completeSequence: [
+        { ok: false, field: 'save', code: 'failed', message: 'تعذر حفظ بياناتك. أعد المحاولة.' },
+        { ok: true, username: 'chosen' },
+      ],
+    });
+    try {
+      view.setInputValue(view.input('#auth-password'), PASSWORD);
+      view.submit();
+      await flush();
+      assert.deepEqual(view.calls, ['getUser', 'updateUser', 'completeOnboarding']);
+
+      // الجلسة تتغير قبل إعادة المحاولة: تُتحقق من جديد وتمنع الحفظ.
+      view.setSessionUser(user);
+      view.submit();
+      await flush();
+      assert.deepEqual(view.calls, ['getUser', 'updateUser', 'completeOnboarding', 'getUser']);
+      assert.equal(
+        view.query('[role="alert"]').textContent?.includes('تعذر تأكيد جلستك'),
+        true,
+        JSON.stringify(user),
+      );
+      assert.equal(dom.window.location.pathname, '/');
+    } finally {
+      view.unmount();
+    }
   }
 });
