@@ -335,6 +335,7 @@ const convertedSorted = converted.sort((a, b) => a.file.localeCompare(b.file));
 const convertedSet = new Set(convertedSorted.map(entry => entry.file));
 const arabicRemaining = remaining.filter(entry => ARABIC.test(entry.text));
 const englishRemaining = remaining.filter(entry => !ARABIC.test(entry.text) && LATIN_LETTER.test(entry.text));
+const otherRemaining = remaining.filter(entry => !ARABIC.test(entry.text) && !LATIN_LETTER.test(entry.text));
 
 const out = [];
 out.push('# جرد نصوص الترجمة ar / ckb / en');
@@ -363,7 +364,7 @@ out.push(`- إجمالي المفاتيح في ar.json: ${locales.ar.size} / ckb
 out.push(`- مفاتيح غير مستخدمة في الكود: ${unusedKeys.length}`);
 out.push(`- مفاتيح ناقصة: ar=${missingIn.ar.length} ckb=${missingIn.ckb.length} en=${missingIn.en.length}`);
 out.push(`- قيم فارغة: ${emptyValues.length}`);
-out.push(`- نصوص واجهة ثابتة غير محوَّلة إلى i18n: ${remaining.length} (عربية: ${arabicRemaining.length}، إنجليزية/أخرى: ${englishRemaining.length})`);
+out.push(`- نصوص واجهة ثابتة غير محوَّلة إلى i18n: ${remaining.length} (عربية: ${arabicRemaining.length}، إنجليزية: ${englishRemaining.length}، أخرى بلا حروف عربية/لاتينية: ${otherRemaining.length})`);
 out.push('');
 out.push('### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)');
 out.push('');
@@ -418,4 +419,4 @@ out.push('- اختبار المتصفح `tests/browser/i18n-ckb.spec.ts` يعم�
 
 mkdirSync(dirname(docPath), { recursive: true });
 writeFileSync(docPath, out.join('\n') + '\n', 'utf8');
-console.log(`inventory: ${files.length} files, ${convertedSorted.length} i18n files, ${usedKeys.length} keys used, ${remaining.length} untranslated UI strings (${arabicRemaining.length} ar / ${englishRemaining.length} en), ${unusedKeys.length} unused keys, ${emptyValues.length} empty -> ${relative(appRoot, docPath)}`);
+console.log(`inventory: ${files.length} files, ${convertedSorted.length} i18n files, ${usedKeys.length} keys used, ${remaining.length} untranslated UI strings (${arabicRemaining.length} ar / ${englishRemaining.length} en / ${otherRemaining.length} other), ${unusedKeys.length} unused keys, ${emptyValues.length} empty -> ${relative(appRoot, docPath)}`);

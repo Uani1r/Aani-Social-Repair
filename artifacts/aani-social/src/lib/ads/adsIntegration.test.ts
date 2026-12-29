@@ -286,7 +286,7 @@ test('وسم الشعبية: الرصيد الحقيقي بجانب الشحن �
   assert.equal(popularitySheet.includes('setBalance'), false, 'رصيد محلي');
   assert.equal(walletStore.includes("return '—';"), true);
   // الرصيد عنصر مستقل بعنوان جديد، والشحن واكسب مجاناً في صف واحد بصنف مشترك.
-  assert.equal(popularitySheet.includes('aria-label="رصيد العملات"'), true);
+  assert.equal(popularitySheet.includes(`aria-label={t('gifts.coinBalance')}`), true);
   assert.equal(popularitySheet.includes('data-wallet-balance'), true);
   // زرا الشحن واكسب مجاناً يشتركان في صنف popularity-action-button وارتفاع 44px.
   assert.equal(popularitySheet.includes('popularity-action-button'), true);
@@ -294,7 +294,7 @@ test('وسم الشعبية: الرصيد الحقيقي بجانب الشحن �
   assert.equal(popularitySheet.includes('h-11'), true, 'ارتفاع الزرين ليس 44px');
   assert.equal(earnButton.includes('className ??'), true, 'EarnFreeAdButton لا يدعم className');
   // زر الشحن يبقى معطّلاً حتى يكتمل تكامل Qi.
-  assert.equal(popularitySheet.includes('خدمة الشحن غير متاحة'), true);
+  assert.equal(popularitySheet.includes(`t('gifts.rechargeUnavailableShort')`), true);
   // بعد نجاح الخادم وحده يُقرأ الرصيد من جديد، لا من callback محلي.
   assert.equal(earnButton.includes('refreshWalletBalance'), true);
   assert.equal(popularitySheet.includes('refreshWalletBalance'), true);
@@ -884,15 +884,15 @@ test('نافذة الشعبية: ارتفاع 90dvh وكل العناصر ظاه
     assert.ok(index >= 0, `عنصر مفقود في النافذة: ${needle}`);
     return index;
   };
-  const header = at('>وسم الشعبية</h2>');
+  const header = at(`{t('gifts.popularityTitle')}</h2>`);
   const ad = at('<PopularityAdBanner open={open} />');
-  const card = at('إجمالي وسم الشعبية');
-  const total = at('{totalReceived} هدية مستلمة');
-  const balance = at('aria-label="رصيد العملات"');
+  const card = at(`t('gifts.totalPopularity')`);
+  const total = at(`t('gifts.receivedCount', { count: totalReceived })`);
+  const balance = at(`aria-label={t('gifts.coinBalance')}`);
   const earn = at('<EarnFreeAdButton');
   const grid = at('grid grid-cols-3');
   const summary = at('{selectedGift && !sending && (');
-  const send = at('اختر هدية للإرسال');
+  const send = at(`t('gifts.chooseGiftToSend')`);
   assert.ok(header < ad && ad < card && card < total && total < balance && balance < earn, 'ترتيب العنوان والإعلان والبطاقة والرصيد');
   assert.ok(earn < grid && grid < summary && summary < send, 'ترتيب الشبكة والملخص والإرسال');
   assert.equal(popularitySheet.includes('const GIFT_SLOT_COUNT = 7;'), true, 'عدد خانات الهدايا ليس سبعاً');
@@ -929,7 +929,7 @@ test('وسم الشعبية: الإرسال والسجل والبيانات كم
   assert.equal(popularitySheet.includes('resolveSendAttempt(attempt, {'), true, 'مفتاح المحاولة تغيّر');
   assert.equal(popularitySheet.includes('await sendGift('), true, 'نداء الإرسال تغيّر');
   assert.equal(popularitySheet.includes("setAttempt({ ...activeAttempt, status: 'inconclusive' })"), true, 'حالة عدم الحسم تغيّرت');
-  assert.equal(popularitySheet.includes("toast.error(result.error || 'فشل إرسال الهدية.')"), true, 'رفض الخادم تغيّر');
+  assert.equal(popularitySheet.includes("toast.error(result.error || t('gifts.sendFailed'))"), true, 'رفض الخادم تغيّر');
   // البيانات: نفس القراءات ونفس المصادر عند الفتح وعند الإرسال وعند «تحميل المزيد».
   assert.equal(popularitySheet.includes('fetchPopularity(userId)'), true, 'قراءة الشعبية تغيّرت');
   assert.equal(popularitySheet.includes('fetchReceivedGifts({ userId, page: 0 })'), true, 'قراءة السجل تغيّرت');
@@ -939,9 +939,9 @@ test('وسم الشعبية: الإرسال والسجل والبيانات كم
   assert.equal(popularitySheet.includes('await fetchCatalog();'), true, 'كتالوج الفتح تغيّر');
   // نافذة السجل الثانية كما هي: قائمة الهدايا المستلمة و«تحميل المزيد».
   const logBlock = popularitySheet.slice(popularitySheet.indexOf('const logRoot'));
-  assert.equal(logBlock.includes('سجل وسم الشعبية'), true, 'عنوان السجل تغيّر');
+  assert.equal(logBlock.includes(`t('gifts.historyTitle')`), true, 'عنوان السجل تغيّر');
   assert.equal(logBlock.includes('<ListSkeleton count={5} compact'), true, 'هيكل تحميل السجل تغيّر');
-  assert.equal(logBlock.includes('تحميل المزيد'), true, 'زر تحميل المزيد تغيّر');
+  assert.equal(logBlock.includes(`t('gifts.loadMore')`), true, 'زر تحميل المزيد تغيّر');
 
   // طلب إعلان واحد لكل فتح: مفتاح الطابور نفسه في إعادة الرسم، والإغلاق يحرّر
   // الموارد (لا طلب مكرر ولا مدير مسرَّب عند الفتح والإغلاق المتكرر).
@@ -997,7 +997,7 @@ test('وسم الشعبية: عملة ذهبية موحّدة بدل الإيم�
   );
   assert.match(
     popularitySheet,
-    /aria-label="رصيد العملات"[\s\S]{0,400}<GoldCoin size=\{14\} \/>/,
+    /aria-label=\{t\('gifts\.coinBalance'\)\}[\s\S]{0,400}<GoldCoin size=\{14\} \/>/,
     'عملة ذهبية في الرصيد',
   );
   assert.match(
@@ -1007,16 +1007,16 @@ test('وسم الشعبية: عملة ذهبية موحّدة بدل الإيم�
   );
   assert.match(
     popularitySheet,
-    /السعر \{selectedGift\.price\}[\s\S]{0,80}<GoldCoin size=\{13\} \/>/,
+    /t\('gifts\.price'\)\} \{selectedGift\.price\}<GoldCoin size=\{13\} \/>/,
     'عملة ذهبية في ملخص الهدية',
   );
   assert.match(
     popularitySheet,
-    /إرسال هدية \(السعر \{selectedGift\.price\}[\s\S]{0,80}<GoldCoin size=\{14\} \/>\)/,
+    /t\('gifts\.sendGiftWithPrice', \{ price: selectedGift\.price \}\)\}<GoldCoin size=\{14\} \/>/,
     'عملة ذهبية في زر الإرسال',
   );
   assert.equal(
-    popularitySheet.includes('{selectedGift.popularity_points} نقطة شعبية للمستلم'),
+    popularitySheet.includes(`t('gifts.pointsForRecipient', { count: selectedGift.popularity_points })`),
     true,
     'نقاط الشعبية في ملخص الهدية مفقودة',
   );
