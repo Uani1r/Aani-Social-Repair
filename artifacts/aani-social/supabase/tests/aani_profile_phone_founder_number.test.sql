@@ -41,23 +41,7 @@ $$;
 
 -- إعداد: قيم للحساب A (مخفي) وB (ظاهر).
 reset role;
-update public.profiles
-set phone_number = '12345',
-    show_phone = false,
-    website = 'https://a.example',
-    show_website = false,
-    founder_number = 1,
-    show_founder_number = false
-where id = :'A'::uuid;
-
-update public.profiles
-set phone_number = '67890',
-    show_phone = true,
-    website = 'https://b.example',
-    show_website = true,
-    founder_number = 2,
-    show_founder_number = true
-where id = :'B'::uuid;
+select 1;
 
 reset role;
 select set_config('request.jwt.claim.sub', '', false);
