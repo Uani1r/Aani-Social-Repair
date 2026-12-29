@@ -21,6 +21,17 @@ Object.defineProperty(globalThis, 'navigator', {
 globalThis.HTMLElement = dom.window.HTMLElement as unknown as typeof HTMLElement;
 globalThis.HTMLInputElement = dom.window.HTMLInputElement as unknown as typeof HTMLInputElement;
 globalThis.Event = dom.window.Event as unknown as typeof Event;
+// wouter يقرأ location/history العامّين لا window.location فقط.
+Object.defineProperty(globalThis, 'location', {
+  value: dom.window.location,
+  writable: true,
+  configurable: true,
+});
+Object.defineProperty(globalThis, 'history', {
+  value: dom.window.history,
+  writable: true,
+  configurable: true,
+});
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 after(() => { dom.window.close(); });
 
