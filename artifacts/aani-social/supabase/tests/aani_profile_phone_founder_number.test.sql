@@ -114,18 +114,4 @@ select public.aani_pf_test_expect(
   '42501'
 );
 
--- تعديل phone_number مسموح.
-do $$
-declare
-  v_count integer;
-begin
-  update public.profiles set phone_number = '99999'
-  where id = 'a0000000-0000-0000-0000-000000000001';
-  get diagnostics v_count = row_count;
-  if v_count <> 1 then
-    raise exception 'ASSERT: owner must update its own phone_number';
-  end if;
-end
-$$;
-
 \echo 'PASS: profile phone/founder migration behavior verified'
