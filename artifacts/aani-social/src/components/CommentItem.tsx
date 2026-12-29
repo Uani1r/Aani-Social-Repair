@@ -59,8 +59,9 @@ interface CommentItemProps {
   highlightCommentId?: string | null;
   /** فتح الملف الشخصي لصاحب التعليق (صورته أو اسمه). لا يُمرَّر في العروض المعزولة. */
   onOpenProfile?: (userId: string) => void;
-  /** حالة علاقة المتابعة الحقيقية لصاحب التعليق؛ بلا قيمة لا يُعرض زر المتابعة. */
-  followInfo?: CommentFollowInfo | null;
+  /** خريطة حالات المتابعة لكل أصحاب التعليقات والردود (حسب userId). كل تعليق
+   *  ورد يقرأ حالة صاحبه من comment.user_id ولا يرث حالة التعليق الأب. */
+  commentFollowInfo?: Record<string, CommentFollowInfo>;
 }
 
 type FlatReply = {
@@ -151,8 +152,10 @@ export const CommentItem: React.FC<CommentItemProps> = ({
   storyOwners = new Set<string>(),
   highlightCommentId,
   onOpenProfile,
-  followInfo,
+  commentFollowInfo,
 }) => {
+  // حالة متابعة صاحب هذا التعليق وحده (رئيسياً كان أو رداً) من الخريطة.
+  const followInfo = commentFollowInfo?.[comment.user_id] ?? null;
   const flatReplies = flattenReplies(comment.replies ?? []);
   const shouldShowHighlightedReply = Boolean(highlightCommentId && flatReplies.some(reply => reply.comment.id === highlightCommentId));
   const [showReplies, setShowReplies] = useState(shouldShowHighlightedReply);
@@ -537,7 +540,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                   storyOwners={storyOwners}
                   highlightCommentId={highlightCommentId}
                   onOpenProfile={onOpenProfile}
-                  followInfo={followInfo}
+                  commentFollowInfo={commentFollowInfo}
                 />
               ))}
             </div>

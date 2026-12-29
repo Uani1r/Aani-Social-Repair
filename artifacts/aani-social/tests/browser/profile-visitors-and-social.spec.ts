@@ -108,17 +108,23 @@ test.describe('زر زوار الملف في الملف الشخصي', () => {
   });
 });
 
-async function openSocialHarness(page: Page, view: 'visitors' | 'comments' | 'likes', fixture: unknown, path?: string): Promise<void> {
+async function openSocialHarness(
+  page: Page,
+  view: 'visitors' | 'comments' | 'likes',
+  fixtures: { visitors?: unknown; interactions?: unknown },
+  path?: string,
+): Promise<void> {
   await page.addInitScript((value) => {
-    (window as unknown as { __aaniProfileVisitorsFixture?: unknown }).__aaniProfileVisitorsFixture = value;
-  }, fixture);
+    (window as unknown as { __aaniProfileVisitorsFixture?: unknown }).__aaniProfileVisitorsFixture = value.visitors;
+    (window as unknown as { __aaniInteractionsFixture?: unknown }).__aaniInteractionsFixture = value.interactions;
+  }, fixtures);
   const search = path ? `view=${view}&path=${encodeURIComponent(path)}` : `view=${view}`;
   await page.goto(`/profile-social-test.html?${search}`, { waitUntil: 'domcontentloaded' });
 }
 
 test.describe('شاشة زوار الملف الكاملة', () => {
   test('حالة الخطأ مع إعادة المحاولة، ثم الأحمال بالصفحات بلا تكرار', async ({ page }) => {
-    await openSocialHarness(page, 'visitors', { error: true, rows: [] });
+    await openSocialHarness(page, 'visitors', { visitors: { error: true, rows: [] } });
     await expect(page.getByTestId('profile-visitors-retry')).toBeVisible();
     await page.evaluate((rows) => {
       (window as unknown as { __aaniProfileVisitorsFixture?: unknown }).__aaniProfileVisitorsFixture = {
@@ -134,7 +140,7 @@ test.describe('شاشة زوار الملف الكاملة', () => {
   });
 
   test('حالة عدم وجود زوار', async ({ page }) => {
-    await openSocialHarness(page, 'visitors', { allowed: true, rows: [] });
+    await openSocialHarness(page, 'visitors', { visitors: { allowed: true, rows: [] } });
     await expect(page.getByTestId('profile-visitors-empty')).toBeVisible();
     await expect(page.getByText('لا يوجد زوار للملف بعد.')).toBeVisible();
   });
@@ -160,7 +166,7 @@ test.describe('التعليقات وفتح الملفات الشخصية', () =>
   };
 
   test('الضغط على اسم/صورة صاحب التعليق والرد يفتح الملف الشخصي، وزر المتابعة لا يفتحه', async ({ page }) => {
-    await openSocialHarness(page, 'comments', interactions, '/profile');
+    await openSocialHarness(page, 'comments', { interactions }, '/profile');
     await expect(page.getByText('تعليق رئيسي')).toBeVisible();
     // زر المتابعة بحالة «أتابع» لصاحب التعليق الرئيسي.
     const rootComment = page.locator('#comment-comment-root');
@@ -185,7 +191,7 @@ test.describe('التعليقات وفتح الملفات الشخصية', () =>
   });
 
   test('فتح الملف من صورة صاحب الرد (رد متداخل) يعمل أيضاً', async ({ page }) => {
-    await openSocialHarness(page, 'comments', interactions, '/profile');
+    await openSocialHarness(page, 'comments', { interactions }, '/profile');
     const rootComment = page.locator('#comment-comment-root');
     await rootComment.getByRole('button', { name: 'عرض ردّ واحد' }).click();
     const reply = page.locator('#comment-comment-reply');
@@ -211,7 +217,7 @@ test.describe('قائمة الإعجابات', () => {
   };
 
   test('الصورة/الاسم رابط الملف، والمتابعة مستقلة، والإغلاق يعمل', async ({ page }) => {
-    await openSocialHarness(page, 'likes', interactions, '/profile');
+    await openSocialHarness(page, 'likes', { interactions }, '/profile');
     const sheet = page.getByRole('dialog', { name: 'الإعجابات' });
     await expect(sheet).toBeVisible();
     const first = sheet.locator('li', { hasText: 'معجب أول' });

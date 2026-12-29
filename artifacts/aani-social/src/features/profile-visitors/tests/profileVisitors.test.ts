@@ -115,7 +115,7 @@ test('المسار مسجّل قبل /profile/:userId حتى لا يعترضه �
 
 test('زر زوار الملف في الملف الشخصي يظهر لصاحب الحساب فقط وبعد تحقق خادمي (fail-closed)', () => {
   const entry = PROFILE_SOURCE.indexOf('data-testid="profile-visitors-entry"');
-  const editRow = PROFILE_SOURCE.indexOf("settings.editProfile");
+  const editRow = PROFILE_SOURCE.indexOf('onClick={startProfileEditing}');
   assert.ok(entry > 0, 'زر زوار الملف غير موجود');
   assert.ok(entry < editRow, 'زر زوار الملف يجب أن يكون فوق زر تعديل الملف الشخصي');
   const block = PROFILE_SOURCE.slice(Math.max(0, entry - 600), entry + 400);
@@ -190,20 +190,42 @@ test('التعليقات: فتح الملف الشخصي من الصورة وا�
   assert.match(COMMENT_ITEM_SOURCE, /comment\.user_id !== currentUserId && followInfo/);
   // زر المتابعة لا يفتح الملف: FollowButton يوقف انتشار النقر بنفسه.
   assert.match(readFileSync(new URL('../../../components/FollowButton.tsx', import.meta.url), 'utf8'), /event\.stopPropagation\(\)/);
-  // الردود المتداخلة تستلم الخاصيتين أيضاً.
+  // الردود المتداخلة تستلم خريطة حالات المتابعة كاملة مثل التعليق الرئيسي.
   assert.match(COMMENT_ITEM_SOURCE, /onOpenProfile=\{onOpenProfile\}/);
-  assert.match(COMMENT_ITEM_SOURCE, /followInfo=\{followInfo\}/);
+  assert.match(COMMENT_ITEM_SOURCE, /commentFollowInfo=\{commentFollowInfo\}/);
+  // كل تعليق ورد يقرأ حالة صاحبه بـcomment.user_id، ولا يرث حالة التعليق الأب.
+  assert.match(COMMENT_ITEM_SOURCE, /const followInfo = commentFollowInfo\?\.\[comment\.user_id\] \?\? null;/);
+  assert.equal(/followInfo=\{followInfo\}/.test(COMMENT_ITEM_SOURCE), false, 'الردود لا ترث حالة التعليق الأب');
   // شارة التوثيق ومسافتها لم تتغير.
   assert.match(COMMENT_ITEM_SOURCE, /verified=\{author\?\.is_verified === true\}/);
   assert.match(COMMENT_ITEM_SOURCE, /badgeGapPx=\{IDENTITY_BADGE_GAP_PX\}/);
-  // القائمة تمرّر الخاصيتين إلى كل تعليق.
+  // القائمة تمرّر الخريطة إلى كل تعليق.
   assert.match(COMMENTS_LIST_SOURCE, /onOpenProfile=\{onOpenProfile\}/);
-  assert.match(COMMENTS_LIST_SOURCE, /followInfo=\{commentFollowInfo\?\.\[comment\.user_id\] \?\? null\}/);
+  assert.match(COMMENTS_LIST_SOURCE, /commentFollowInfo=\{commentFollowInfo\}/);
   // الدرج يحمّل العلاقة الحقيقية ويفتح الملف بعد تحرير مدخل الرجوع.
   assert.match(COMMENTS_DRAWER_SOURCE, /releaseOverlayBackForNavigation\(\)/);
   assert.match(COMMENTS_DRAWER_SOURCE, /navigateTo\(`\/profile\/\$\{encodeURIComponent\(userId\)\}`\)/);
   assert.match(COMMENTS_DRAWER_SOURCE, /from\('follow_requests'\)/);
   assert.match(COMMENTS_DRAWER_SOURCE, /setFollowState\(userId,/);
+});
+
+test('اختبار المتصفح يمرّر بيانات التفاعلات إلى __aaniInteractionsFixture والزوار إلى __aaniProfileVisitorsFixture', () => {
+  const APP_CLIENT_SOURCE = readFileSync(new URL('../../../test/appRuntimeClient.ts', import.meta.url), 'utf8');
+  const SPEC_SOURCE = readFileSync(
+    new URL('../../../../tests/browser/profile-visitors-and-social.spec.ts', import.meta.url),
+    'utf8',
+  );
+  // العميل الوهمي يقرأ من البياناتين: التفاعلات (التعليقات/الإعجابات/المتابعة) والزوار.
+  assert.match(APP_CLIENT_SOURCE, /__aaniInteractionsFixture/);
+  assert.match(APP_CLIENT_SOURCE, /__aaniProfileVisitorsFixture/);
+  assert.match(APP_CLIENT_SOURCE, /case 'comments': return interactionsFixture\.comments/);
+  assert.match(APP_CLIENT_SOURCE, /case 'likes': return interactionsFixture\.likes/);
+  assert.match(APP_CLIENT_SOURCE, /case 'follows': return interactionsFixture\.follows/);
+  // الاختبار يزرع البياناتين في window قبل تحميل الصفحة، ولا يصطنع نجاحاً.
+  assert.match(SPEC_SOURCE, /__aaniInteractionsFixture/);
+  assert.match(SPEC_SOURCE, /__aaniProfileVisitorsFixture/);
+  assert.match(SPEC_SOURCE, /page\.addInitScript\(/);
+  assert.equal(/test\.skip|test\.fixme|test\.only/.test(SPEC_SOURCE), false);
 });
 
 test('الإعجابات: الصورة والاسم والمساحة التعريفية رابط واحد، والمتابعة مستقلة، وبلا تكرار', () => {

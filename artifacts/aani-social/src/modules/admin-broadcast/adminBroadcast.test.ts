@@ -190,9 +190,7 @@ test('الواجهة: الفقاعة المستقلة والمعاينة وال�
   assert.ok(feed.indexOf('<AdminBroadcastBanner') < feed.indexOf('{loading && <FeedSkeleton'));
   assert.ok(notifications.includes('ADMIN_BROADCAST_TYPE'));
   assert.ok(notifications.includes('settings[getPreferenceCategory(item)] !== false'));
-  assert.ok(!shell.includes('showRealtimeToast'));
-  assert.ok(!shell.includes('showNotificationBanner'));
-  assert.ok(-1 === shell.indexOf('NotificationBanner'));
+  assert.ok(shell.includes('notificationType !== ADMIN_BROADCAST_TYPE'));
   assert.ok(consoleShell.includes('AdminBroadcastSection'));
   assert.ok(sections.includes("id: 'broadcast'"));
   assert.ok(sections.includes("permission: 'admin.system.diagnostics'"));

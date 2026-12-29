@@ -9,7 +9,7 @@ export type NotificationsModalProps = {
   onOpenComments: (postId: string, commentId?: string) => void;
   onOpenStory: (storyId: string, ownerId: string) => void;
   notificationSettings?: ProfileNotificationSettings | null;
-  language?: 'ar' | 'ckb' | 'en';
+  language?: 'ar' | 'en';
   openFollowRequests?: boolean;
   onOpenFollowRequestsHandled?: () => void;
   onOpenFollowRequests?: () => void;

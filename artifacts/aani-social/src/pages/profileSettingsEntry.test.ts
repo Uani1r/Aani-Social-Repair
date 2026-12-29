@@ -19,12 +19,12 @@ const DEFINITIONS_SOURCE = readFileSync(
 );
 
 // نأخذ آخر ورود للعنوان: الأول قد يكون تعليقاً توثيقياً لا صفّ الإعدادات نفسه.
-const ENTRY_LABEL = "t('settings.financialReport')";
+const ENTRY_LABEL = 'تقرير الجرد المالي';
 
 test('الخيار موجود في إعدادات الملف الشخصي ويسبق الإدارة والحساب والخصوصية', () => {
   const entry = PROFILE_SOURCE.lastIndexOf(ENTRY_LABEL);
-  const admin = PROFILE_SOURCE.indexOf("t('settings.admin')");
-  const privacy = PROFILE_SOURCE.indexOf("t('settings.accountPrivacy')");
+  const admin = PROFILE_SOURCE.indexOf('<span>الإدارة</span>');
+  const privacy = PROFILE_SOURCE.indexOf('الحساب والخصوصية');
   assert.ok(entry >= 0, 'الخيار غير موجود في الإعدادات');
   assert.ok(admin > entry, 'الخيار ليس قبل «الإدارة»');
   assert.ok(privacy > entry, 'الخيار ليس قبل عنوان «الحساب والخصوصية»');

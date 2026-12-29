@@ -23,11 +23,11 @@ test('صفحة 404: خلفية داكنة ونص مقروء', () => {
   assert.equal(source.includes('bg-[#141414]'), true, 'dark card background');
   assert.equal(source.includes('text-[#f5f5f5]'), true, 'light heading text');
   assert.equal(source.includes('text-[#a1a1a6]'), true, 'readable muted text');
-  assert.equal(source.includes('dir={languageDirection(language)}'), true, 'direction follows the active language');
+  assert.equal(source.includes('dir="rtl"'), true, 'right-to-left layout');
 });
 
-test('صفحة 404: رسالة مترجمة وزرّا عودة', () => {
-  assert.equal(source.includes("t('errors.notFoundTitle')"), true, 'translated heading');
+test('صفحة 404: رسالة عربية وزرّا عودة', () => {
+  assert.equal(source.includes('الصفحة غير موجودة'), true, 'Arabic heading');
   assert.equal(source.includes('href="/"'), true, 'home action');
   assert.equal(source.includes('href="/login"'), true, 'sign-in action');
   // لا نص تقني عن الراوتر للزائر.

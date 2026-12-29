@@ -1,7 +1,7 @@
 import type { Profile, ProfileNotificationSettings } from '@/lib/types';
 
 export type AppearancePreference = 'dark' | 'light' | 'system';
-export type LanguagePreference = 'ar' | 'ckb' | 'en';
+export type LanguagePreference = 'ar' | 'en';
 export type MediaQualityPreference = 'hd' | 'data-saving';
 
 export type UserPreferences = {
@@ -29,7 +29,7 @@ function parseAppearance(value: unknown, fallback: AppearancePreference): Appear
 }
 
 function parseLanguage(value: unknown, fallback: LanguagePreference): LanguagePreference {
-  return value === 'en' || value === 'ar' || value === 'ckb' ? value : fallback;
+  return value === 'en' || value === 'ar' ? value : fallback;
 }
 
 function parseMediaQuality(value: unknown, fallback: MediaQualityPreference): MediaQualityPreference {

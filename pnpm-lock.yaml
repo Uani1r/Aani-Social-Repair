@@ -214,15 +214,9 @@ importers:
       '@supabase/supabase-js':
         specifier: ^2.118.0
         version: 2.118.0
-      i18next:
-        specifier: ^27.2.17
-        version: 27.2.17(typescript@5.9.3)
       mediabunny:
         specifier: 1.65.2
         version: 1.65.2
-      react-i18next:
-        specifier: ^18.0.5
-        version: 18.0.5(@types/react@19.3.0)(i18next@27.2.17(typescript@5.9.3))(react@19.1.0)(typescript@5.9.3)
     devDependencies:
       '@hookform/resolvers':
         specifier: ^3.10.0
@@ -2622,9 +2616,6 @@ packages:
     resolution: {integrity: sha512-UikN5yr7xsCDAq87Or5or0PAlD3HJJOKVzM05az588WnpDJ4Ux7a2A53Qi6gofGg2/EtvF/H4hCi/TXfCW4Y6w==}
     engines: {node: ^22.13.0 || >=24.0.0}
 
-  html-parse-stringify@4.0.1:
-    resolution: {integrity: sha512-0zHsZJrK7S3K2aucXWL6ycoYJ/iNtIcFHC/nYQgFklPtrv5LpJctIiSCroWZWeuoXvuyFdzp6KzjJQ+OT5MfFw==}
-
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
     engines: {node: '>= 0.8'}
@@ -2632,15 +2623,6 @@ packages:
   human-signals@8.0.1:
     resolution: {integrity: sha512-eKCa6bwnJhvxj14kZk5NCPc6Hb6BdsU9DZcOnmQKSnO1VKrfV0zCvtttPZUsBvjmNDn8rpcJfpwSYnHBjc95MQ==}
     engines: {node: '>=18.18.0'}
-
-  i18next@27.2.17:
-    resolution: {integrity: sha512-VZAEDI25uGsPVmOAeYk8a29XSGmTrJEP83ajqUNXWO301xSAV7/tWMcobE3nkPnI74dZtyo+f7qBLxHCQJYF1w==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      typescript: ^5 || ^6 || ^7
-    peerDependenciesMeta:
-      typescript:
-        optional: true
 
   iceberg-js@0.8.1:
     resolution: {integrity: sha512-1dhVQZXhcHje7798IVM+xoo/1ZdVfzOMIc8/rgVSijRK38EDqOJoGula9N/8ZI5RD8QTxNQtK/Gozpr+qUqRRA==}
@@ -3149,20 +3131,6 @@ packages:
       react: ^16.8.0 || ^17 || ^18 || ^19
     peerDependenciesMeta:
       '@types/react':
-        optional: true
-
-  react-i18next@18.0.5:
-    resolution: {integrity: sha512-XS4NF9IjE5BbQuRrK5kmcr+p3INDvUhOJZTYnrDx6R36onK61f142x9e3b/OmnAaD8c99n61fKe7guovi8Tjmg==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      '@types/react': '*'
-      i18next: '>= 27.0.1'
-      react: '>= 18.0.0'
-      typescript: ^5 || ^6 || ^7
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
-      typescript:
         optional: true
 
   react-icons@5.7.0:
@@ -5669,8 +5637,6 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  html-parse-stringify@4.0.1: {}
-
   http-errors@2.0.1:
     dependencies:
       depd: 2.0.0
@@ -5680,10 +5646,6 @@ snapshots:
       toidentifier: 1.0.1
 
   human-signals@8.0.1: {}
-
-  i18next@27.2.17(typescript@5.9.3):
-    optionalDependencies:
-      typescript: 5.9.3
 
   iceberg-js@0.8.1: {}
 
@@ -6186,15 +6148,6 @@ snapshots:
       react: 19.1.0
     optionalDependencies:
       '@types/react': 19.3.0
-
-  react-i18next@18.0.5(@types/react@19.3.0)(i18next@27.2.17(typescript@5.9.3))(react@19.1.0)(typescript@5.9.3):
-    dependencies:
-      html-parse-stringify: 4.0.1
-      i18next: 27.2.17(typescript@5.9.3)
-      react: 19.1.0
-    optionalDependencies:
-      '@types/react': 19.3.0
-      typescript: 5.9.3
 
   react-icons@5.7.0(react@19.1.0):
     dependencies:

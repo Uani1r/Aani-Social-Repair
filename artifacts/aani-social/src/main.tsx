@@ -6,13 +6,8 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { registerNativeOAuthListener } from '@/lib/oauthNative';
 import { applyFontSettings, readLocalFontPreference, readLocalFontSize } from '@/lib/fontPreferences';
 import { installSystemBarsThemeSync } from '@/lib/systemBarsSync';
-import { initLanguage } from '@/i18n';
 
 import './index.css';
-
-// اللغة المحفوظة محلياً تُطبَّق على html (lang/dir) وعلى i18next قبل الرسم الأول،
-// فلا تظهر الواجهة باتجاه خاطئ ثم تتبدّل.
-initLanguage();
 
 // الخط وحجم النص المحفوظان محلياً يُطبّقان قبل الرسم الأول (وقبل الجلسة والحساب)،
 // فلا تظهر الواجهة بخط افتراضي ثم تتبدّل: الافتراضي Geeza Pro في :root

@@ -107,7 +107,7 @@ const CommentsList: React.FC<CommentsListProps> = ({
           onBlock={onBlock}
           onToggleRestriction={onToggleRestriction}
           onOpenProfile={onOpenProfile}
-          followInfo={commentFollowInfo?.[comment.user_id] ?? null}
+          commentFollowInfo={commentFollowInfo}
         />
       ))
     ) : null}

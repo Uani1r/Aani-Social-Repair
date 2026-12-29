@@ -34,7 +34,6 @@ import {
 import type { NotificationItem } from '@/lib/appShared';
 import { displayName, formatDate, type Profile, type ProfileNotificationSettings } from '@/lib/types';
 import { ADMIN_BROADCAST_TITLE, ADMIN_BROADCAST_TYPE } from '@/modules/admin-broadcast/adminBroadcast';
-import { languageDirection, t as translate, useTranslation } from '@/i18n';
 
 type NotificationsModalProps = {
   isOpen: boolean;
@@ -43,7 +42,7 @@ type NotificationsModalProps = {
   onOpenComments: (postId: string, commentId?: string) => void;
   onOpenStory: (storyId: string, ownerId: string) => void;
   notificationSettings?: ProfileNotificationSettings | null;
-  language?: 'ar' | 'ckb' | 'en';
+  language?: 'ar' | 'en';
   openFollowRequests?: boolean;
   onOpenFollowRequestsHandled?: () => void;
   onOpenFollowRequests?: () => void;
@@ -185,12 +184,12 @@ const DEFAULT_NOTIFICATION_SETTINGS: ProfileNotificationSettings = {
   stories: true,
 };
 
-const FILTER_TABS: Array<{ id: NotificationFilter; labelKey: string }> = [
-  { id: 'all', labelKey: 'notifications.tabs.all' },
-  { id: 'likes', labelKey: 'notifications.tabs.likes' },
-  { id: 'comments', labelKey: 'notifications.tabs.comments' },
-  { id: 'follows', labelKey: 'notifications.tabs.follows' },
-  { id: 'suggestions', labelKey: 'notifications.tabs.suggestions' },
+const FILTER_TABS: Array<{ id: NotificationFilter; label: string }> = [
+  { id: 'all', label: 'الكل' },
+  { id: 'likes', label: 'الإعجابات' },
+  { id: 'comments', label: 'التعليقات' },
+  { id: 'follows', label: 'المتابعات' },
+  { id: 'suggestions', label: 'الاقتراحات' },
 ];
 
 const storyMetadata = (item: NotificationEntry): Record<string, unknown> | null => (
@@ -231,36 +230,33 @@ const isSuppressedLegacyNotification = (
 
 const notificationAction = (item: NotificationEntry, aggregateCount = 1) => {
   if (item.type === ADMIN_BROADCAST_TYPE) return item.content || '';
-  if (storyMetadataString(item, 'kind') === 'highlight_reply') return translate('notifications.actions.highlightReply');
+  if (storyMetadataString(item, 'kind') === 'highlight_reply') return 'ردّ على أبرز قصصك';
   if (item.type === 'like' && aggregateCount > 1) {
     const target = isStoryNotification(item)
-      ? translate('notifications.targets.story')
-      : item.comment_id ? translate('notifications.targets.comment') : translate('notifications.targets.post');
-    return translate('notifications.actions.aggregateLike', {
-      count: new Intl.NumberFormat('ar-IQ').format(aggregateCount - 1),
-      target,
-    });
+      ? 'قصتك'
+      : item.comment_id ? 'تعليقك' : 'منشورك';
+    return `و ${Intl.NumberFormat('ar-IQ').format(aggregateCount - 1)} آخرين أعجبوا بـ${target}`;
   }
 
   if (isStoryNotification(item)) {
-    if (item.type === 'like') return translate('notifications.actions.storyLike');
-    if (item.type === 'reply') return translate('notifications.actions.storyReply');
-    return item.content || translate('notifications.actions.storyInteraction');
+    if (item.type === 'like') return 'أعجب بقصتك';
+    if (item.type === 'reply') return 'ردّ على قصتك';
+    return item.content || 'تفاعل مع قصتك';
   }
-  if (item.type === 'like') return item.comment_id ? translate('notifications.actions.commentLike') : translate('notifications.actions.postLike');
+  if (item.type === 'like') return item.comment_id ? 'أعجب بتعليقك' : 'أعجب بمنشورك';
 
   const actions: Record<string, string> = {
-    repost: translate('notifications.actions.repost'),
-    comment: translate('notifications.actions.comment'),
-    reply: translate('notifications.actions.reply'),
-    follow: translate('notifications.actions.follow'),
-    mention: translate('notifications.actions.mention'),
-    message: translate('notifications.actions.message'),
-    new_message: translate('notifications.actions.message'),
-    call: item.content || translate('notifications.actions.call'),
-    incoming_call: item.content || translate('notifications.actions.call'),
+    repost: 'أعاد نشر منشورك أو ريلز',
+    comment: 'علّق على منشورك',
+    reply: 'ردّ على تعليقك',
+    follow: 'بدأ بمتابعتك',
+    mention: 'أشار إليك في تعليق',
+    message: 'أرسل لك رسالة',
+    new_message: 'أرسل لك رسالة',
+    call: item.content || 'اتصل بك',
+    incoming_call: item.content || 'اتصل بك',
   };
-  return actions[item.type] || item.content || translate('notifications.actions.generic');
+  return actions[item.type] || item.content || 'أرسل لك إشعاراً جديداً';
 };
 
 const getLikeAggregationKey = (item: NotificationEntry) => {
@@ -374,33 +370,33 @@ const getPreferenceCategory = (item: NotificationEntry): keyof ProfileNotificati
 
 function ActionBadge({ item }: { item: NotificationEntry }) {
   let Icon: LucideIcon = Bell;
-  let label = translate('notifications.badges.notification');
+  let label = 'إشعار';
   let color = '#c98a66';
   let isStory = false;
 
   if (isStoryNotification(item)) {
-    label = translate('notifications.badges.story');
+    label = 'قصة';
     color = '#eccc68';
     isStory = true;
   } else if (item.type === 'like') {
     Icon = Heart;
-    label = translate('notifications.badges.like');
+    label = 'إعجاب';
     color = '#ff4757';
   } else if (item.type === 'comment' || item.type === 'reply') {
     Icon = MessageSquare;
-    label = translate('notifications.badges.comment');
+    label = 'تعليق';
     color = '#70a1ff';
   } else if (item.type === 'repost') {
     Icon = Repeat2;
-    label = translate('notifications.badges.repost');
+    label = 'إعادة نشر';
     color = '#2ed573';
   } else if (['message', 'new_message'].includes(item.type)) {
     Icon = MessageSquare;
-    label = translate('notifications.badges.message');
+    label = 'رسالة';
     color = '#70a1ff';
   } else if (['call', 'incoming_call'].includes(item.type)) {
     Icon = Phone;
-    label = translate('notifications.badges.call');
+    label = 'مكالمة';
     color = '#2ed573';
   }
 
@@ -472,7 +468,6 @@ export default function NotificationsModal({
   onNotificationsRestoreHandled,
   includeLegacyMessageCallNotifications = false,
 }: NotificationsModalProps) {
-  const { t } = useTranslation();
   // التمرير الافتراضي لا يعالج null، فنُطبّع القيمة هنا قبل كل استخدام
   const settings = notificationSettings ?? DEFAULT_NOTIFICATION_SETTINGS;
   // زر الرجوع (الهاتف/المتصفح) يغلق الإشعارات ويعيدك لنفس المكان.
@@ -605,7 +600,7 @@ export default function NotificationsModal({
     const restoring = restoreNotificationsRef.current;
     restoreNotificationsRef.current = false;
     if (!supabaseConfigured) {
-      setError(t('errors.supabaseIncomplete'));
+      setError('إعدادات Supabase غير مكتملة.');
       setItems([]);
       setLoading(false);
       setHasMore(false);
@@ -765,7 +760,7 @@ export default function NotificationsModal({
         notificationHasMoreRef.current = canLoadMore;
         setHasMore(canLoadMore);
       } catch (loadError) {
-        if (active) setError(loadError instanceof Error ? loadError.message : t('notifications.loadFailed'));
+        if (active) setError(loadError instanceof Error ? loadError.message : 'تعذر تحميل الإشعارات.');
       } finally {
         pageRequestInProgress = false;
         if (active) {
@@ -893,7 +888,7 @@ export default function NotificationsModal({
     if (suggestionsLoadingRef.current) return;
     if (!replace && !suggestionsHasMoreRef.current) return;
     if (!supabaseConfigured) {
-      setSuggestionsError(t('errors.supabaseIncomplete'));
+      setSuggestionsError('إعدادات Supabase غير مكتملة.');
       setSuggestionsHasMore(false);
       suggestionsHasMoreRef.current = false;
       return;
@@ -931,7 +926,7 @@ export default function NotificationsModal({
     } catch (loadError) {
       // خطأ طلب قديم لا يلوّث جلسة أحدث.
       if (!isCurrent()) return;
-      setSuggestionsError(loadError instanceof Error ? loadError.message : t('notifications.suggestionsLoadFailed'));
+      setSuggestionsError(loadError instanceof Error ? loadError.message : 'تعذر تحميل الاقتراحات.');
     } finally {
       // لا تُحرَّر علامة التحميل إلا إن كان هذا الطلب ما زال صاحبها؛
       // وإلا فطلب أحدث يعمل الآن ولا يجوز إيقاف حالته.
@@ -1289,7 +1284,7 @@ export default function NotificationsModal({
       .eq('user_id', currentUserId);
     if (updateError) {
       setItems(current => current.map(existing => existing.id === item.id ? { ...existing, is_read: false } : existing));
-      setReadError(t('notifications.markReadFailed'));
+      setReadError('تعذر حفظ حالة الإشعار كمقروء. حاول مرة أخرى.');
     }
   };
 
@@ -1494,7 +1489,7 @@ export default function NotificationsModal({
               void markNotificationRead(item);
               navigateToProfile(item.actor_id || '');
             }}
-            aria-label={t('notifications.goToProfile', { name: actorName })}
+            aria-label={`الانتقال إلى ملف ${actorName}`}
             className="shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
           >
             <NotificationAvatar item={item} />
@@ -1542,7 +1537,7 @@ export default function NotificationsModal({
             )}
             <span className="mt-1 flex items-center justify-between gap-2" style={{ fontFamily: "'Tajawal', sans-serif" }}>
               {item.aggregateCount > 1 ? (
-                <span aria-label={t('notifications.totalInteractions', { count: item.aggregateCount })} className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-[#aaa]">
+                <span aria-label={`إجمالي ${item.aggregateCount} تفاعلات`} className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-[#aaa]">
                   {Intl.NumberFormat('ar-IQ').format(item.aggregateCount)}
                 </span>
               ) : <span />}
@@ -1556,7 +1551,7 @@ export default function NotificationsModal({
   };
 
   return (
-    <div className="aani-notifications-page fixed inset-0 z-[150] overflow-hidden bg-[#0a0a0a] text-[#f4f4f5]" dir={languageDirection(language)}>
+    <div className="aani-notifications-page fixed inset-0 z-[150] overflow-hidden bg-[#0a0a0a] text-[#f4f4f5]" dir={language === 'ar' ? 'rtl' : 'ltr'}>
       <section
         role="dialog"
         aria-modal="true"
@@ -1566,9 +1561,9 @@ export default function NotificationsModal({
         <header className="relative flex min-h-[65px] shrink-0 items-center justify-center border-b border-white/[0.07] px-4" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
           <h1 id="aani-notifications-title" className="flex items-center gap-2 text-[21px] font-bold">
             <Bell size={20} className="text-[#c98d73]" />
-            <span>{t('notifications.title')}</span>
+            <span>الإشعارات</span>
           </h1>
-          <button type="button" onClick={onClose} className="absolute right-4 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-xl text-[#8e8e93] transition hover:bg-white/[0.05] hover:text-white" aria-label={t('notifications.close')}>
+          <button type="button" onClick={onClose} className="absolute right-4 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-xl text-[#8e8e93] transition hover:bg-white/[0.05] hover:text-white" aria-label="إغلاق الإشعارات">
             <X size={22} />
           </button>
         </header>
@@ -1576,7 +1571,7 @@ export default function NotificationsModal({
         {settings.followers !== false && (
           <FollowRequestsSection
             currentUserId={currentUserId}
-            dir={languageDirection(language)}
+            dir={language === 'ar' ? 'rtl' : 'ltr'}
             openInitially={openFollowRequests}
             onOpenInitiallyHandled={onOpenFollowRequestsHandled}
           />
@@ -1584,7 +1579,7 @@ export default function NotificationsModal({
 
         <div
           role="tablist"
-          aria-label={t('notifications.filterAriaLabel')}
+          aria-label="تصفية الإشعارات"
           className="flex shrink-0 flex-nowrap gap-1 border-b border-white/[0.06] px-3 py-2"
         >
           {FILTER_TABS.map(tab => (
@@ -1600,7 +1595,7 @@ export default function NotificationsModal({
               }}
               className={`min-h-9 flex-1 basis-0 min-w-0 whitespace-nowrap rounded-full px-3.5 text-center text-[11px] font-semibold transition sm:text-xs ${activeFilter === tab.id ? 'bg-white/[0.12] text-white' : 'text-[#8e8e93] hover:bg-white/[0.05] hover:text-white'}`}
             >
-              {t(tab.labelKey)}
+              {tab.label}
             </button>
           ))}
         </div>
@@ -1629,18 +1624,18 @@ export default function NotificationsModal({
               )}
               {suggestionsError && (
                 <div role="alert" className="mb-1 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-sm text-rose-200">
-                  <p>{t('notifications.suggestionsLoadError', { error: suggestionsError })}</p>
+                  <p>تعذر تحميل الاقتراحات: {suggestionsError}</p>
                   <button
                     type="button"
                     onClick={() => void loadSuggestionsPage(0, true)}
                     className="mt-2 rounded-full px-4 py-2 text-xs text-[#c98d73] hover:bg-white/[0.05]"
                   >
-                    {t('common.retry')}
+                    إعادة المحاولة
                   </button>
                 </div>
               )}
               {!suggestionsLoading && !suggestionsError && visibleSuggestions.length === 0 && (
-                <p role="status" className="py-10 text-center text-sm text-[#8e8e93]">{t('notifications.suggestionsEmpty')}</p>
+                <p role="status" className="py-10 text-center text-sm text-[#8e8e93]">لا توجد اقتراحات حالياً</p>
               )}
               {visibleSuggestions.map(user => (
                 <UserSuggestionCard
@@ -1654,13 +1649,13 @@ export default function NotificationsModal({
               ))}
               {suggestionsLoadingMore && <ListSkeleton count={2} compact avatarClass="h-9 w-9" className="opacity-70" />}
               {!suggestionsHasMore && !suggestionsError && !suggestionsLoading && visibleSuggestions.length > 0 && (
-                <p role="status" className="py-2 text-center text-[11px] text-[#8e8e93]/80">{t('notifications.suggestionsNoMore')}</p>
+                <p role="status" className="py-2 text-center text-[11px] text-[#8e8e93]/80">لا مزيد من الاقتراحات</p>
               )}
             </>
           ) : (
             <>
               {loading && items.length === 0 && <NotificationsSkeleton count={5} />}
-              {error && <p role="alert" className="mb-1 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-sm text-rose-200">{t('notifications.loadError', { error })}</p>}
+              {error && <p role="alert" className="mb-1 rounded-xl border border-rose-400/20 bg-rose-400/[0.06] p-3 text-sm text-rose-200">تعذر تحميل الإشعارات: {error}</p>}
               {readError && <p role="status" className="mb-1 rounded-xl border border-amber-400/20 bg-amber-400/[0.05] p-3 text-xs text-amber-100">{readError}</p>}
               {!loading && !error && visibleItems.length === 0 && (
                 <EmptyState className="py-10" />
@@ -1668,7 +1663,7 @@ export default function NotificationsModal({
               {visibleItems.map(renderCard)}
               {loadingMore && <NotificationsSkeleton count={2} className="pt-2 opacity-70" />}
               {error && hasMore && (
-                <button type="button" onClick={() => loadMoreRef.current?.()} className="mx-auto rounded-full px-4 py-2 text-xs text-[#c98d73] hover:bg-white/[0.05]">{t('common.retry')}</button>
+                <button type="button" onClick={() => loadMoreRef.current?.()} className="mx-auto rounded-full px-4 py-2 text-xs text-[#c98d73] hover:bg-white/[0.05]">إعادة المحاولة</button>
               )}
               <div ref={sentinelRef} aria-hidden="true" className="h-px shrink-0" />
             </>

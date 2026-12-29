@@ -15,7 +15,6 @@ import type { AdResult, AdsSettings } from '@/lib/ads/types';
 
 import { preloadImage, releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
 import { startReelsViewingSession } from '@/lib/reelsViewingSession';
-import { useTranslation } from '@/i18n';
 
 const savedReelsScrollPositions = new Map<string, number>();
 // نافذة التركيب حول الريل الحالي: شرائح إضافية جاهزة في الاتجاهين حتى لا
@@ -35,7 +34,6 @@ function saveReelsScrollPosition(userId: string, scrollTop: number) {
 }
 
 export default function ReelsPage({ userId, onOpenComments }: { userId: string; onOpenComments: (postId: string) => void }) {
-  const { t } = useTranslation();
   const [location] = useLocation();
   const openReelId = new URLSearchParams(location.split('?')[1] || '').get('openReel');
   const { posts, loading, refresh, error, reelsBatchReplaced } = usePosts('reel', undefined, userId);
@@ -369,7 +367,7 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
         <div role="alert" data-video-test-visible="true" className="status-box flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white">
           <p className="text-sm text-zinc-300">{error}</p>
           <button type="button" onClick={() => void refresh(false, 'initial')} className="rounded-full bg-pink-600 px-4 py-2 text-xs font-semibold text-white">
-            {t('common.retry')}
+            إعادة المحاولة
           </button>
         </div>
       )}
@@ -378,12 +376,12 @@ export default function ReelsPage({ userId, onOpenComments }: { userId: string; 
       )}
       {!loading && !error && openReelPending && (
         <div role="status" className="status-box flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white">
-          <p className="text-sm text-zinc-300">{t('reels.opening')}</p>
+          <p className="text-sm text-zinc-300">جارٍ فتح الريل...</p>
         </div>
       )}
       {!loading && !error && openReelMissing && (
         <div role="alert" data-video-test-visible="true" className="status-box flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-white">
-          <p className="text-sm text-zinc-300">{t('reels.notFound')}</p>
+          <p className="text-sm text-zinc-300">تعذر العثور على الريل المطلوب.</p>
         </div>
       )}
       {!openReelPending && !openReelMissing && sequence.map((item, index) => {

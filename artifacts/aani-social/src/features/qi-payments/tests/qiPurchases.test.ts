@@ -186,10 +186,10 @@ test('إعادة المحاولة تستخدم مفتاح العملية نفس�
 });
 
 test('مدخل الإعدادات وسجل الفواتير والمسار موصولة بالشاشة', () => {
-  assert.equal(PROFILE_SOURCE.includes("t('settings.buyCoins')"), true);
+  assert.equal(PROFILE_SOURCE.includes('شراء العملات والإضافات'), true);
   assert.equal(PROFILE_SOURCE.includes('href="/settings/qi-purchases"'), true);
-  const entry = PROFILE_SOURCE.indexOf("t('settings.buyCoins')");
-  const subscriptions = PROFILE_SOURCE.indexOf("t('settings.manageSubscriptions')");
+  const entry = PROFILE_SOURCE.indexOf('شراء العملات والإضافات');
+  const subscriptions = PROFILE_SOURCE.indexOf('<span>إدارة الاشتراكات</span>');
   assert.ok(entry > 0 && subscriptions > entry, 'المدخل ليس قبل الاشتراكات');
   assert.equal(PROFILE_SOURCE.includes('<QiPurchasesScreen mode="history" embedded />'), true);
   assert.equal(/<Route path="\/settings\/qi-purchases"><QiPurchasesPage \/><\/Route>/.test(APP_SOURCE), true);
