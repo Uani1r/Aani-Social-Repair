@@ -7,6 +7,18 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
   },
+  plugins: {
+    SystemBars: {
+      // Capacitor owns window insets: on new WebView the page receives the real
+      // safe-area values; on older WebView the WebView is padded by Capacitor.
+      insetsHandling: 'native',
+      initialViewportFitValueHint: 'cover',
+      // Light icons on the dark default theme; main.tsx switches this with the theme.
+      style: 'DARK',
+      hidden: false,
+      animation: 'NONE',
+    },
+  },
 };
 
 export default config;

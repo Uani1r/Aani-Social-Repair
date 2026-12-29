@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 27+: أيقونات شريط التنقل فاتحة على الخلفية الداكنة. -->
+    <style name="AppTheme.NoActionBar" parent="AppTheme.NoActionBar.Base">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

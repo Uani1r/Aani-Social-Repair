@@ -409,7 +409,12 @@ Deno.test("captcha verification needs success, hostname and action", async () =>
     success: true, action: LOGIN_CAPTCHA_ACTION,
   }), expectation)), "a missing hostname must be refused");
 
-  for (const errorCodes of [[], ["timeout-or-duplicate"], "invalid", { code: 1 }, null]) {
+  // استجابة Cloudflare الناجحة تحمل error-codes: [] — يجب أن تمر.
+  assert(await verifyTurnstileToken("token", "secret", responder({
+    success: true, hostname: HOSTNAME, action: LOGIN_CAPTCHA_ACTION, "error-codes": [],
+  }), expectation), "an empty error-codes array on success must pass");
+
+  for (const errorCodes of [["timeout-or-duplicate"], ["invalid-input-response"], "invalid", { code: 1 }, null]) {
     assert(!(await verifyTurnstileToken("token", "secret", responder({
       success: true, hostname: HOSTNAME, action: LOGIN_CAPTCHA_ACTION, "error-codes": errorCodes,
     }), expectation)), `error-codes ${JSON.stringify(errorCodes)} must be refused`);

@@ -192,6 +192,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (username rules and admin usernames section)
         run: pnpm --filter @workspace/aani-social run test:username-admin
 
+      # System UI / Edge-to-Edge على Android وiOS: ألوان الأشرطة والأيقونات،
+      # SystemBars في Capacitor، وعدم تكرار معالجة Window Insets.
+      - name: Unit tests @workspace/aani-social (system UI edge-to-edge)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/systemUiEdgeToEdge.test.ts
+
       # عدّاد مشاهدات المنشورات: منطق الوحدة (شروط الظهور 50% لمدة ثانية، منع
       # التكرار، استثناء صاحب المنشور، وعدم زيادة العدد قبل نجاح التسجيل) بلا شبكة.
       - name: Unit tests @workspace/aani-social (post views)
@@ -3733,6 +3738,14 @@ jobs:
 
       - name: Re-apply the new migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280203000000_aani_username_reserved_and_admin_grant.sql
+
+      # اسم الحساب الرسمي ani (20280205000000): استثناء واحد للحساب الرسمي
+      # الموثوق، مع إبقاء قائمة الأسماء المميزة الـ36 والقوائم المحمية كما هي.
+      - name: Apply the official account username (ani) migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280205000000_aani_official_username_ani.sql
+
+      - name: Re-apply the official username migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280205000000_aani_official_username_ani.sql
 
       - name: Assert the protected lists, premium names, admin grant, manual reserve, audit and deletion
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_reserved_admin.test.sql
