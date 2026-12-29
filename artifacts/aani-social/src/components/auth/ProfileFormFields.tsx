@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { useEffect, useState, type CSSProperties } from 'react';
 
 import { PRIVACY_PATH, TERMS_PATH } from '@/lib/onboarding';
