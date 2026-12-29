@@ -481,6 +481,45 @@ begin
 end
 $$;
 
+-- ——— 7) الحالة الفعّالة للتعطيل: التعطيل القائم يتقدّم على المنتهي الأحدث ———
+-- يثبت أن الدالة المستعادة تُقيّم التعطيل بالوقت وترتيب الأولوية، وأنها ليست
+-- قابلة للتنفيذ من العميل (PUBLIC/anon/authenticated).
+do $$
+declare
+  v_state text;
+begin
+  if has_function_privilege('anon', 'public.aani_admin_effective_suspension_state(uuid)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'public.aani_admin_effective_suspension_state(uuid)', 'EXECUTE') then
+    raise exception 'ASSERT: clients must NOT execute aani_admin_effective_suspension_state';
+  end if;
+  if exists (
+    select 1
+    from pg_proc as proc,
+         lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) as acl
+    where proc.oid = to_regprocedure('public.aani_admin_effective_suspension_state(uuid)')
+      and acl.grantee = 0
+      and acl.privilege_type = 'EXECUTE'
+  ) then
+    raise exception 'ASSERT: PUBLIC still holds EXECUTE on aani_admin_effective_suspension_state';
+  end if;
+
+  -- سجل فعّال أقدم + سجل منتهٍ أحدث: الفعّال هو المعتمد.
+  insert into public.aani_admin_suspensions (user_id, admin_id, state, start_at, end_at, reason)
+  values
+    ('a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002',
+     'active', now() - interval '2 days', null, 'تعطيل فعّال أقدم'),
+    ('a0000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000002',
+     'active', now() - interval '1 day', now() - interval '1 hour', 'تعطيل منتهٍ أحدث');
+
+  v_state := public.aani_admin_effective_suspension_state(
+    'a0000000-0000-0000-0000-000000000004'
+  );
+  if v_state <> 'active' then
+    raise exception 'ASSERT: an effective suspension must win over a newer expired row, got %', v_state;
+  end if;
+end
+$$;
+
 rollback;
 
 \echo 'admin delete + verified identities SQL proof: all assertions passed'
