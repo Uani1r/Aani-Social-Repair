@@ -40,6 +40,14 @@ Object.defineProperty(globalThis, 'history', {
   writable: true,
   configurable: true,
 });
+// wouter يستمع إلى popstate عبر addEventListener العام بدل window.addEventListener.
+for (const name of ['addEventListener', 'removeEventListener'] as const) {
+  Object.defineProperty(globalThis, name, {
+    value: dom.window[name].bind(dom.window),
+    writable: true,
+    configurable: true,
+  });
+}
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 after(() => { dom.window.close(); });
 
@@ -124,6 +132,8 @@ function mountPage(options: MountOptions = {}) {
     else element.value = value;
     act(() => {
       element.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      // React قد يعتمد حدث change بدل input هنا، فيُرسلان معاً كما يفعل المتصفح.
+      element.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     });
   };
   const submit = () => {
