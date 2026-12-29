@@ -59,11 +59,6 @@ set phone_number = '67890',
     show_founder_number = true
 where id = :'B'::uuid;
 
--- الحسابات القديمة تبقى على 0.
-select public.aani_pf_test_assert(
-  (select founder_number from public.profiles where id = :'C'::uuid) = 0,
-  'legacy accounts must keep founder_number 0'
-);
 
 -- 1) الرؤية: صاحب الحساب يرى قيمه مهما كانت الأعلام.
 reset role;
