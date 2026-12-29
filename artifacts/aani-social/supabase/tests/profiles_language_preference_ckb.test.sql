@@ -1,4 +1,4 @@
--- اختبار ترحيل 20280206000000_profiles_language_preference_ckb.sql
+-- اختبار ترحيل 20280206000100_profiles_language_preference_ckb.sql
 -- يثبت: ar وckb وen مقبولة، الافتراضي ar، القيم غير المسموحة مرفوضة،
 -- وبقية التفضيلات لا تتغير.
 

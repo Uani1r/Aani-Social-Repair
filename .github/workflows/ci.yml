@@ -3766,7 +3766,7 @@ jobs:
       - name: Lock-order concurrency for claim, REST, grant, rename and account deletion
         run: bash artifacts/aani-social/supabase/tests/username_lock_order_concurrency.sh
 
-  # قيد profiles.language_preference (20280206000000): يقبل ar وckb وen فقط،
+  # قيد profiles.language_preference (20280206000100): يقبل ar وckb وen فقط،
   # الافتراضي ar، وبقية التفضيلات لا تتغير. الترحيل يُكتشف ويُطبَّق مرتين
   # (idempotency) على PostgreSQL مؤقت، ولا يمسّ الإنتاج.
   language-preference-ckb-sql:
@@ -3810,10 +3810,10 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/profiles_language_preference_schema.sql
 
       - name: Apply the language preference ckb migration
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000000_profiles_language_preference_ckb.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000100_profiles_language_preference_ckb.sql
 
       - name: Re-apply the language preference ckb migration (idempotency)
-        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000000_profiles_language_preference_ckb.sql
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000100_profiles_language_preference_ckb.sql
 
       - name: Assert ar/ckb/en, default ar and unchanged other preferences
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/profiles_language_preference_ckb.test.sql
