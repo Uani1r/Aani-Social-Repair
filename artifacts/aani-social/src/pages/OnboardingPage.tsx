@@ -1,18 +1,24 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { useLocation } from 'wouter';
 
 import { ProfileFormFields } from '@/components/auth/ProfileFormFields';
+import { MIN_PASSWORD_LENGTH } from '@/lib/accountAuth';
 import { AUTH_GATE_MESSAGES } from '@/lib/authGate';
 import { looksLikePlaceholderUsername } from '@/lib/onboarding';
 import {
+  completeOnboardingWithPassword,
+  type OnboardingPasswordFlowDeps,
+} from '@/lib/onboardingPassword';
+import {
   EMPTY_PROFILE_DRAFT,
-  PROFILE_COMPLETION_MESSAGES,
   completeOnboarding,
   validateProfileDraft,
   type ProfileDraft,
 } from '@/lib/profileCompletion';
 import { checkUsernameAvailability, type UsernameAvailability } from '@/lib/usernameAvailability';
 import { validateUsername } from '@/lib/usernameRules';
+import { supabase } from '@/lib/supabase';
 import type { Profile } from '@/lib/types';
 
 /**
@@ -22,9 +28,11 @@ import type { Profile } from '@/lib/types';
  * إكمال. الحقول: الاسم الكامل (معبأ من Google وقابل للتعديل)، اسم المستخدم
  * (بقواعد 1–32 مع تحقق توفر), تاريخ الميلاد، الجنس باختيار صريح، والموافقة.
  *
- * لا بريد ولا كلمة مرور: حساب Google لا يحتاجها. والحفظ يمر بدالة ذرية واحدة
- * تحفظ الموافقة ووقتها و`onboarding_completed_at`، فلا يستطيع العميل تجاوز
- * اسم محجوز أو ممنوع.
+ * لا بريد هنا، لكن كلمة مرور الحساب تُعيَّن من هذه الشاشة عبر Supabase Auth
+ * نفسها لتعمل لاحقاً في الدخول الاحتياطي باسم المستخدم، ولا تُخزَّن في أي
+ * جدول ولا تدخل في بيانات الملف. الحفظ يمر بدالة ذرية واحدة تحفظ الموافقة
+ * ووقتها و`onboarding_completed_at`، فلا يستطيع العميل تجاوز اسم محجوز أو
+ * ممنوع.
  *
  * بعد الحفظ يُعاد تحميل الملف من Supabase (يمر به onCompleted)، ولا يُنقل
  * المستخدم إلى /feed إلا بعد نجاح التحقق.
@@ -40,6 +48,8 @@ export type OnboardingPageProps = {
   /** يعيد تحميل الملف من قاعدة البيانات ويُبلغ عن اكتماله. */
   onCompleted: () => Promise<{ ok: boolean; message?: string }>;
   onSignOut: () => void;
+  /** حقن للاختبار: القيم الافتراضية تستخدم Supabase Auth والدالة الفعلية. */
+  flowDeps?: Partial<Pick<OnboardingPasswordFlowDeps, 'getUser' | 'updateUser' | 'completeOnboarding'>>;
 };
 
 function buildInitialDraft(
@@ -72,14 +82,31 @@ export function OnboardingPage({
   suggestedUsername,
   onCompleted,
   onSignOut,
+  flowDeps,
 }: OnboardingPageProps) {
   const [, setLocation] = useLocation();
   const [draft, setDraft] = useState<ProfileDraft>(() =>
     buildInitialDraft(profile, userId, providerFullName, suggestedUsername));
   const [availability, setAvailability] = useState<UsernameAvailability | null>(null);
   const [checking, setChecking] = useState(false);
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  // نجح تعيين كلمة المرور: أُفرغت من الحالة، وإعادة المحاولة تكمل الملف فقط.
+  const [passwordSet, setPasswordSet] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // قفل متزامن يمنع الإرسال المكرر قبل إعادة التصيير.
+  const submitInFlightRef = useRef(false);
+
+  // مغادرة الشاشة أو تبدّل الحساب يمسح كلمة المرور من الحالة.
+  useEffect(() => {
+    setPassword('');
+    setPasswordSet(false);
+  }, [userId]);
+  useEffect(() => () => {
+    setPassword('');
+    setPasswordSet(false);
+  }, []);
 
   // تحقق التوفر بعد توقف الكتابة: لا طلب لكل محرف، ولا قرار إتاحة من الواجهة.
   useEffect(() => {
@@ -127,7 +154,7 @@ export function OnboardingPage({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || submitInFlightRef.current) return;
     setError('');
 
     const validation = validateProfileDraft(draft);
@@ -142,22 +169,33 @@ export function OnboardingPage({
       return;
     }
 
+    submitInFlightRef.current = true;
     setBusy(true);
     try {
-      const outcome = await completeOnboarding(draft);
+      const outcome = await completeOnboardingWithPassword(
+        { draft, password, userId, skipPassword: passwordSet },
+        {
+          getUser: flowDeps?.getUser ?? (() => supabase.auth.getUser()),
+          updateUser: flowDeps?.updateUser
+            ?? (nextPassword => supabase.auth.updateUser({ password: nextPassword })),
+          completeOnboarding: flowDeps?.completeOnboarding ?? completeOnboarding,
+          verify: onCompleted,
+        },
+      );
+
+      if (outcome.passwordUpdated) {
+        setPassword('');
+        setPasswordSet(true);
+      }
       if (!outcome.ok) {
         setError(outcome.message);
         return;
       }
 
-      const verification = await onCompleted();
-      if (!verification.ok) {
-        setError(verification.message || PROFILE_COMPLETION_MESSAGES.verifyFailed);
-        return;
-      }
-
+      setPassword('');
       setLocation('/feed');
     } finally {
+      submitInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -172,9 +210,6 @@ export function OnboardingPage({
           <div style={styles.heroText}>
             <span style={styles.badge}>خطوة أخيرة</span>
             <h1 style={styles.title}>أكمل ملفك</h1>
-            <p style={styles.subtitle}>
-              دخولك عبر Google تم. نكمل الآن اسمك واسم المستخدم وتاريخ ميلادك — بلا بريد ولا كلمة مرور.
-            </p>
           </div>
         </div>
 
@@ -197,6 +232,40 @@ export function OnboardingPage({
               disabled={busy}
               usernameNotice={usernameNotice}
               usernameNoticeTone={usernameNoticeTone}
+              showUsernamePrefix={false}
+              showUsernameHint={false}
+              afterUsername={(
+                <div style={styles.formGroup}>
+                  <label style={styles.label} htmlFor="auth-password">كلمة المرور</label>
+                  <div style={styles.passwordWrap}>
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required={!passwordSet}
+                      minLength={MIN_PASSWORD_LENGTH}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={event => {
+                        setError('');
+                        setPassword(event.target.value);
+                      }}
+                      style={styles.passwordInput}
+                      disabled={busy || passwordSet}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(previous => !previous)}
+                      style={styles.passwordToggle}
+                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      disabled={busy || passwordSet}
+                    >
+                      {showPassword
+                        ? <EyeOff size={18} aria-hidden="true" />
+                        : <Eye size={18} aria-hidden="true" />}
+                    </button>
+                  </div>
+                </div>
+              )}
             />
 
             <button
@@ -208,9 +277,16 @@ export function OnboardingPage({
             </button>
           </form>
 
-          <p style={styles.hint}>{AUTH_GATE_MESSAGES.loading}</p>
-
-          <button type="button" style={styles.signOut} onClick={onSignOut} disabled={busy}>
+          <button
+            type="button"
+            style={styles.signOut}
+            onClick={() => {
+              setPassword('');
+              setPasswordSet(false);
+              onSignOut();
+            }}
+            disabled={busy}
+          >
             {AUTH_GATE_MESSAGES.signOut}
           </button>
         </main>
@@ -258,7 +334,6 @@ const styles: Record<string, CSSProperties> = {
   heroText: { position: 'relative', zIndex: 2 },
   badge: { display: 'block', color: '#ffffff', fontSize: '16px', fontWeight: 700, marginBottom: '14px' },
   title: { margin: 0, color: '#ffffff', fontSize: '32px', fontWeight: 800, lineHeight: 1.3 },
-  subtitle: { margin: '12px 0 0', color: '#a2b7ae', fontSize: '14px', fontWeight: 500, lineHeight: 1.9 },
   formSection: {
     padding: '20px 28px 40px',
     marginTop: 'auto',
@@ -267,6 +342,42 @@ const styles: Record<string, CSSProperties> = {
     gap: '12px',
   },
   form: { display: 'flex', flexDirection: 'column', gap: '4px' },
+  formGroup: { marginBottom: '18px' },
+  label: {
+    display: 'block',
+    fontSize: '14px',
+    fontWeight: 700,
+    color: '#243b35',
+    marginBottom: '8px',
+  },
+  passwordWrap: { position: 'relative', width: '100%' },
+  passwordInput: {
+    width: '100%',
+    padding: '16px',
+    paddingInlineEnd: '48px',
+    border: '1px solid #d8dfdb',
+    borderRadius: '12px',
+    backgroundColor: '#ffffff',
+    fontSize: '14px',
+    color: '#243b35',
+    outline: 'none',
+    boxSizing: 'border-box',
+    fontFamily: "'Tajawal', sans-serif",
+  },
+  passwordToggle: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    insetInlineEnd: 0,
+    width: '46px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    border: 'none',
+    backgroundColor: 'transparent',
+    color: '#65716c',
+    cursor: 'pointer',
+  },
   submit: {
     width: '100%',
     marginTop: '8px',
@@ -301,12 +412,6 @@ const styles: Record<string, CSSProperties> = {
     color: '#2c4a7c',
     fontSize: '13px',
     lineHeight: 1.7,
-  },
-  hint: {
-    margin: 0,
-    textAlign: 'center',
-    fontSize: '12px',
-    color: '#65716c',
   },
   signOut: {
     width: '100%',
