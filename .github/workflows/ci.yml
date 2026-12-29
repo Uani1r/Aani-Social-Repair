@@ -494,7 +494,8 @@ jobs:
           set +e
           pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts ./src/lib/onboardingPassword.test.ts ./src/lib/onboardingPage.test.ts > /tmp/onb.log 2>&1
           status=$?
-          awk '/^not ok /{p=16} p>0{print; p--}' /tmp/onb.log | head -60
+          awk '/^not ok /{print "::error::" $0; e=0} /^  error: /{e=1; print "::error::" $0; next} e>0 && NF>0 && e<=4 {print "::error::" $0; e++}' /tmp/onb.log > /tmp/onb.fail
+          head -70 /tmp/onb.fail
           exit $status
 
       # جلسة التطبيق: الشارة المقروءة تُحفظ في حالة الملف بعد الدمج مع الحقول
