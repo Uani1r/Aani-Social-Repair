@@ -3,6 +3,7 @@ name: CI
 # Runs typecheck and build for the two runnable artifacts on every pull request
 # into main, and on every push to main itself.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -92,6 +93,14 @@ jobs:
           npx cap sync android
           test -f android/app/src/main/assets/public/index.html
 
+      # اختبارات JVM المحلية: تحقق JWT الصارم وsubject المطابق لجلسة Android الأصلية.
+      - name: Android JVM unit tests (strict JWT session validation)
+        working-directory: artifacts/aani-social/android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
       # التجميع نفسه: يترجم ملفات Java ويُدمج البيان في ناتج debug بلا توقيع.
       - name: Assemble the Android debug build
         working-directory: artifacts/aani-social/android
@@ -126,6 +135,20 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk \
             "${MANIFEST:-}"
 
+  # اختبارات منطق جلسة iOS الفعلية مع طبقة Keychain محاكية لأخطاء Security
+  # Framework. لا تستخدم جهازاً ولا أسراراً؛ تشغّل المصدر نفسه الداخل في Xcode.
+  ios-keychain-session-tests:
+    name: iOS Keychain session unit tests
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Swift tests for NativeAuthSession
+        run: swift test --package-path artifacts/aani-social/ios
+
   typecheck-and-build:
     name: Typecheck and build
     runs-on: ubuntu-latest
@@ -159,6 +182,10 @@ jobs:
 
       - name: Typecheck @workspace/aani-social
         run: pnpm --filter @workspace/aani-social run typecheck
+
+      # اختبارات المكالمات وتسليم الرسائل (جلسات، تدفق الحفظ/القبول، ICE، مسار الصوت).
+      - name: Unit tests @workspace/aani-social (call sessions, ICE and audio route)
+        run: pnpm --filter @workspace/aani-social run test:call-delivery
 
       # عدّاد مشاهدات المنشورات: منطق الوحدة (شروط الظهور 50% لمدة ثانية، منع
       # التكرار، استثناء صاحب المنشور، وعدم زيادة العدد قبل نجاح التسجيل) بلا شبكة.
@@ -2865,7 +2892,7 @@ jobs:
 
       - name: Deno tests (multi-device delivery, retry, revocation, payload, logs)
         working-directory: artifacts/aani-social/supabase/functions
-        run: deno test --allow-read tests/push-outbox.test.ts tests/fcm-project.test.ts tests/push-sw-dedupe.test.ts
+        run: deno test --allow-read tests/push-outbox.test.ts tests/fcm-project.test.ts tests/push-sw-dedupe.test.ts tests/push-delivery-proof.test.ts tests/apns-push.test.ts
 
 
   # Applies the account settings migration (sessions reader, is_deactivated
@@ -3213,6 +3240,59 @@ jobs:
 
       - name: Assert again after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/message_conversation_settings_realtime.test.sql
+
+  # SQL/RLS proof for message delivery proof and call sessions / ICE candidates.
+  call-delivery-sql:
+    name: Call sessions and delivery SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_call_delivery_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_call_delivery_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the minimal schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/call_sessions_delivery_schema.sql
+
+      - name: Apply the delivery proof and call sessions migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000001_message_delivery_proof_and_call_sessions.sql
+
+      - name: Assert delivery, calls, ICE and RLS as three different users
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/call_sessions_delivery.test.sql
+
+      - name: Re-apply the migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000001_message_delivery_proof_and_call_sessions.sql
+
+      - name: Re-run the assertions after the second apply
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/call_sessions_delivery.test.sql
 
   # تأسيس نظام الإشعارات: device_tokens (أجهزة متعددة + تدوير/إلغاء) و
   # notification_outbox (dedupe + حجز عاملين + إعادة محاولة)، وتسجيل أحداث Push

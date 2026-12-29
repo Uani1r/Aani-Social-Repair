@@ -39,7 +39,13 @@ dependencies {
     // SettingsClient وLocationSettingsRequest وResolvableApiException لنافذة
     // تفعيل خدمة الموقع النظامية على Android.
     implementation "com.google.android.gms:play-services-location:$playServicesLocationVersion"
+    // خدمة استقبال FCM الأصلية (AaniMessagingService) ترث FirebaseMessagingService،
+    // وتبعية الإضافة implementation لا تظهر في compile classpath للتطبيق.
+    implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
+    implementation "androidx.core:core:$androidxCoreVersion"
     testImplementation "junit:junit:$junitVersion"
+    // JSONObject حقيقي في اختبارات JVM المحلية لتحقق JWT (لا يعتمد على android.jar الوهمي).
+    testImplementation "org.json:json:20240303"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
