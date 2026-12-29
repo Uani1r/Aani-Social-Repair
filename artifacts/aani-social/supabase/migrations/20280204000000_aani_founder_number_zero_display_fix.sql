@@ -1,15 +1,12 @@
 -- =====================================================================
 -- إصلاح عرض الصفر في aani_public_profile (20280204000000)
 -- =====================================================================
--- إصلاح مطبق بالفعل على قاعدة الإنتاج: aani_public_profile يُرجع 0 (وليس
--- NULL) عندما يكون founder_number = 0 والظهور مفعّلاً (أو للحساب نفسه).
--- هذا الملف يطابق تعريف الدالة المطبق فعلياً؛ لا تُعد تطبيقه على الإنتاج.
+-- إصلاح عرض founder_number = 0 عندما يكون الإظهار مسموحاً.
+-- بنية الإرجاع مطابقة تماماً للدالة المنشأة في الترحيل السابق.
+-- نستخدم CREATE OR REPLACE ولا نحذف الدالة أو نغيّر هويتها.
+-- هذا الترحيل مطبق بالفعل على قاعدة الإنتاج؛ لا تعِد تطبيقه هناك.
 -- =====================================================================
-
--- تغيير بنية الإرجاع (نفس الأعمدة) — إعادة إنشاء للتأكد من تطابق التعريف.
-drop function if exists public.aani_public_profile(uuid);
-
-create function public.aani_public_profile(p_user_id uuid)
+create or replace function public.aani_public_profile(p_user_id uuid)
 returns table (
   id uuid,
   username text,
@@ -54,14 +51,13 @@ begin
       return;
     end if;
   end if;
-  -- الحفاظ على حجب الحظر المضاف في 20280202000000: المحظور لا يُرى إلا لنفسه.
+  -- الحفاظ على حجب الحظر: المحظور لا يُرى إلا لنفسه.
   if to_regprocedure('public.aani_profile_blocked_for_viewer(uuid)') is not null then
     if p_user_id is distinct from auth.uid()
        and public.aani_profile_blocked_for_viewer(p_user_id) then
       return;
     end if;
   end if;
-
   return query
   select
     profile.id,
@@ -74,15 +70,18 @@ begin
     profile.cover_position_y,
     profile.bio,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_job, false) then profile.job
+      when profile.id = auth.uid() or coalesce(profile.show_job, false)
+        then profile.job
       else null
     end as job,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_website, true) then profile.website
+      when profile.id = auth.uid() or coalesce(profile.show_website, true)
+        then profile.website
       else null
     end as website,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_phone, false) then profile.phone_number
+      when profile.id = auth.uid() or coalesce(profile.show_phone, false)
+        then profile.phone_number
       else null
     end as phone_number,
     profile.gender,
@@ -95,20 +94,23 @@ begin
     profile.show_website,
     profile.show_founder_number,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_city, true) then profile.city
+      when profile.id = auth.uid() or coalesce(profile.show_city, true)
+        then profile.city
       else null
     end as city,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_city, true) then profile.location
+      when profile.id = auth.uid() or coalesce(profile.show_city, true)
+        then profile.location
       else null
     end as location,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_birth_date, false) then profile.birth_date
+      when profile.id = auth.uid() or coalesce(profile.show_birth_date, false)
+        then profile.birth_date
       else null
     end as birth_date,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_founder_number, true) then
-        profile.founder_number
+      when profile.id = auth.uid() or coalesce(profile.show_founder_number, true)
+        then profile.founder_number
       else null
     end as founder_number,
     profile.created_at,
@@ -121,8 +123,6 @@ begin
     );
 end;
 $$;
-
 revoke all on function public.aani_public_profile(uuid) from public, anon;
 grant execute on function public.aani_public_profile(uuid) to authenticated;
-
 notify pgrst, 'reload schema';

@@ -8,10 +8,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
 import { adminFounderNumbersSetEnabled, adminFounderNumbersState } from '../../services/rpc';
 import {
-  ConsoleButton,
   LoadingLine,
   Notice,
   ResultLine,
