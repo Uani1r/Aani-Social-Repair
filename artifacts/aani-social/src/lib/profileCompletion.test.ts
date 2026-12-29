@@ -12,6 +12,7 @@ import {
   ProfileFormFields,
   buildBirthDate,
   parseBirthDateParts,
+  type ProfileFormFieldsProps,
 } from '../components/auth/ProfileFormFields';
 import { ONBOARDING_TERMS_VERSION } from './onboarding';
 import {
@@ -21,7 +22,7 @@ import {
   validateProfileDraft,
   type ProfileDraft,
 } from './profileCompletion';
-import { USERNAME_MESSAGES } from './usernameRules';
+import { USERNAME_HINT, USERNAME_MESSAGES } from './usernameRules';
 
 /**
  * نموذج إكمال التسجيل: نفس التحقق للتسجيل بالبريد ولمستخدم Google.
@@ -205,7 +206,10 @@ test('أخطاء الخادم تُترجم: مأخوذ، محجوز، ممنوع
  * YYYY-MM-DD والتحقق التقويمي يبقى في validateProfileDraft.
  */
 
-function renderFields(draft: Partial<ProfileDraft> = {}): string {
+function renderFields(
+  draft: Partial<ProfileDraft> = {},
+  props: Partial<ProfileFormFieldsProps> = {},
+): string {
   return renderToStaticMarkup(createElement(ProfileFormFields, {
     draft: {
       fullName: '',
@@ -216,6 +220,7 @@ function renderFields(draft: Partial<ProfileDraft> = {}): string {
       ...draft,
     },
     onChange: () => {},
+    ...props,
   }));
 }
 
@@ -537,4 +542,51 @@ test('سلوك معطّل: disabled يمنع تغيير التاريخ والج�
   } finally {
     view.unmount();
   }
+});
+
+test('السلوك الافتراضي لحقل اسم المستخدم يحتفظ بعلامة @ والشرح (تسجيل البريد)', () => {
+  const markup = renderFields();
+  assert.match(markup, /<span[^>]*aria-hidden="true"[^>]*>@<\/span>/);
+  assert.match(markup, new RegExp(`id="auth-username-hint"[^>]*>${USERNAME_HINT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<`));
+  assert.match(markup, /id="auth-username"[^>]*aria-describedby="auth-username-hint"/);
+});
+
+test('إخفاء @ والشرح عبر الخصائص الاختيارية يُبقي الحقل ورسالة الحالة', () => {
+  const markup = renderFields(
+    { username: 'a' },
+    { showUsernamePrefix: false, showUsernameHint: false, usernameNotice: 'اسم المستخدم متاح.', usernameNoticeTone: 'ok' },
+  );
+  assert.equal(markup.includes('>@</span>'), false, 'the @ prefix is hidden');
+  assert.equal(markup.includes('id="auth-username-hint"'), false, 'the static hint is hidden');
+  assert.equal(markup.includes(USERNAME_HINT), false, 'the hint text is not rendered');
+  assert.equal(markup.includes('aria-describedby="auth-username-hint"'), false, 'no dangling aria-describedby');
+  assert.match(markup, /id="auth-username"/, 'the username input remains');
+  assert.match(markup, /value="a"/, 'the username value is unchanged');
+  assert.match(markup, /role="status"[^>]*>اسم المستخدم متاح\.</, 'the dynamic notice remains');
+});
+
+test('afterUsername يُدرج المحتوى مباشرة بعد اسم المستخدم وقبل تاريخ الميلاد دون كسر بقية الحقول', () => {
+  const markup = renderFields({}, {
+    afterUsername: createElement('div', { id: 'after-username' }, 'محتوى بعد اسم المستخدم'),
+  });
+  const usernameIndex = markup.indexOf('id="auth-username"');
+  const afterIndex = markup.indexOf('id="after-username"');
+  const birthDateIndex = markup.indexOf('id="auth-birth-day"');
+  const genderIndex = markup.indexOf('id="auth-gender"');
+  const termsIndex = markup.indexOf('id="auth-terms"');
+  assert.ok(usernameIndex >= 0 && afterIndex > usernameIndex, 'inserted after the username input');
+  assert.ok(birthDateIndex > afterIndex, 'inserted before the birth date fields');
+  assert.ok(genderIndex > birthDateIndex, 'gender still follows birth date');
+  assert.ok(termsIndex > genderIndex, 'the consent checkbox still renders last');
+  assert.equal(markup.includes('id="after-username"'), true);
+});
+
+test('شاشة إكمال Google تستخدم خصائص الإخفاء والمنفذ بعد اسم المستخدم', () => {
+  const srcDir = join(fileURLToPath(new URL('.', import.meta.url)), '..');
+  const onboardingPage = readFileSync(join(srcDir, 'pages', 'OnboardingPage.tsx'), 'utf8');
+  assert.match(onboardingPage, /showUsernamePrefix=\{false\}/);
+  assert.match(onboardingPage, /showUsernameHint=\{false\}/);
+  assert.match(onboardingPage, /afterUsername=\{/);
+  const authPage = readFileSync(join(srcDir, 'pages', 'AuthPage.tsx'), 'utf8');
+  assert.equal(/showUsernamePrefix|showUsernameHint|afterUsername/.test(authPage), false);
 });

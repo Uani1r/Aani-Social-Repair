@@ -36,8 +36,10 @@ import ProblemReportsSection from './ProblemReportsSection';
 import RolesSection from './RolesSection';
 import AuditSection from './AuditSection';
 import DiagnosticsSection from './DiagnosticsSection';
+import FounderNumbersSection from './FounderNumbersSection';
 import AdsSection from './AdsSection';
 import SoundLibrarySection from './SoundLibrarySection';
+import UsernamesSection from './UsernamesSection';
 import HideFollowListsSection from './HideFollowListsSection';
 import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
@@ -62,6 +64,8 @@ function countForSection(id: ConsoleSectionId, counts: ConsoleCounts | null): nu
       return counts.audit;
     case 'diagnostics':
       return counts.devices;
+    case 'founder-numbers':
+      return null;
     case 'problem-reports':
       // لا عدّاد لبلاغات المشاكل في RPC الأعداد؛ لا يُخترع رقم.
       return null;
@@ -90,6 +94,8 @@ function countLabel(id: ConsoleSectionId): string {
       return 'سجلات التدقيق';
     case 'diagnostics':
       return 'أجهزة نشطة';
+    case 'founder-numbers':
+      return 'لا عدّاد';
     case 'problem-reports':
       return 'لا عدّاد';
     case 'broadcast':
@@ -226,10 +232,12 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'roles' ? <RolesSection /> : null}
               {openId === 'audit' ? <AuditSection panel={panel} /> : null}
               {openId === 'diagnostics' ? <DiagnosticsSection /> : null}
+              {openId === 'founder-numbers' ? <FounderNumbersSection /> : null}
               {openId === 'problem-reports' ? <ProblemReportsSection panel={panel} /> : null}
               {openId === 'ads' ? <AdsSection /> : null}
               {openId === 'broadcast' ? <AdminBroadcastSection /> : null}
               {openId === 'sounds' ? <SoundLibrarySection panel={panel} /> : null}
+              {openId === 'usernames' ? <UsernamesSection /> : null}
               {openId === 'hide-follow-lists' ? <HideFollowListsSection /> : null}
             </>
           ) : (

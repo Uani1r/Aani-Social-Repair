@@ -187,6 +187,16 @@ jobs:
       - name: Unit tests @workspace/aani-social (call sessions, ICE and audio route)
         run: pnpm --filter @workspace/aani-social run test:call-delivery
 
+      # إدارة أسماء المستخدمين: القواعد والرسالة الموحدة، حارس السجل، لوحة
+      # «اليوزرات» (القسم والترتيب ومحلّلات RPC)، وعدم وجود القوائم المحمية في العميل.
+      - name: Unit tests @workspace/aani-social (username rules and admin usernames section)
+        run: pnpm --filter @workspace/aani-social run test:username-admin
+
+      # System UI / Edge-to-Edge على Android وiOS: ألوان الأشرطة والأيقونات،
+      # SystemBars في Capacitor، وعدم تكرار معالجة Window Insets.
+      - name: Unit tests @workspace/aani-social (system UI edge-to-edge)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/systemUiEdgeToEdge.test.ts
+
       # عدّاد مشاهدات المنشورات: منطق الوحدة (شروط الظهور 50% لمدة ثانية، منع
       # التكرار، استثناء صاحب المنشور، وعدم زيادة العدد قبل نجاح التسجيل) بلا شبكة.
       - name: Unit tests @workspace/aani-social (post views)
@@ -488,13 +498,14 @@ jobs:
 
       # إكمال التسجيل: نموذج واحد للتسجيل ولمستخدم Google، موافقة إلزامية
       # بوقتها، وبوابة توجيه لا تفتح التطبيق قبل تحميل الملف واكتماله.
+      # وتعيين كلمة مرور الحساب من شاشة الإكمال يتحقق من الجلسة في كل محاولة.
       - name: Unit tests @workspace/aani-social (profile completion and auth gate)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileCompletion.test.ts ./src/lib/onboarding.test.ts ./src/lib/authGate.test.ts ./src/lib/onboardingPassword.test.ts ./src/lib/onboardingPage.test.ts
 
       # جلسة التطبيق: الشارة المقروءة تُحفظ في حالة الملف بعد الدمج مع الحقول
       # الشرطية والتفضيلات، ولا يُطبَّق `data` الأصلي (اختبار رجعي).
       - name: Unit tests @workspace/aani-social (app session profile load)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts ./src/lib/offlineProfileCache.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/profileLoad.test.ts ./src/lib/profileFields.test.ts ./src/lib/offlineProfileCache.test.ts
 
       # التعطيل والطعون: النص (5 أحرف) والمرفق (PNG/JPG/WEBP ≤10MB) والقرار
       # الواحد وإعادة التحقق الدورية وربط الشاشة بالخادم (منطق خالص). وسياسة
@@ -571,6 +582,12 @@ jobs:
       # fail-closed، ودخول اللوحة بالمنح لا بالنطاق وحده.
       - name: Unit tests @workspace/aani-social (admin panel permissions/guards/rpc)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts ./src/features/admin-panel/tests/hideFollowLists.test.ts ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts ./src/features/admin-panel/tests/reportTarget.test.ts ./src/features/admin-panel/tests/permissionManagement.test.ts ./src/features/admin-panel/tests/soundLibrary.test.ts
+
+      # زوار الملف وروابط الملفات الشخصية في التعليقات والإعجابات: محلّل RPC
+      # fail-closed، منع تكرار الزوار، الترتيب والعرض المحلي، الصلاحية المستقلة
+      # (اختيارية ولا تفتح اللوحة)، وحراسة RLS في الترحيل، وربط الأزرار دون تداخل.
+      - name: Unit tests @workspace/aani-social (profile visitors and social profile links)
+        run: pnpm --filter @workspace/aani-social run test:profile-visitors
 
       # إشعار الإدارة العام: وحدة مستقلة، تحقق النص، الإخفاء لكل مستخدم/إشعار،
       # منع الإرسال المكرر، وربط الفقاعة في الرئيسية وقسم اللوحة والصلاحية.
@@ -1762,6 +1779,74 @@ jobs:
       - name: Run the profile show post views SQL tests
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_show_post_views.test.sql
 
+  # زوار الملف الشخصي (20280207000000) على PostgreSQL مؤقت: بيئة مصغّرة
+  # (auth + profiles + follows/follow_requests/user_blocks + بدائل الحظر والرؤية)،
+  # ثم ترحيلات RBAC وإدارة الصلاحيات الفعلية، ثم الترحيل مرتين (idempotency)،
+  # ثم الاختبار: RLS ومنع قراءة زوار الآخرين، منع الانتحال والزيارة الذاتية،
+  # upsert بلا تكرار وتحديث آخر وقت، احترام الحظر في الاتجاهين، المنح والسحب عبر
+  # نظام الصلاحيات القائم، وأن profile.visitors.read وحدها لا تفتح لوحة الإدارة.
+  # لا Supabase حقيقي ولا شبكة ولا إنتاج.
+  aani-profile-visitors-sql:
+    name: Profile visitors SQL and RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_profile_visitors_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_profile_visitors_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_profile_visitors_schema.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions and audit migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin permission management migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
+
+      - name: Apply the admin gifts grant delegation migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280120000000_aani_admin_gifts_grant_delegation.sql
+
+      - name: Apply the profile visitors migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280207000000_profile_visitors.sql
+
+      - name: Re-apply the profile visitors migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280207000000_profile_visitors.sql
+
+      - name: Assert visitors RLS, recording, blocking and permission grant/revoke
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_visitors.test.sql
+
   # منصة مكافأة الويب في جلسة المكافأة: الترحيل 20280112 يُطبَّق فعلياً على
   # PostgreSQL مؤقت، ثم يُعاد تطبيقه (idempotency)، ثم يُنفَّذ اختباره.
   #
@@ -2489,6 +2574,15 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
 
+      # زوار الملف وروابط الملفات الشخصية: ظهور الزر فوق «تعديل الملف الشخصي»
+      # عند منح الصلاحية واختفاؤه دونها، الشاشة الكاملة (تاريخ محلي عربي وترتيب
+      # وتحميل بالصفحات بلا تكرار)، فتح الملف من الصورة/الاسم في التعليقات
+      # والردود والإعجابات، وزر المتابعة المستقل الذي لا يفتح الملف. يُشغَّل أولاً
+      # حتى لا يحجبه فشل مجموعة أخرى في المهمة نفسها.
+      - name: Run the profile visitors and social profile links browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-visitors-and-social.spec.ts --project=chromium --project=webkit
+
       - name: Run the messages navigation browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/messages-navigation.spec.ts
@@ -2498,6 +2592,12 @@ jobs:
       - name: Run the admin accounts browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-accounts.spec.ts
+
+      # قسم اليوزرات: قائمة الـ36 من الخادم، البحث بالـusername فقط، المنح
+      # بتأكيد ومنع النقر المزدوج، الحجز اليدوي المتعدد، ورفض غير المخوّل.
+      - name: Run the admin usernames browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-usernames.spec.ts
 
       # لوحة الإدارة على الهاتف: الورقة/النافذة، نافذة تأكيد التوثيق الصغيرة
       # بلا سبب، ألوانها المحسوبة، والنقر المزدوج وفشل الخادم.
@@ -2646,6 +2746,13 @@ jobs:
       - name: Run the app runtime browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/app-runtime.spec.ts --project=chromium --project=webkit
+
+      # حقول الملف الجديدة: تعديل الهاتف والموقع وحفظهما ثم إعادة التحميل،
+      # فشل aani_public_profile لا يمحو القيم، إظهار/إخفاء الحقول للحساب الآخر،
+      # الرقم التأسيسي الصفري لا يظهر، والرقم الصحيح RTL، والترتيب المطلوب.
+      - name: Run the profile phone and founder fields browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-phone-founder-fields.spec.ts --project=chromium --project=webkit
 
       # هدية «باقة ورد» في نافذة الهدايا: Canvas حقيقي بحجم واضح داخل الخانة
       # السادسة، محتوى مرئي بلا قصّ أو خلفية سوداء، حركة وإعادة تشغيل عند
@@ -3653,6 +3760,88 @@ jobs:
       - name: Test username rules, registry, claims, RLS and onboarding
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_registry_onboarding.test.sql
 
+  # إدارة أسماء المستخدمين (20280203000000): قوائم الحماية الخادمية (A/B/C)،
+  # الأسماء المميزة الـ36، لوحة «اليوزرات» (القائمة والبحث والمنح والحجز اليدوي)،
+  # RBAC خادمياً، سجل التدقيق، والاحتفاظ بالاسم المميز بعد حذف الحساب. تُطبَّق
+  # الترحيلات على PostgreSQL مؤقت وحدها ثم يُعاد تطبيق الجديد (idempotency).
+  username-reserved-admin:
+    name: Username reserved names and admin grant SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_username_reserved_admin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_username_reserved_admin_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the temporary auth and profiles schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/username_registry_schema.sql
+
+      - name: Extend the temporary schema with the admin RBAC stubs and accounts
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/username_reserved_admin_schema.sql
+
+      - name: Apply the username registry and onboarding migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270314000000_profile_onboarding_and_username_registry.sql
+
+      - name: Re-apply the registry migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270314000000_profile_onboarding_and_username_registry.sql
+
+      - name: Apply the onboarding guard security-context fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271202000000_fix_onboarding_guard_security_context.sql
+
+      - name: Apply the username reserved names and admin grant migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280203000000_aani_username_reserved_and_admin_grant.sql
+
+      - name: Re-apply the new migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280203000000_aani_username_reserved_and_admin_grant.sql
+
+      # اسم الحساب الرسمي ani (20280205000000): استثناء واحد للحساب الرسمي
+      # الموثوق، مع إبقاء قائمة الأسماء المميزة الـ36 والقوائم المحمية كما هي.
+      - name: Apply the official account username (ani) migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280205000000_aani_official_username_ani.sql
+
+      - name: Re-apply the official username migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280205000000_aani_official_username_ani.sql
+
+      - name: Assert the protected lists, premium names, admin grant, manual reserve, audit and deletion
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_reserved_admin.test.sql
+
+      - name: Two concurrent premium grants and manual reservations
+        run: bash artifacts/aani-social/supabase/tests/username_reserved_admin_concurrency.sh
+
+      - name: Claim, REST update and manual reserve race on the same normalized username
+        run: bash artifacts/aani-social/supabase/tests/username_claim_reserve_concurrency.sh
+
+      - name: Lock-order concurrency for claim, REST, grant, rename and account deletion
+        run: bash artifacts/aani-social/supabase/tests/username_lock_order_concurrency.sh
+
   # لوحة الإدارة: يطبّق الترحيلات الثلاثة (RBAC + actions + توحيد RBAC) على
   # PostgreSQL اختباري معزول، ثم يشغّل اختبار SQL/RLS للوحة الإدارة ويختبر
   # تكامل ربط التوصيات بالخلاصة. لا يستخدم Supabase الإنتاجي ولا بيانات حقيقية.
@@ -3979,8 +4168,54 @@ jobs:
       - name: Apply the effective suspension state fix
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
 
+      - name: Apply the suspension helper (stage 1 dependency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271219000000_aani_suspended_messaging_guard.sql
+
+      - name: Apply the suspended profile visibility migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271224000000_aani_suspended_profile_visibility.sql
+
+      - name: Apply the profile phone and founder number migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000002_aani_profile_phone_founder_number.sql
+
+      - name: Re-apply the profile phone and founder number migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000002_aani_profile_phone_founder_number.sql
+
+      - name: Apply the founder number zero display fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
+      - name: Re-apply the founder number zero display fix (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
+
+      # كما في الإنتاج: Trigger التسجيل موجود ومفعّل على auth.users. الاختبارات
+      # لا تحذفه ولا تعيد إنشائه، بل تتحقق من وجوده وتختبر الدالة القائمة عبره.
+      - name: Install the production registration trigger on auth.users
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          begin
+            if not exists (
+              select 1 from pg_trigger
+              where tgrelid = 'auth.users'::regclass
+                and tgname = 'on_auth_user_created_profile'
+                and not tgisinternal
+            ) then
+              create trigger on_auth_user_created_profile
+                after insert on auth.users
+                for each row execute function public.create_profile_for_new_user();
+            end if;
+          end
+          $$;
+          SQL
+
       - name: Run the public profile SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_public_profile_scope.test.sql
+
+      - name: Run the profile phone and founder number SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_phone_founder_number.test.sql
+
+      - name: Concurrent founder number assignment (PostgreSQL 17)
+        env:
+          AANI_PF_CONCURRENCY_ISOLATED_DB: "1"
+        run: bash artifacts/aani-social/supabase/tests/aani_profile_phone_founder_number_concurrency.sh
 
       - name: Run the media suspension gate SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_media_suspension_gate.test.sql
@@ -4155,6 +4390,10 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280116000000_aani_user_suggestions.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271206000000_aani_admin_suspension_appeals_complete.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271212000000_aani_effective_suspension_state_fix.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000000_aani_restore_effective_suspension_state.sql
+
+      - name: Re-apply the effective suspension state restore migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000000_aani_restore_effective_suspension_state.sql
 
       - name: Apply the three migrations under test
         run: |

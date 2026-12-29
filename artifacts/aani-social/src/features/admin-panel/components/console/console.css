@@ -1427,3 +1427,105 @@
   cursor: default;
   opacity: 0.5;
 }
+
+
+/* ——— قسم «اليوزرات» (20280203000000) ———
+   الهوية نفسها: خلفية سوداء، نص أبيض، حدود داكنة، وزر الحجز/المنح أبيض بنص أسود. */
+
+.aani-console-usernames {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aani-console-usernames__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.aani-console-usernames__reserve-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aani-console-usernames__field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--aani-admin-border);
+  border-radius: var(--aani-admin-radius-button);
+  background: var(--aani-admin-raised);
+  padding: 0 12px;
+}
+
+.aani-console-usernames__field .aani-console-input {
+  border: 0;
+  background: transparent;
+  padding-inline: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.aani-console-usernames__at {
+  color: var(--aani-admin-muted);
+  font-weight: 700;
+}
+
+.aani-console-usernames__reserve-button,
+.aani-console-usernames__grant-button {
+  border: 0;
+  background: #ffffff;
+  color: #000000;
+  font-weight: 700;
+}
+
+.aani-console-usernames__reserve-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.aani-console-usernames__grant-button {
+  padding: 8px 16px;
+  border-radius: 999px;
+}
+
+.aani-console-usernames__name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  direction: ltr;
+  text-align: left;
+}
+
+.aani-console-usernames__action {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.aani-console-usernames__search,
+.aani-console-usernames__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aani-console-usernames__search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aani-console-usernames__search-row .aani-console-search {
+  flex: 1;
+  min-width: 0;
+}

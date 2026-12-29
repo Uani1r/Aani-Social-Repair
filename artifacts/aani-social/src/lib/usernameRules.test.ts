@@ -12,6 +12,7 @@ import {
   usernameStateMessage,
   validateUsername,
   USERNAME_MESSAGES,
+  USERNAME_UNAVAILABLE_MESSAGE,
 } from './usernameRules';
 
 /**
@@ -135,20 +136,25 @@ test('حالات السجل: الإتاحة والملكية الخاصة فقط
   }
 });
 
-test('رسالة كل حالة عربية ومميزة', () => {
+test('رسالة كل حالة عربية، والمحجوز والمحمي والمميز برسالة موحدة بلا كشف السبب', () => {
   const messages = new Set(
     (['available', 'reserved', 'blocked', 'claimed', 'self', 'unknown'] as const).map(usernameStateMessage),
   );
-  assert.equal(messages.size, 6, 'every state must have its own message');
-  assert.equal(usernameStateMessage('reserved'), USERNAME_MESSAGES.reserved);
-  assert.equal(usernameStateMessage('blocked'), USERNAME_MESSAGES.blocked);
+  // المحجوز والممنوع (القوائم الخادمية والأسماء المميزة) يشتركان في رسالة واحدة،
+  // فتبقى خمس رسائل مميزة: متاح، الاسم الحالي، موحّدة الرفض، المأخوذ، غير متحقق.
+  assert.equal(messages.size, 5, 'reserved and blocked must share the unified refusal message');
+  assert.equal(USERNAME_UNAVAILABLE_MESSAGE, 'اسم المستخدم هذا مستخدم بالفعل');
+  assert.equal(usernameStateMessage('reserved'), USERNAME_UNAVAILABLE_MESSAGE);
+  assert.equal(usernameStateMessage('blocked'), USERNAME_UNAVAILABLE_MESSAGE);
   assert.equal(usernameStateMessage('claimed'), USERNAME_MESSAGES.taken);
   assert.equal(usernameStateMessage('unknown'), USERNAME_MESSAGES.checkUnavailable);
+  assert.equal(usernameStateMessage('reserved'), usernameStateMessage('blocked'));
 });
 
 test('رسائل أخطاء المطالبة تُترجم من أسباب قاعدة البيانات', () => {
   assert.equal(describeUsernameClaimError({ code: '23505' }), USERNAME_MESSAGES.taken);
   assert.equal(describeUsernameClaimError({ code: '42501', message: 'username reserved' }), USERNAME_MESSAGES.reserved);
+  assert.equal(describeUsernameClaimError({ code: '42501', message: 'username reserved' }), USERNAME_UNAVAILABLE_MESSAGE);
   assert.equal(describeUsernameClaimError({ code: '42501', message: 'username blocked' }), USERNAME_MESSAGES.blocked);
   assert.equal(describeUsernameClaimError({ code: '22023', message: 'invalid_username' }), USERNAME_MESSAGES.invalidCharacters);
   assert.equal(describeUsernameClaimError({ code: '42883' }), USERNAME_MESSAGES.checkUnavailable);

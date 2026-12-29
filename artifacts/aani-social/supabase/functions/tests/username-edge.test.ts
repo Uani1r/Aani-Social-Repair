@@ -246,6 +246,16 @@ Deno.test("the shared limiter is asked for the documented window and maximum", a
   }
 });
 
+Deno.test("a success response with Cloudflare's empty error-codes array still signs in", async () => {
+  const db = createDb();
+  db.captcha.errorCodes = [];
+  const response = await handlerWith(db)(loginRequest(FULL_BODY));
+  assertEqual(response.status, 200, "status");
+  const body = await response.json() as Record<string, unknown>;
+  assertEqual(typeof body.access_token, "string", "access token");
+  assertEqual(typeof body.refresh_token, "string", "refresh token");
+});
+
 Deno.test("no account lookup happens without a captcha token", async () => {
   const db = createDb();
   const response = await handlerWith(db)(loginRequest({ username: USERNAME, password: PASSWORD }));

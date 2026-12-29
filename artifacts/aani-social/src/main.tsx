@@ -5,6 +5,7 @@ import App from './App';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { registerNativeOAuthListener } from '@/lib/oauthNative';
 import { applyFontSettings, readLocalFontPreference, readLocalFontSize } from '@/lib/fontPreferences';
+import { installSystemBarsThemeSync } from '@/lib/systemBarsSync';
 
 import './index.css';
 
@@ -19,6 +20,9 @@ if (typeof window !== 'undefined' && (window as any)?.Capacitor?.isNativePlatfor
   // مستمع واحد فقط حتى مع نداءات متزامنة؛ والرابط البارد يُعالَج بعد تثبيته.
   void registerNativeOAuthListener();
 }
+
+// أيقونات شريط الحالة وشريط التنقل تتبع الثيم الحالي (داكن افتراضياً).
+installSystemBarsThemeSync();
 
 // حاجز أخطاء React فقط (بلا أي مستمع عام لـ window): عند فشل الرسم تعرض
 // واجهة استعادة وزنها "إعادة المحاولة" يعيد تركيب الشجرة عبر تصفير الحالة.

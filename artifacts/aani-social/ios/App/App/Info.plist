@@ -72,6 +72,8 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
 	<!-- AdMob (مكافأة إعلان): معرّف تطبيق AdMob الإنتاجي لمنصة iOS لهذا التطبيق. -->
 	<key>GADIsAdManagerApp</key>
 	<true/>

@@ -9,6 +9,7 @@ import VerifiedBadge from './VerifiedBadge';
 import { ListSkeleton } from './Skeletons';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
+import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
 import EmptyState from '@/components/EmptyState';
 import FollowButton from '@/components/FollowButton';
 import { setFollowState } from '@/lib/followState';
@@ -265,7 +266,11 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
                       href={`/profile/${encodeURIComponent(user.id)}`}
                       aria-label={`الملف الشخصي لـ ${name}`}
                       className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
-                      onClick={onClose}
+                      onClick={() => {
+                        // تحرير مدخل الرجوع قبل التنقل حتى لا يستهلكه إغلاق القائمة.
+                        releaseOverlayBackForNavigation();
+                        onClose();
+                      }}
                     >
                       <Avatar profile={user.profile} />
                       <div className="min-w-0 flex-1 text-right" dir="rtl">

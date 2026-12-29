@@ -776,6 +776,44 @@ export async function adminAdsSettings(): Promise<AdminRpcResult<AdminAdsSetting
   return callRpc(ADMIN_ADS_SETTINGS_RPC, {}, parseAdminAdsSettings);
 }
 
+// ——— الرقم التأسيسي (Founder Number): قراءة/تغيير بصلاحية admin.system.diagnostics ———
+
+export const ADMIN_FOUNDER_NUMBERS_STATE_RPC = 'aani_admin_founder_numbers_state';
+export const ADMIN_FOUNDER_NUMBERS_SET_ENABLED_RPC = 'aani_admin_founder_numbers_set_enabled';
+
+export interface AdminFounderNumbersState {
+  enabled: boolean;
+  lastFounderNumber: number;
+  updatedAt: string | null;
+}
+
+export function parseAdminFounderNumbersState(data: unknown): AdminFounderNumbersState | null {
+  if (!isRecord(data) || data.ok !== true) return null;
+  // عقد الخادم: enabled منطقية صريحة، وlast_founder_number عدد صحيح آمن غير
+  // سالب، وupdated_at وقت صالح. أي حقل ناقص أو غير صالح → null (خطأ وإعادة
+  // محاولة)، ولا يُحوَّل إلى قيمة افتراضية مثل false أو 0.
+  if (typeof data.enabled !== 'boolean') return null;
+  if (typeof data.last_founder_number !== 'number'
+      || !Number.isSafeInteger(data.last_founder_number)
+      || data.last_founder_number < 0) {
+    return null;
+  }
+  if (typeof data.updated_at !== 'string' || Number.isNaN(Date.parse(data.updated_at))) return null;
+  return {
+    enabled: data.enabled,
+    lastFounderNumber: data.last_founder_number,
+    updatedAt: data.updated_at,
+  };
+}
+
+export async function adminFounderNumbersState(): Promise<AdminRpcResult<AdminFounderNumbersState>> {
+  return callRpc(ADMIN_FOUNDER_NUMBERS_STATE_RPC, {}, parseAdminFounderNumbersState);
+}
+
+export async function adminFounderNumbersSetEnabled(enabled: boolean): Promise<AdminRpcResult<AdminFounderNumbersState>> {
+  return callRpc(ADMIN_FOUNDER_NUMBERS_SET_ENABLED_RPC, { p_enabled: enabled }, parseAdminFounderNumbersState);
+}
+
 /** تحديث إعدادات الإعلانات: التحقق والتدقيق خادمياً وحدها. */
 export async function adminAdsUpdateSettings(input: {
   globalEnabled: boolean;
@@ -796,3 +834,185 @@ export async function adminAdsUpdateSettings(input: {
     parseAdminAdsSettings,
   );
 }
+
+// ——— قسم «اليوزرات»: الأسماء المميزة الـ36 وحجزها ومنحها (20280203000000) ———
+
+export const ADMIN_USERNAMES_LIST_RPC = 'aani_admin_premium_usernames';
+export const ADMIN_USERNAMES_SEARCH_RPC = 'aani_admin_search_username_owners';
+export const ADMIN_USERNAMES_GRANT_RPC = 'aani_admin_grant_premium_username';
+export const ADMIN_USERNAMES_RESERVE_RPC = 'aani_admin_reserve_username';
+
+/** صف واحد من الأسماء المميزة الـ36 كما يعيده الخادم (بلا UUID ولا بريد). */
+export interface AdminPremiumUsernameRow {
+  username: string;
+  granted: boolean;
+  /** username المالك الحالي فقط، أو null إن لم يكن ممنوحاً. */
+  ownerUsername: string | null;
+}
+
+/** قائمة الـ36 وعدّاداتها المستقلة (لا تخلط مع الحجوزات اليدوية). */
+export interface AdminPremiumUsernames {
+  total: number;
+  granted: number;
+  available: number;
+  rows: AdminPremiumUsernameRow[];
+}
+
+/** نتيجة بحث الحسابات المستهدفة: username فقط. */
+export interface AdminUsernameOwnerRow {
+  username: string;
+}
+
+/** نتيجة المنح: الاسم والحساب المستهدف والاسم السابق. */
+export interface AdminUsernameGrantResult {
+  username: string;
+  targetUsername: string;
+  previousUsername: string | null;
+  changed: boolean;
+}
+
+/** نتيجة الحجز اليدوي. */
+export interface AdminUsernameReserveResult {
+  username: string;
+  state: string;
+}
+
+function readCount(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.trunc(value);
+}
+
+/** محلّل قائمة الـ36؛ أي صف ناقص أو غير صالح → null (fail-closed). */
+export function parseAdminPremiumUsernames(data: unknown): AdminPremiumUsernames | null {
+  if (!isRecord(data) || data.ok !== true) return null;
+  const total = readCount(data.total);
+  const granted = readCount(data.granted);
+  const available = readCount(data.available);
+  if (total === null || granted === null || available === null) return null;
+  if (!Array.isArray(data.rows)) return null;
+  if (data.rows.length !== total) return null;
+  const rows: AdminPremiumUsernameRow[] = [];
+  for (const entry of data.rows) {
+    if (!isRecord(entry)) return null;
+    if (typeof entry.username !== 'string' || entry.username === '') return null;
+    if (typeof entry.granted !== 'boolean') return null;
+    if (entry.ownerUsername !== null && entry.ownerUsername !== undefined
+        && typeof entry.ownerUsername !== 'string') {
+      return null;
+    }
+    rows.push({
+      username: entry.username,
+      granted: entry.granted,
+      ownerUsername: typeof entry.ownerUsername === 'string' && entry.ownerUsername !== ''
+        ? entry.ownerUsername
+        : null,
+    });
+  }
+  return { total, granted, available, rows };
+}
+
+/** محلّل نتائج البحث: usernames فقط. */
+export function parseAdminUsernameOwners(data: unknown): AdminUsernameOwnerRow[] | null {
+  if (!isRecord(data) || data.ok !== true) return null;
+  if (!Array.isArray(data.rows)) return null;
+  const rows: AdminUsernameOwnerRow[] = [];
+  for (const entry of data.rows) {
+    if (!isRecord(entry) || typeof entry.username !== 'string' || entry.username === '') return null;
+    rows.push({ username: entry.username });
+  }
+  return rows;
+}
+
+/** محلّل نتيجة المنح/الحجز: ok صريحة، ورسالة الخادم عند الرفض. */
+function parseUsernameAction<T>(
+  data: unknown,
+  map: (record: Record<string, unknown>) => T | null,
+): AdminRpcResult<T> | null {
+  if (!isRecord(data)) return null;
+  if (data.ok === true) {
+    const mapped = map(data);
+    return mapped === null ? null : { ok: true, data: mapped };
+  }
+  if (data.ok === false) {
+    const serverError = typeof data.error === 'string' && data.error.trim() !== ''
+      ? data.error
+      : 'رفض الخادم العملية دون بيان السبب.';
+    return { ok: false, error: serverError };
+  }
+  return null;
+}
+
+async function callUsernameAction<T>(
+  name: string,
+  params: Record<string, unknown>,
+  map: (record: Record<string, unknown>) => T | null,
+): Promise<AdminRpcResult<T>> {
+  const supabase = client();
+  if (!supabase) {
+    return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc(name, params);
+    if (error) {
+      return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    }
+    const parsed = parseUsernameAction(data, map);
+    if (parsed === null) {
+      return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
+    }
+    return parsed;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'استثناء غير متوقع.' };
+  }
+}
+
+/** قائمة الأسماء المميزة الـ36 — القراءة خادمية والصلاحية admin.users.manage خادمياً. */
+export async function adminPremiumUsernames(): Promise<AdminRpcResult<AdminPremiumUsernames>> {
+  return callRpc(ADMIN_USERNAMES_LIST_RPC, {}, parseAdminPremiumUsernames);
+}
+
+/** البحث عن حساب مستهدف بـusername الحالي فقط (بحث خادمي محدود). */
+export async function adminSearchUsernameOwners(
+  query: string,
+  limit = 10,
+): Promise<AdminRpcResult<AdminUsernameOwnerRow[]>> {
+  return callRpc(
+    ADMIN_USERNAMES_SEARCH_RPC,
+    { p_query: query, p_limit: limit },
+    parseAdminUsernameOwners,
+  );
+}
+
+/** منح اسم مميز لحساب — معاملة خادمية واحدة، والسبب قرار إداري ثابت. */
+export function adminGrantPremiumUsername(params: {
+  username: string;
+  targetUsername: string;
+}): Promise<AdminRpcResult<AdminUsernameGrantResult>> {
+  return callUsernameAction(ADMIN_USERNAMES_GRANT_RPC, {
+    p_username: params.username,
+    p_target_username: params.targetUsername,
+    p_reason: ADMIN_DEFAULT_ACTION_REASON,
+  }, (data) => {
+    if (typeof data.username !== 'string' || typeof data.targetUsername !== 'string') return null;
+    return {
+      username: data.username,
+      targetUsername: data.targetUsername,
+      previousUsername: typeof data.previousUsername === 'string' ? data.previousUsername : null,
+      changed: data.changed === true,
+    };
+  });
+}
+
+/** حجز يوزر جديد يدوياً — الحجز خادمي دائم ولا يُحرَّر تلقائياً. */
+export function adminReserveUsername(username: string): Promise<AdminRpcResult<AdminUsernameReserveResult>> {
+  return callUsernameAction(ADMIN_USERNAMES_RESERVE_RPC, {
+    p_username: username,
+  }, (data) => {
+    if (typeof data.username !== 'string') return null;
+    return {
+      username: data.username,
+      state: typeof data.state === 'string' ? data.state : 'reserved',
+    };
+  });
+}
+

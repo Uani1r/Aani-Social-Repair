@@ -51,10 +51,10 @@ test('قسم مستقل في شاشة الصلاحيات الفردية وفي �
   const sections = PERMISSION_SECTIONS.filter((section) => section.id === 'problem-reports');
   assert.equal(sections.length, 1);
   assert.deepEqual(sections[0]?.permissions, ['admin.problem_reports.read']);
-  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 3);
+  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 4);
   assert.deepEqual(
     PERMISSION_SECTIONS.slice(ROLE_PERMISSION_GROUPS.length).map((section) => section.id),
-    ['delegation', 'treasury', 'gifts'],
+    ['delegation', 'treasury', 'gifts', 'profile-visitors'],
   );
 
   const consoleSection = CONSOLE_SECTIONS.find((section) => section.id === 'problem-reports');
@@ -62,7 +62,7 @@ test('قسم مستقل في شاشة الصلاحيات الفردية وفي �
   assert.equal(consoleSection?.label, 'بلاغات المشاكل');
   assert.equal(consoleSection?.permission, 'admin.problem_reports.read');
   assert.equal(consoleSection?.order, 9);
-  assert.equal(CONSOLE_SECTIONS.length, 12);
+  assert.equal(CONSOLE_SECTIONS.length, 15);
 });
 
 test('شاشة اللوحة تقرأ البلاغات وتحميها بالصلاحية خادمياً', () => {
