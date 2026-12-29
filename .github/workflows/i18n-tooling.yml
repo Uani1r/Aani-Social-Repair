@@ -1,0 +1,71 @@
+name: i18n tooling (one-shot)
+
+# يعمل عند تغيير ملفات i18n tooling فقط على هذا الفرع: يضيف اعتماديتي i18next
+# وreact-i18next عبر pnpm (فتُحدَّث pnpm-lock.yaml بـpnpm نفسه لا يدوياً)، ثم
+# يعيد توليد جرد النصوص، ويلتزم الناتج على الفرع. يُحذف هذا الملف بعد انتهاء
+# العمل عليه (لذلك لن يُشغَّل مرة أخرى).
+on:
+  push:
+    branches: [feat/i18n-ckb-remove-notification-banner]
+    paths:
+      - '.github/workflows/i18n-tooling.yml'
+      - 'artifacts/aani-social/scripts/i18n/**'
+
+concurrency:
+  group: i18n-tooling-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  tooling:
+    name: Add i18next dependencies and regenerate the i18n inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout the branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Add i18next and react-i18next with pnpm
+        run: |
+          set -euo pipefail
+          if grep -q '"i18next"' artifacts/aani-social/package.json; then
+            echo 'i18next already declared'
+          else
+            pnpm --filter @workspace/aani-social add i18next react-i18next
+          fi
+
+      - name: Regenerate the i18n inventory
+        run: node artifacts/aani-social/scripts/i18n/inventory.mjs
+
+      - name: Commit and push the tooling output
+        run: |
+          set -euo pipefail
+          git config user.name 'i18n tooling'
+          git config user.email 'i18n-tooling@users.noreply.github.com'
+          git add pnpm-lock.yaml artifacts/aani-social/package.json artifacts/aani-social/docs/I18N_AR_CKB_INVENTORY.md
+          if git diff --cached --quiet; then
+            echo 'nothing to commit'
+            exit 0
+          fi
+          git commit -m "chore(i18n): add i18next and react-i18next via pnpm and regenerate the inventory"
+          git push origin "HEAD:${{ github.ref_name }}"
