@@ -92,7 +92,10 @@ jobs:
           if git diff --quiet; then
             echo "the visitors branch already has the feature"
           else
-            git add -A artifacts/aani-social .github/workflows/ci.yml
+            # ci.yml carries workflow steps and the Actions token may not push
+            # workflow files; it is committed from a local checkout right after.
+            git add -A artifacts/aani-social
+            git reset -q -- .github/workflows/ci.yml
             git commit -m "feat(profile): add the profile visitors feature and profile links in comments and likes"
             git push origin HEAD:feat/profile-visitors-and-social-links
           fi
