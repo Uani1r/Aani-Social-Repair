@@ -1,0 +1,100 @@
+name: Split the profile visitors feature out of PR 353
+
+# One-shot tooling workflow (temporary):
+#   1. removes the profile visitors feature changes from the PR 353 branch,
+#   2. recreates that feature on its own branch from the latest main.
+# The shared files that carry both work (App.tsx, ProfilePage.tsx, ci.yml,
+# package.json) are wired by hand afterwards; this only moves the files that
+# belong to the visitors feature alone.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/split-profile-visitors.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Remove the visitors changes from the PR 353 branch
+        run: |
+          set -euo pipefail
+          git fetch origin main feat/i18n-ckb-remove-notification-banner
+          git switch -c feat/i18n-ckb-remove-notification-banner origin/feat/i18n-ckb-remove-notification-banner
+          # Files the visitors feature edited and nothing else in this PR touched:
+          # take the main version, which is the same file without the visitors work.
+          git checkout origin/main -- \
+            artifacts/aani-social/src/components/CommentItem.tsx \
+            artifacts/aani-social/src/components/CommentsDrawer.tsx \
+            artifacts/aani-social/src/components/comments/CommentsList.tsx \
+            artifacts/aani-social/src/components/LikesListSheet.tsx \
+            artifacts/aani-social/src/features/admin-panel/console/format.ts \
+            artifacts/aani-social/src/features/admin-panel/permissions/catalog.ts \
+            artifacts/aani-social/src/features/admin-panel/tests/permissionManagement.test.ts \
+            artifacts/aani-social/src/features/admin-panel/tests/problemReports.test.ts \
+            artifacts/aani-social/src/test/appRuntimeClient.ts
+          git rm -q -- \
+            artifacts/aani-social/profile-social-test.html \
+            artifacts/aani-social/src/features/profile-visitors/ProfileVisitorsScreen.tsx \
+            artifacts/aani-social/src/features/profile-visitors/service.ts \
+            artifacts/aani-social/src/features/profile-visitors/tests/profileVisitors.test.ts \
+            artifacts/aani-social/src/test/profileSocialHarness.tsx \
+            artifacts/aani-social/supabase/migrations/20280207000000_profile_visitors.sql \
+            artifacts/aani-social/supabase/tests/aani_profile_visitors.test.sql \
+            artifacts/aani-social/supabase/tests/harness/aani_profile_visitors_schema.sql \
+            artifacts/aani-social/tests/browser/profile-visitors-and-social.spec.ts
+          if git diff --cached --quiet; then
+            echo "nothing to remove"
+          else
+            git commit -m "chore(profile): drop the profile visitors feature from the i18n branch"
+            git push origin HEAD:feat/i18n-ckb-remove-notification-banner
+          fi
+
+      - name: Create the profile visitors branch from main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if git rev-parse --verify --quiet origin/feat/profile-visitors-and-social-links >/dev/null; then
+            git switch -c feat/profile-visitors-and-social-links origin/feat/profile-visitors-and-social-links
+          else
+            git switch -c feat/profile-visitors-and-social-links origin/main
+          fi
+          git checkout 5fa502212e2cb7217c135ba5d02b9ad8c01ec5c3 -- \
+            artifacts/aani-social/profile-social-test.html \
+            artifacts/aani-social/src/components/CommentItem.tsx \
+            artifacts/aani-social/src/components/CommentsDrawer.tsx \
+            artifacts/aani-social/src/components/comments/CommentsList.tsx \
+            artifacts/aani-social/src/components/LikesListSheet.tsx \
+            artifacts/aani-social/src/features/admin-panel/console/format.ts \
+            artifacts/aani-social/src/features/admin-panel/permissions/catalog.ts \
+            artifacts/aani-social/src/features/admin-panel/tests/permissionManagement.test.ts \
+            artifacts/aani-social/src/features/admin-panel/tests/problemReports.test.ts \
+            artifacts/aani-social/src/features/profile-visitors/ProfileVisitorsScreen.tsx \
+            artifacts/aani-social/src/features/profile-visitors/service.ts \
+            artifacts/aani-social/src/features/profile-visitors/tests/profileVisitors.test.ts \
+            artifacts/aani-social/src/test/appRuntimeClient.ts \
+            artifacts/aani-social/src/test/profileSocialHarness.tsx \
+            artifacts/aani-social/supabase/migrations/20280207000000_profile_visitors.sql \
+            artifacts/aani-social/supabase/tests/aani_profile_visitors.test.sql \
+            artifacts/aani-social/supabase/tests/harness/aani_profile_visitors_schema.sql \
+            artifacts/aani-social/tests/browser/profile-visitors-and-social.spec.ts
+          if git diff --cached --quiet; then
+            echo "the visitors branch already has the feature files"
+          else
+            git commit -m "feat(profile): add the profile visitors feature and profile links in comments and likes"
+            git push origin HEAD:feat/profile-visitors-and-social-links
+          fi
