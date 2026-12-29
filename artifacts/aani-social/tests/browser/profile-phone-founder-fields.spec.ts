@@ -265,7 +265,7 @@ test('إظهار وإخفاء الهاتف والموقع والرقم التأ�
 });
 
 test('الرقم التأسيسي: يظهر 0 عندما يكون الإظهار مفعّلاً، ويظهر الرقم الصحيح RTL، والترتيب مطلوب', async ({ page }) => {
-  // B برقم تأسيسي صفري وأعلام إظهار مفعّلة: تظهر شارة # 0.
+  // B برقم تأسيسي صفري وأعلام إظهار مفعّلة: يظهر عنصر الرقم التأسيسي 0.
   await openProfile(page, {
     account: 'account-a',
     profileId: ACCOUNT_B,
@@ -323,7 +323,8 @@ test('الرقم التأسيسي: يظهر 0 عندما يكون الإظهار
   expect(birthIndex).toBeGreaterThan(findIndex('Baghdad'));
   expect(findIndex('a.example')).toBeGreaterThan(birthIndex);
   expect(findIndex('07701234567')).toBeGreaterThan(findIndex('a.example'));
-  expect(findIndex('5')).toBeGreaterThan(findIndex('07701234567'));
+  const founderNumberIndex = items.findIndex(item => item.trim() === '5');
+  expect(founderNumberIndex).toBeGreaterThan(findIndex('07701234567'));
 
   // خصوصية: show_founder_number false مع رقم 0 → لا أثر للرقم التأسيسي.
   await openProfile(page, {

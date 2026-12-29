@@ -1344,7 +1344,7 @@
   line-height: 1.5;
   color: #D1D5DB;
 }
-.founder-number-icon {
+.profile-public-meta-item .founder-number-icon {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
