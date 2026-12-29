@@ -6,6 +6,7 @@ import ProfileAvatar from '@/components/ProfileAvatar';
 import { ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { loadBlockedUserIds } from '@/lib/blockState';
 import { displayName } from '@/lib/types';
 
 export interface MentionCandidate {
@@ -43,15 +44,16 @@ export default function StoryMentionPicker({ open, currentUserId, onClose, onCon
 
     let cancelled = false;
     const run = async () => {
-      const [followingRes, followersRes] = await Promise.all([
+      const [followingRes, followersRes, blocked] = await Promise.all([
         supabase.from('follows').select('following_id').eq('follower_id', currentUserId).limit(2000),
         supabase.from('follows').select('follower_id').eq('following_id', currentUserId).limit(2000),
+        loadBlockedUserIds(currentUserId),
       ]);
 
       if (cancelled) return;
       const ids = new Set<string>();
-      (followingRes.data || []).forEach(row => row.following_id && ids.add(row.following_id));
-      (followersRes.data || []).forEach(row => row.follower_id && ids.add(row.follower_id));
+      (followingRes.data || []).forEach(row => row.following_id && !blocked.has(row.following_id) && ids.add(row.following_id));
+      (followersRes.data || []).forEach(row => row.follower_id && !blocked.has(row.follower_id) && ids.add(row.follower_id));
       ids.delete(currentUserId);
       setAllowedIds(Array.from(ids));
     };

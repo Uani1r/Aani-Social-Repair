@@ -1,13 +1,16 @@
 /*
  * بوابة صندوق كتابة المحادثة: تُخفي الحقول وأزرار الإرسال وتُظهر
- * «هذا الحساب معطّل» حين يُؤكّد الخادم أن شريك المحادثة معطّل.
+ * «هذا الحساب معطّل» حين يُؤكّد الخادم أن شريك المحادثة معطّل، أو
+ * «هذا الحساب غير متوفر» للمحظور، أو زر «إلغاء الحظر» للحاظر.
  *
- * المصدر الوحيد للحكم هو `aani_conversation_partner_suspended` (Boolean
- * مقيد بمحادثة قائمة، مستخدم مصادق فقط). الواجهة لا تخفي من الدور ولا من
- * حالة محلية؛ وإن فشل الطلب أو غابت الدالة يبقى الصندوق ظاهراً (fail-open
- * في الواجهة) لأن الإرسال محجوب خادمياً أصلاً (42501).
+ * المصدر الوحيد للحكم هو الخادم:
+ *   - aani_conversation_partner_suspended (تعطيل الشريك)
+ *   - aani_get_block_state (blocked / blocked_by / none)
+ * وإن فشل الطلب يبقى الصندوق ظاهراً (fail-open) لأن الإرسال محجوب خادمياً.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { toast } from 'sonner';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import {
@@ -17,20 +20,35 @@ import {
   resolveComposerAvailability,
   type PartnerSuspensionState,
 } from '@/lib/messagesPartnerSuspension';
+import type { BlockRelationship } from '@/lib/blockState';
+import { subscribeBlockChanged } from '@/lib/blockState';
 
 type Props = {
   partnerId: string | null;
+  viewerId?: string | null;
+  onUnblocked?: () => void;
+  onBlockStateChange?: (state: BlockRelationship) => void;
   children: ReactNode;
 };
 
-export default function ConversationComposerGate({ partnerId, children }: Props) {
+export default function ConversationComposerGate({
+  partnerId,
+  viewerId,
+  onUnblocked,
+  onBlockStateChange,
+  children,
+}: Props) {
   const [state, setState] = useState<PartnerSuspensionState>('unknown');
+  const [blockState, setBlockState] = useState<BlockRelationship>('none');
+  const [unblocking, setUnblocking] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
 
     // انتقال إلى محادثة أخرى: لا حكم قديم يُطبَّق على الشريك الجديد.
     setState('unknown');
+    setBlockState('none');
+    onBlockStateChange?.('none');
     if (!partnerId || !supabaseConfigured) return;
 
     void supabase
@@ -40,10 +58,78 @@ export default function ConversationComposerGate({ partnerId, children }: Props)
         setState(error ? 'unknown' : normalizePartnerSuspension(data));
       });
 
+    void supabase
+      .rpc('aani_get_block_state', { p_other_user_id: partnerId })
+      .then(({ data, error }) => {
+        if (cancelled || error) return;
+        const next: BlockRelationship = data === 'blocked' || data === 'blocked_by' ? data : 'none';
+        setBlockState(next);
+        onBlockStateChange?.(next);
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [partnerId]);
+  }, [partnerId, onBlockStateChange]);
+
+  // الحظر/رفع الحظر من أي شاشة أخرى يحدّث حالة المحرر فوراً بلا إعادة تركيب.
+  useEffect(() => subscribeBlockChanged(detail => {
+    if (!partnerId) return;
+    if (detail.actorId && viewerId && detail.actorId !== viewerId) return;
+    if (detail.targetId !== partnerId) return;
+    const next: BlockRelationship = detail.blocked ? 'blocked' : 'none';
+    setBlockState(current => (current === next ? current : next));
+    onBlockStateChange?.(next);
+  }), [partnerId, viewerId, onBlockStateChange]);
+
+  const unblock = async () => {
+    if (!partnerId || unblocking) return;
+    setUnblocking(true);
+    try {
+      const { error } = await supabase.rpc('aani_unblock_user', { p_blocked_user_id: partnerId });
+      if (error) throw error;
+      setBlockState('none');
+      onBlockStateChange?.('none');
+      toast.success('تم إلغاء الحظر.');
+      onUnblocked?.();
+    } catch (error) {
+      console.error('[messages] تعذر إلغاء الحظر:', error);
+      toast.error(error instanceof Error ? error.message : 'تعذر إلغاء الحظر. حاول مرة أخرى.');
+    } finally {
+      setUnblocking(false);
+    }
+  };
+
+  if (blockState === 'blocked_by') {
+    return (
+      <div
+        className="messages-blocked-bar"
+        role="status"
+        aria-live="polite"
+        dir="rtl"
+        data-testid="messages-blocked-unavailable"
+        data-partner-state="blocked_by"
+      >
+        <p>هذا الحساب غير متوفر</p>
+      </div>
+    );
+  }
+
+  if (blockState === 'blocked') {
+    return (
+      <button
+        type="button"
+        className="messages-composer messages-unblock-button"
+        dir="rtl"
+        data-testid="messages-unblock-button"
+        data-partner-state="blocked"
+        onClick={() => void unblock()}
+        disabled={unblocking}
+      >
+        {unblocking ? 'جارٍ...' : 'إلغاء الحظر'}
+      </button>
+    );
+  }
 
   if (resolveComposerAvailability(state) === 'partner_suspended' || hidesComposer(state)) {
     return (

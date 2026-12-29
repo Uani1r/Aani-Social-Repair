@@ -5,6 +5,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 
 import { supabase, supabasePublicKey, supabaseUrl } from '@/lib/supabase';
+import { fetchBlockRelationship } from '@/lib/blockState';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -341,7 +342,7 @@ export default function CallManager({
   const currentProfileRef = useRef<Profile | null>(currentProfile);
   const inboxChannelRef = useRef<RealtimeChannel | null>(null);
   const inboxReadyRef = useRef(false);
-  const outboundChannelsRef = useRef(new Map<string, Promise<RealtimeChannel>>());
+  const acceptingCallRef = useRef<string | null>(null);
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
@@ -500,46 +501,6 @@ export default function CallManager({
     ringtoneTimerRef.current = window.setInterval(playSoftRingtone, 2400);
   }, [playSoftRingtone, stopRingtone]);
 
-  const getOutboundChannel = useCallback((recipientId: string): Promise<RealtimeChannel> => {
-    const cached = outboundChannelsRef.current.get(recipientId);
-    if (cached) return cached;
-
-    const channel = supabase.channel(`aani-call-user-${recipientId}`, { config: { broadcast: { self: false } } });
-    const pending = new Promise<RealtimeChannel>((resolve, reject) => {
-      let settled = false;
-      const timeoutId = window.setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        reject(new Error('انتهت مهلة الاتصال بخدمة المكالمات.'));
-      }, 8000);
-      channel.subscribe(status => {
-        if (status === 'SUBSCRIBED' && !settled) {
-          settled = true;
-          window.clearTimeout(timeoutId);
-          resolve(channel);
-        } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') && !settled) {
-          settled = true;
-          window.clearTimeout(timeoutId);
-          reject(new Error('تعذر الاتصال بقناة المكالمة.'));
-        }
-      });
-    }).catch(error => {
-      outboundChannelsRef.current.delete(recipientId);
-      void supabase.removeChannel(channel);
-      throw error;
-    });
-    outboundChannelsRef.current.set(recipientId, pending);
-    return pending;
-  }, []);
-
-  const closeOutboundChannels = useCallback(() => {
-    const channels = [...outboundChannelsRef.current.values()];
-    outboundChannelsRef.current.clear();
-    channels.forEach(channelPromise => {
-      void channelPromise.then(channel => supabase.removeChannel(channel)).catch(() => undefined);
-    });
-  }, []);
-
   /**
    * خزن مرشح ICE على الخادم للمكالمة. قبل نجاح حفظ جلسة المكالمة تُحجز
    * المرشحات محلياً ثم تُرسل فور تأكيد وجود الصف، فلا يضيع مرشح بسبب سباق
@@ -583,14 +544,19 @@ export default function CallManager({
       }
       if (saved === 'queued' || saved === 'inactive') return;
     }
-    const channel = await getOutboundChannel(signal.to);
-    const result = await channel.send({
-      type: 'broadcast',
-      event: 'signal',
-      payload: { ...signal, from: currentUserId },
+    // الإشارة تُرسل عبر الخادم: يتحقق من الهوية والاتجاه والحظر في الاتجاهين،
+    // ثم ينشرها private=true في صندوق المستلم، فلا ينضم المرسل إلى صندوق غيره.
+    const { error } = await supabase.rpc('aani_send_call_signal', {
+      p_recipient: signal.to,
+      p_payload: { ...signal, from: currentUserId },
     });
-    if (result !== 'ok') throw new Error('تعذر إرسال إشارة المكالمة.');
-  }, [currentUserId, getOutboundChannel, persistIceCandidate]);
+    if (error) {
+      if (error.code === '42501' && /blocked/i.test(error.message)) {
+        throw new Error('لا يمكن إجراء مكالمة مع هذا الحساب.');
+      }
+      throw new Error('تعذر إرسال إشارة المكالمة.');
+    }
+  }, [currentUserId, persistIceCandidate]);
 
   const finishCall = useCallback((reason = 'ended', notifyPeer = true) => {
     const activeCall = callRef.current;
@@ -629,12 +595,9 @@ export default function CallManager({
     if (remoteRenegotiationReadyRef.current === activeCall.callId) remoteRenegotiationReadyRef.current = null;
     if (notifyPeer) {
       void sendSignal({ type: 'hangup', callId: activeCall.callId, to: activeCall.peer.id, reason })
-        .catch(error => console.warn('[calls] تعذر إرسال إنهاء المكالمة:', error))
-        .finally(closeOutboundChannels);
-    } else {
-      closeOutboundChannels();
+        .catch(error => console.warn('[calls] تعذر إرسال إنهاء المكالمة:', error));
     }
-  }, [closeOutboundChannels, releaseAudioRoute, sendSignal, setActiveCall, stopRingtone]);
+  }, [releaseAudioRoute, sendSignal, setActiveCall, stopRingtone]);
 
   const showTerminalStatus = useCallback((callId: string, status: CallTerminalStatus, notifyPeer = true) => {
     const activeCall = callRef.current;
@@ -1146,6 +1109,9 @@ export default function CallManager({
       if (payload.mode !== 'audio' && payload.mode !== 'video') return;
       setPickerOpen(false);
       const profile = await fetchCallPeerProfile(payload.from);
+      const relationship = await fetchBlockRelationship(payload.from);
+      // حالة مجهولة أو حظر: لا تُعرض المكالمة الواردة (إخفاق مغلق).
+      if (relationship !== 'none') return;
       const callAfterProfile = callRef.current;
       if (callAfterProfile) {
         if (callAfterProfile.callId !== payload.callId) {
@@ -1255,18 +1221,51 @@ export default function CallManager({
 
   useEffect(() => {
     inboxReadyRef.current = false;
-    const channel = supabase
-      .channel(`aani-call-user-${currentUserId}`, { config: { broadcast: { self: false } } })
-      .on('broadcast', { event: 'signal' }, ({ payload }) => receiveSignalRef.current(payload))
-      .subscribe(status => {
-        if (status === 'SUBSCRIBED') inboxReadyRef.current = true;
-        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') inboxReadyRef.current = false;
-      });
-    inboxChannelRef.current = channel;
+    let cancelled = false;
+    let activeChannel: RealtimeChannel | null = null;
+    let retryTimer: number | null = null;
+    let attempt = 0;
+    // قناة الصندوق خاصة دائماً (private: true): لا رجوع إلى قناة عامة، لأن
+    // العام لا يمر بسياسات القراءة/الحظر. عند الفشل نعيد المحاولة بقناة خاصة.
+    const connect = () => {
+      if (cancelled) return;
+      const channel = supabase
+        .channel(`aani-call-user-${currentUserId}`, {
+          config: { private: true, broadcast: { self: false } },
+        })
+        .on('broadcast', { event: 'signal' }, ({ payload }) => receiveSignalRef.current(payload))
+        .subscribe(status => {
+          if (cancelled) return;
+          if (status === 'SUBSCRIBED') {
+            attempt = 0;
+            inboxReadyRef.current = true;
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            inboxReadyRef.current = false;
+            if (retryTimer !== null) return;
+            const delay = Math.min(8000, 800 * 2 ** Math.min(attempt, 4));
+            attempt += 1;
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null;
+              if (cancelled) return;
+              if (activeChannel) void supabase.removeChannel(activeChannel);
+              connect();
+            }, delay);
+          }
+        });
+      activeChannel = channel;
+      inboxChannelRef.current = channel;
+    };
+    connect();
     return () => {
+      cancelled = true;
       inboxReadyRef.current = false;
-      if (inboxChannelRef.current === channel) inboxChannelRef.current = null;
-      void supabase.removeChannel(channel);
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (activeChannel && inboxChannelRef.current === activeChannel) inboxChannelRef.current = null;
+      if (activeChannel) void supabase.removeChannel(activeChannel);
+      activeChannel = null;
     };
   }, [currentUserId]);
 
@@ -1353,6 +1352,17 @@ export default function CallManager({
     }
 
     const peer = makeCallPeerFromProfile(profile);
+    // حقيقة الحظر من الخادم وليس من الأزرار وحدها: لا مكالمة صادرة بين محظورين،
+    // وفشل التحقق (RPC/شبكة) يمنع المكالمة بدلاً من اعتباره «لا حظر».
+    const relationship = await fetchBlockRelationship(peer.id);
+    if (relationship === 'unknown') {
+      toast.error('تعذر التحقق من حالة الحظر. حاول مرة أخرى.');
+      return;
+    }
+    if (relationship !== 'none') {
+      toast.info('لا يمكن إجراء مكالمة مع هذا الحساب.');
+      return;
+    }
     const callId = createCallId();
     setPickerOpen(false);
     setMinimizedPosition(null);
@@ -1476,6 +1486,29 @@ export default function CallManager({
   const acceptCall = useCallback(async () => {
     const incomingCall = callRef.current;
     if (!incomingCall || incomingCall.phase !== 'incoming' || !incomingCall.offer || incomingCall.accepting || incomingCall.dismissing) return;
+    // حارس ضد نقرتين متتاليتين أثناء انتظار تحقق الحظر.
+    if (acceptingCallRef.current === incomingCall.callId) return;
+    acceptingCallRef.current = incomingCall.callId;
+    const releaseAcceptGuard = () => {
+      if (acceptingCallRef.current === incomingCall.callId) acceptingCallRef.current = null;
+    };
+    // لا قبول لمكالمة والحظر غير محقق: الحالة المجهولة تمنع القبول أيضاً.
+    const relationship = await fetchBlockRelationship(incomingCall.peer.id);
+    if (relationship === 'unknown') {
+      releaseAcceptGuard();
+      toast.error('تعذر التحقق من حالة الحظر. حاول مرة أخرى.');
+      return;
+    }
+    if (relationship !== 'none') {
+      releaseAcceptGuard();
+      toast.info('لا يمكن إجراء مكالمة مع هذا الحساب.');
+      finishCall('blocked', true);
+      return;
+    }
+    if (callRef.current?.callId !== incomingCall.callId || callRef.current.phase !== 'incoming') {
+      releaseAcceptGuard();
+      return;
+    }
     stopRingtone();
     setNativeHiddenCallId(null);
     setActiveCall({ ...incomingCall, accepting: true });
@@ -1587,6 +1620,8 @@ export default function CallManager({
         toast.error('تعذر قبول المكالمة. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى.');
       }
       if (callRef.current?.callId === incomingCall.callId) finishCall(permissionError ? 'permission-denied' : 'accept-failed');
+    } finally {
+      releaseAcceptGuard();
     }
   }, [acceptCallSessionOnServer, applyStoredRemoteCandidates, createPeerConnection, finishCall, flushEarlyCandidates, flushPendingLocalCandidates, releaseAudioRoute, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, showTerminalStatus, stopRingtone]);
 
@@ -2091,10 +2126,7 @@ export default function CallManager({
     const activeCall = callRef.current;
     if (activeCall && !activeCall.dismissing && !activeCall.terminalStatus) {
       void sendSignal({ type: 'hangup', callId: activeCall.callId, to: activeCall.peer.id, reason: 'ended' })
-        .catch(() => undefined)
-        .finally(closeOutboundChannels);
-    } else {
-      closeOutboundChannels();
+        .catch(() => undefined);
     }
     peerConnectionRef.current?.close();
     peerConnectionRef.current = null;
@@ -2102,7 +2134,7 @@ export default function CallManager({
     remoteStreamRef.current = null;
     localStreamRef.current?.getTracks().forEach(track => track.stop());
     localStreamRef.current = null;
-  }, [closeOutboundChannels, releaseAudioRoute, sendSignal, stopRingtone]);
+  }, [releaseAudioRoute, sendSignal, stopRingtone]);
 
   const handleLocalPipPointerDown = useCallback((event: ReactPointerEvent<HTMLVideoElement>) => {
     event.stopPropagation();

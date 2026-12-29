@@ -15,6 +15,7 @@ import {
   shouldDeferReelsBatch,
 } from '@/lib/reelsBatches';
 import { currentReelsViewingSession, isReelsCacheFresh } from '@/lib/reelsViewingSession';
+import { BLOCK_CHANGED_EVENT, type BlockChangedDetail } from '@/lib/blockState';
 
 // ذاكرة مؤقتة على مستوى الوحدة (بديل Keep-Alive/staleTime):
 // عند التنقل بين التبويبات (الرئيسية/الريلز/الملف الشخصي) تُركَّب
@@ -30,6 +31,20 @@ const postsCacheGeneration = new Map<string, number>();
 // على ترتيب جديد من الخادم. لا تُستخدم إلا لمفتاح الريلز.
 const postsCacheFetchMark = new Map<string, { session: number; at: number }>();
 const REELS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+// تنظيف ذاكرة المنشورات من الطرف المحظور فور أي حظر، حتى لو لم تكن شاشة
+// الرئيسية/الريلز/الملف مثبّتة وقت الحظر، فلا تعود منشوراته عند فتحها لاحقاً.
+if (typeof window !== 'undefined') {
+  window.addEventListener(BLOCK_CHANGED_EVENT, (event) => {
+    const detail = (event as CustomEvent<BlockChangedDetail>).detail;
+    const targetId = detail?.targetId;
+    if (!targetId || !detail?.blocked) return;
+    postsCache.forEach((cached, key) => {
+      const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+      if (next.length !== cached.length) postsCache.set(key, next);
+    });
+  });
+}
 
 interface RepostRow {
   post_id: string;
@@ -1367,13 +1382,35 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     // الصريح في الرئيسية/الريلز، وaani:repost-changed للملف الشخصي وحده فلا
     // تُجلب قوائم الرئيسية أو الريلز ولا يتغيّر ترتيبها من إعادة النشر.
     const unregisterEvents = registerPostsListEvents({ query, refresh });
+    const onBlockChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BlockChangedDetail>).detail;
+      if (!detail || typeof detail.targetId !== 'string' || !detail.targetId) return;
+      const targetId = detail.targetId;
+      if (detail.blocked) {
+        // إزالة فورية من الذاكرة والحالة قبل أي جلب، فلا تبقى منشورات المحظور.
+        postsCache.forEach((cached, key) => {
+          if (!key.endsWith(`:${currentUserId}`)) return;
+          const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+          if (next.length !== cached.length) postsCache.set(key, next);
+        });
+        setPostState(current => {
+          if (current.key !== cacheKey) return current;
+          const next = current.posts.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+          return next.length === current.posts.length ? current : { key: current.key, posts: next };
+        });
+      }
+      // على الحظر والرفع معاً: جلب جديد من الخادم (المصدر الموثوق) لتصحيح القائمة.
+      void refresh(true, 'background');
+    };
+    window.addEventListener(BLOCK_CHANGED_EVENT, onBlockChanged);
     return () => {
       // إبطال صلاحية أي طلب سابق عند تغيّر المفتاح أو مغادرة المكوّن: نتائجه
       // تبقى في ذاكرة مفتاحه، لكنها لا تكتب على حالة الشاشة.
       requestIdRef.current += 1;
       unregisterEvents();
+      window.removeEventListener(BLOCK_CHANGED_EVENT, onBlockChanged);
     };
-  }, [refresh, cacheKey]);
+  }, [refresh, cacheKey, currentUserId, query]);
 
   const interactionVersion = useInteractionsVersion();
   const currentPosts = useMemo(

@@ -10,6 +10,7 @@ import EmptyState from './EmptyState';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { openSoundPicker, type PendingPostSound } from '@/lib/sounds';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { loadBlockedUserIds } from '@/lib/blockState';
 import { cleanUsername, displayName, type PostDestination, type PostMetadataTag, type Profile, type VideoCropTransform, type VideoTrimRange } from '@/lib/types';
 import { appendVideoTrimFragment, buildVideoMediaUrl } from '@/lib/videoMedia';
 
@@ -207,8 +208,9 @@ export default function CreatePostModal({
           }
 
           const seen = new Set<string>();
+          const blocked = await loadBlockedUserIds(userId);
           const candidates = [...(usernameResult.data || []), ...(nameResult.data || [])]
-            .filter(person => person.id !== userId && !seen.has(person.id) && Boolean(seen.add(person.id)))
+            .filter(person => person.id !== userId && !blocked.has(person.id) && !seen.has(person.id) && Boolean(seen.add(person.id)))
             .slice(0, 8) as MentionCandidate[];
           setMentionCandidates(candidates);
         } catch {

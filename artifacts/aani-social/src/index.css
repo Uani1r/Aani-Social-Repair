@@ -4166,6 +4166,43 @@ body.aani-immersive .unified-top-bar {
   background: #171717;
 }
 
+.messages-composer.messages-unblock-button {
+  align-items: center;
+  justify-content: center;
+  direction: rtl;
+  width: auto;
+  color: #000;
+  background: #fff;
+  border-color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.messages-composer.messages-unblock-button:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
+.messages-blocked-bar {
+  display: flex;
+  min-height: 56px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  direction: rtl;
+  margin: 12px 16px 16px;
+  border: 1px solid #383838;
+  border-radius: 28px;
+  padding: 6px 16px;
+  background: #171717;
+  color: #b8b8b8;
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
+
 /* مؤشر «جاري الكتابة»: ارتفاع ثابت يُحجز دائماً، فلا يتحرك الخيط أو مربع الكتابة.
    في RTL يبدأ صف flex من اليمين (جهة رسائلي)، لذا نُلزم المحتوى بالنهاية
    inline-end ليظهر في أقصى اليسار فوق مربع الكتابة، تحت رسائل الطرف الآخر. */
@@ -5388,6 +5425,12 @@ body.aani-immersive .unified-top-bar {
 }
 
 .app-frame.is-message-thread .messages-composer {
+  width: calc(100% - 20px);
+  margin: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.app-frame.is-message-thread .messages-blocked-bar {
   width: calc(100% - 20px);
   margin: 10px 10px calc(10px + env(safe-area-inset-bottom));
   box-sizing: border-box;

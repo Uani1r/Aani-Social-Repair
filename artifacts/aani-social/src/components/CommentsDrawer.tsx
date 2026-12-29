@@ -25,6 +25,7 @@ import {
   type CommentWithDetails,
 } from '../lib/interactions';
 import { supabase, supabaseConfigured, storageBucket } from '../lib/supabase';
+import { loadBlockedUserIds, notifyBlockChanged } from '../lib/blockState';
 import { cleanUsername, displayName } from '../lib/types';
 import { extractMentions, findActiveMention, type MentionQuery } from '../lib/mentions';
 import { useBottomSheetDismiss } from '../hooks/useBottomSheetDismiss';
@@ -412,8 +413,17 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   }, [isOpen, currentUserId, postOwnerId]);
 
   useEffect(() => {
-    setBlockedUserIds(readLocalBlockedUserIds(currentUserId));
-  }, [currentUserId]);
+    const local = readLocalBlockedUserIds(currentUserId);
+    setBlockedUserIds(local);
+    if (!isOpen || !currentUserId || !supabaseConfigured) return;
+    let active = true;
+    void loadBlockedUserIds(currentUserId).then(ids => {
+      if (!active) return;
+      const merged = new Set([...local, ...ids]);
+      setBlockedUserIds(merged);
+    });
+    return () => { active = false; };
+  }, [currentUserId, isOpen]);
 
   useEffect(() => {
     const ids = new Set<string>();
@@ -650,6 +660,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
 
     return mentionCandidates
       .filter((person) => {
+        if (blockedUserIds.has(person.id)) return false;
         const username = (person.username ?? '').toLowerCase();
         const fullName = (person.full_name ?? '').toLowerCase();
         const displayName = (person.display_name ?? '').toLowerCase();
@@ -657,7 +668,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         return username.includes(needle) || fullName.includes(needle) || displayName.includes(needle);
       })
       .slice(0, 6);
-  }, [mentionCandidates, mentionQuery]);
+  }, [mentionCandidates, mentionQuery, blockedUserIds]);
 
   const insertMention = () => {
     const prefix = content && !content.endsWith(' ') ? `${content} ` : content;
@@ -1163,26 +1174,34 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
     const name = displayName(comment.profiles);
     if (!window.confirm(`هل تريد حظر ${name}؟ سيُمنع من التواصل معك.`)) return;
 
-    const localBlockedUserIds = readLocalBlockedUserIds(currentUserId);
-    localBlockedUserIds.add(comment.user_id);
-    writeLocalBlockedUserIds(currentUserId, localBlockedUserIds);
-    setBlockedUserIds(localBlockedUserIds);
     setPendingActionIds((prev) => ({ ...prev, [comment.id]: true }));
+
+    const applyLocalBlock = (localOnly: boolean) => {
+      const localBlockedUserIds = readLocalBlockedUserIds(currentUserId);
+      localBlockedUserIds.add(comment.user_id);
+      writeLocalBlockedUserIds(currentUserId, localBlockedUserIds);
+      setBlockedUserIds(localBlockedUserIds);
+      notifyBlockChanged({ actorId: currentUserId, targetId: comment.user_id, blocked: true });
+      toast.success(localOnly ? 'تم حظر الحساب على هذا الجهاز' : 'تم حظر الحساب');
+    };
 
     try {
       const { error } = await supabase.rpc('aani_block_user', {
         p_blocked_user_id: comment.user_id,
       });
-      if (error) throw error;
-      toast.success('تم حظر الحساب');
+      if (error) {
+        if (isMissingOptionalModerationAction('aani_block_user', error)) {
+          applyLocalBlock(true);
+        } else {
+          throw error;
+        }
+      } else {
+        applyLocalBlock(false);
+      }
       await loadComments(false);
     } catch (error) {
-      if (isMissingOptionalModerationAction('aani_block_user', error)) {
-        toast.success('تم حظر الحساب على هذا الجهاز');
-      } else {
-        console.warn('[comments] تم حفظ الحظر محلياً فقط:', error);
-        toast.success('تم حظر الحساب على هذا الجهاز');
-      }
+      console.warn('[comments] تعذر حظر الحساب:', error);
+      toast.error(error instanceof Error ? error.message : 'تعذر حظر الحساب. حاول مرة أخرى.');
     } finally {
       setPendingActionIds((prev) => {
         const next = { ...prev };
