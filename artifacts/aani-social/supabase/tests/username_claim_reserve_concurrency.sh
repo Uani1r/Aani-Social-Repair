@@ -160,7 +160,7 @@ run_claim_vs_reserve() {
   else
     assert_eq "$reserve_ok" "1" "case1($label) claim failed so reserve must be the single winner"
     assert_eq "$(q "select state || ':' || coalesce(user_id::text, '') || ':' || coalesce(reserved_until::text, '') from public.username_registry where username = '$name';")" \
-      "reserved:::" "case1($label) registry must be a permanent reserved row"
+      "reserved::" "case1($label) registry must be a permanent reserved row"
     assert_eq "$(q "select username from public.profiles where id = '$USER_ONE';")" "$BASE_ONE" \
       "case1($label) losing claimant profile must stay unchanged"
     assert_eq "$(q "select count(*) from public.profiles where username = '$name';")" "0" \
@@ -207,7 +207,7 @@ run_rest_vs_reserve() {
   else
     assert_eq "$reserve_ok" "1" "case2($label) REST failed so reserve must be the single winner"
     assert_eq "$(q "select state || ':' || coalesce(user_id::text, '') || ':' || coalesce(reserved_until::text, '') from public.username_registry where username = '$name';")" \
-      "reserved:::" "case2($label) registry must be a permanent reserved row"
+      "reserved::" "case2($label) registry must be a permanent reserved row"
     assert_eq "$(q "select username from public.profiles where id = '$USER_ONE';")" "$BASE_ONE" \
       "case2($label) losing REST update must leave the profile unchanged"
     assert_eq "$(q "select count(*) from public.username_registry_audit where username = '$name' and new_state = 'claimed';")" "0" \
