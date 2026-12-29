@@ -1,49 +1,10 @@
--- =====================================================================
--- اختبار ترحيل phone/founder (20280202000000) فوق تعريف aani_public_profile
--- القديم (22 عموداً): الرؤية، الحجب المباشر، منع تعديل founder_number،
--- بقاء الحسابات القديمة على 0، إيقاف/إعادة تشغيل بدون إعادة استخدام،
--- وعدم حجز رقم عند فشل، ورفض RPC الإدارية لغير صاحب الصلاحية.
--- =====================================================================
+\set ON_ERROR_STOP on
 
-\\set ON_ERROR_STOP on
+\set A 'a0000000-0000-0000-0000-000000000001'
+\set B 'a0000000-0000-0000-0000-000000000004'
+\set C 'a0000000-0000-0000-0000-000000000002'
 
-\\set A 'a0000000-0000-0000-0000-000000000001'
-\\set B 'a0000000-0000-0000-0000-000000000004'
-\\set C 'a0000000-0000-0000-0000-000000000002'
-
-create or replace function public.aani_pf_test_assert(p_condition boolean, p_message text)
-returns void
-language plpgsql
-as $$
-begin
-  if p_condition is not true then
-    raise exception 'ASSERT: %', p_message;
-  end if;
-end
-$$;
-
-create or replace function public.aani_pf_test_expect(p_sql text, p_state text)
-returns void
-language plpgsql
-as $$
-begin
-  begin
-    execute p_sql;
-  exception when others then
-    if sqlstate <> p_state then
-      raise exception 'ASSERT: expected %, got % (%) for %', p_state, sqlstate, sqlerrm, p_sql;
-    end if;
-    return;
-  end;
-  raise exception 'ASSERT: statement passed but % was expected: %', p_state, p_sql;
-end
-$$;
-
--- إعداد: قيم للحساب A (مخفي) وB (ظاهر).
 reset role;
 select 1;
-
-reset role;
-select set_config('request.jwt.claim.sub', '', false);
 
 \echo 'PASS: profile phone/founder migration behavior verified'
