@@ -1572,4 +1572,254 @@ begin
   end if;
 end $$;
 
+-- =====================================================================
+-- 12) اسم الحساب الرسمي ani (20280205000000): للحساب الرسمي الموثوق وحده،
+--     ويبقى محجوزاً عن المستخدم العادي من دون تغيير قوائم الأسماء الأخرى.
+-- =====================================================================
+insert into auth.users (id, email) values
+  ('0f0f0f0f-0f0f-4f0f-8f0f-000000000001', 'official_holder@example.com')
+on conflict (id) do nothing;
+insert into public.profiles (id, username, full_name) values
+  ('0f0f0f0f-0f0f-4f0f-8f0f-000000000001', 'official_holder', 'Official Holder')
+on conflict (id) do nothing;
+insert into public.aani_admin_accounts (user_id, capability) values
+  ('0f0f0f0f-0f0f-4f0f-8f0f-000000000001', 'official')
+on conflict (user_id) do update set capability = excluded.capability;
+
+do $$
+declare
+  v_premium text[] := public._aani_username_premium_names();
+  v_protected text[] := public._aani_username_protected_list();
+  v_official_names text[] := public._aani_username_official_account_names();
+begin
+  -- ani ليس من الأسماء المميزة الـ36 ولا من القوائم المحمية، والقوائم الأخرى كما هي.
+  if cardinality(v_premium) <> 36 or public._aani_username_is_premium('ani') then
+    raise exception 'ASSERT: ani must not be added to the premium list';
+  end if;
+  if v_official_names is distinct from array['ani']::text[] then
+    raise exception 'ASSERT: ani must be the only official-account name (got %)', v_official_names;
+  end if;
+  if public._aani_username_is_protected('ani') then
+    raise exception 'ASSERT: ani must stay outside the protected lists';
+  end if;
+  if not public._aani_username_is_protected('admin')
+     or not public._aani_username_is_protected('google')
+     or not public._aani_username_is_protected('instagram')
+     or not public._aani_username_is_premium('a')
+     or cardinality(v_protected) = 0 then
+    raise exception 'ASSERT: other protected and premium names must remain unchanged';
+  end if;
+  -- السجل يبدأ reserved بلا مالك (لا يوجد ani سابق في قاعدة الاختبار).
+  if (select state from public.username_registry where username = 'ani') <> 'reserved'
+     or (select user_id from public.username_registry where username = 'ani') is not null then
+    raise exception 'ASSERT: ani must start as a permanent reserved row';
+  end if;
+end $$;
+
+-- المستخدم العادي: ani محجوز عنه بكل صيغ التطبيع، ولا يطالب به ولا يكتبه REST.
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
+set role authenticated;
+
+do $$
+declare
+  account_b constant uuid := '22222222-2222-2222-2222-222222222222';
+  rejected boolean;
+begin
+  if public.aani_username_status('ani') <> 'reserved'
+     or public.aani_username_status('ANI') <> 'reserved'
+     or public.aani_username_status('Ani') <> 'reserved' then
+    raise exception 'ASSERT: ani must read as reserved to a normal user in every case';
+  end if;
+
+  rejected := false;
+  begin
+    perform public.aani_claim_username('ani');
+  exception when insufficient_privilege then rejected := true;
+  end;
+  if not rejected then
+    raise exception 'ASSERT: a normal user must not claim ani';
+  end if;
+
+  rejected := false;
+  begin
+    update public.profiles set username = 'ani' where id = account_b;
+  exception when insufficient_privilege then rejected := true;
+  end;
+  if not rejected then
+    raise exception 'ASSERT: a normal user must not take ani by direct update';
+  end if;
+end $$;
+
+-- الحساب الرسمي الموثوق: يرى ani متاحاً ثم يطالب به ويصبح مالكه.
+select set_config('request.jwt.claim.sub', '0f0f0f0f-0f0f-4f0f-8f0f-000000000001', false);
+set role authenticated;
+
+do $$
+declare
+  v_official constant uuid := '0f0f0f0f-0f0f-4f0f-8f0f-000000000001';
+begin
+  if public.aani_username_status('ani') <> 'available' then
+    raise exception 'ASSERT: the official account must see ani as selectable';
+  end if;
+  if public.aani_claim_username('Ani') <> 'ani' then
+    raise exception 'ASSERT: the official account must claim ani with normalisation';
+  end if;
+  if (select username from public.profiles where id = v_official) <> 'ani' then
+    raise exception 'ASSERT: the official account must hold ani';
+  end if;
+  if public.aani_username_status('ani') <> 'self' then
+    raise exception 'ASSERT: the official owner must see ani as self';
+  end if;
+end $$;
+
+reset role;
+
+do $$
+declare
+  v_official constant uuid := '0f0f0f0f-0f0f-4f0f-8f0f-000000000001';
+begin
+  if (select state from public.username_registry where username = 'ani') <> 'claimed'
+     or (select user_id from public.username_registry where username = 'ani') is distinct from v_official then
+    raise exception 'ASSERT: ani must be claimed by the official account';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'ani' and previous_state = 'reserved' and new_state = 'claimed'
+        and new_user_id = v_official) <> 1 then
+    raise exception 'ASSERT: the official claim must be audited once';
+  end if;
+end $$;
+
+-- بعد امتلاك الحساب الرسمي: يبقى محجوزاً/مأخوذاً عن المستخدم العادي.
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
+set role authenticated;
+
+do $$
+declare
+  account_b constant uuid := '22222222-2222-2222-2222-222222222222';
+  rejected boolean;
+begin
+  if public.aani_username_status('ani') <> 'claimed' then
+    raise exception 'ASSERT: ani must read as claimed to a normal user once owned';
+  end if;
+  rejected := false;
+  begin
+    perform public.aani_claim_username('ani');
+  exception when insufficient_privilege or unique_violation then rejected := true;
+  end;
+  if not rejected then
+    raise exception 'ASSERT: a normal user must not take ani from the official account';
+  end if;
+end $$;
+
+-- الحساب الرسمي يترك ani: يبقى reserved ولا يعود available.
+select set_config('request.jwt.claim.sub', '0f0f0f0f-0f0f-4f0f-8f0f-000000000001', false);
+set role authenticated;
+
+do $$
+declare
+  v_official constant uuid := '0f0f0f0f-0f0f-4f0f-8f0f-000000000001';
+begin
+  update public.profiles set username = 'official_second' where id = v_official;
+end $$;
+
+reset role;
+
+do $$
+begin
+  if (select state from public.username_registry where username = 'ani') <> 'reserved'
+     or (select user_id from public.username_registry where username = 'ani') is not null
+     or (select reserved_until from public.username_registry where username = 'ani') is not null then
+    raise exception 'ASSERT: ani must stay permanently reserved after the owner renames';
+  end if;
+  if (select count(*) from public.username_registry_audit
+      where username = 'ani' and previous_state = 'claimed' and new_state = 'reserved') <> 1 then
+    raise exception 'ASSERT: leaving ani must be audited once as reserved release';
+  end if;
+end $$;
+
+-- المستخدم العادي لا يستطيع أخذه بعد تركه.
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
+set role authenticated;
+
+do $$
+declare
+  rejected boolean;
+begin
+  if public.aani_username_status('ani') <> 'reserved' then
+    raise exception 'ASSERT: ani must stay unavailable to a normal user after release';
+  end if;
+  rejected := false;
+  begin
+    perform public.aani_claim_username('ani');
+  exception when insufficient_privilege then rejected := true;
+  end;
+  if not rejected then
+    raise exception 'ASSERT: a normal user must not claim ani after release';
+  end if;
+end $$;
+
+-- المنح الإداري: ani لا يُمنح إلا لحساب له نطاق official الخادمي.
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
+set role authenticated;
+
+do $$
+declare
+  v_result jsonb;
+begin
+  v_result := public.aani_admin_grant_premium_username('ani', 'user.b');
+  if (v_result ->> 'ok') is distinct from 'false' then
+    raise exception 'ASSERT: granting ani to a non-official account must be refused (%)', v_result;
+  end if;
+
+  v_result := public.aani_admin_grant_premium_username('ani', 'official_second');
+  if (v_result ->> 'ok') is distinct from 'true'
+     or (v_result ->> 'changed')::boolean is not true
+     or (v_result ->> 'username') <> 'ani' then
+    raise exception 'ASSERT: granting ani to the official account must succeed (%)', v_result;
+  end if;
+end $$;
+
+reset role;
+
+do $$
+declare
+  v_official constant uuid := '0f0f0f0f-0f0f-4f0f-8f0f-000000000001';
+begin
+  if (select username from public.profiles where id = v_official) <> 'ani'
+     or (select state from public.username_registry where username = 'ani') <> 'claimed'
+     or (select user_id from public.username_registry where username = 'ani') is distinct from v_official then
+    raise exception 'ASSERT: the official account must own ani after the admin grant';
+  end if;
+  -- قائمة الأسماء المميزة العامة لم تتغير بعد المنح.
+  if (select count(*) from public.username_registry where username = any (public._aani_username_premium_names())) <> 36 then
+    raise exception 'ASSERT: the premium registry rows must stay exactly 36';
+  end if;
+end $$;
+
+-- حذف الحساب الرسمي: ani يبقى reserved ولا يُحرَّر إلى available.
+delete from auth.users where id = '0f0f0f0f-0f0f-4f0f-8f0f-000000000001';
+
+do $$
+begin
+  if (select state from public.username_registry where username = 'ani') <> 'reserved'
+     or (select user_id from public.username_registry where username = 'ani') is not null then
+    raise exception 'ASSERT: deleting the official account must keep ani reserved';
+  end if;
+  if not exists (
+    select 1 from public.username_registry_audit
+    where username = 'ani' and previous_state = 'claimed' and new_state = 'reserved'
+      and previous_user_id = '0f0f0f0f-0f0f-4f0f-8f0f-000000000001'
+      and reason like '%retained%'
+  ) then
+    raise exception 'ASSERT: retaining ani after deletion must be audited';
+  end if;
+  if not public._aani_username_is_protected('admin')
+     or not public._aani_username_is_protected('google')
+     or public._aani_username_is_protected('ani')
+     or public._aani_username_is_premium('ani')
+     or cardinality(public._aani_username_premium_names()) <> 36 then
+    raise exception 'ASSERT: other protected and premium names must stay unchanged';
+  end if;
+end $$;
+
 \echo 'username_reserved_admin: all assertions passed'
