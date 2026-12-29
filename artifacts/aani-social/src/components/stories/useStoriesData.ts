@@ -5,6 +5,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { registerContentRefreshRequest } from '@/lib/contentRefresh';
 import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
+import { BLOCK_CHANGED_EVENT, type BlockChangedDetail } from '@/lib/blockState';
 import { fetchViewerStories, STORY_COLUMNS } from './storiesData';
 import {
   normalizeStoryAuthor,
@@ -191,9 +192,27 @@ export function useStoriesData({
     const onContentRefresh = (event: Event) => {
       registerContentRefreshRequest(event, fetchStories());
     };
+    const onBlockChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BlockChangedDetail>).detail;
+      if (!detail || typeof detail.targetId !== 'string' || !detail.targetId) return;
+      const targetId = detail.targetId;
+      if (detail.blocked) {
+        setGroupedStories(current => {
+          if (!current[targetId]) return current;
+          const next = { ...current };
+          delete next[targetId];
+          return next;
+        });
+      }
+      void fetchStories();
+    };
     window.addEventListener('aani:content-refresh', onContentRefresh);
-    return () => window.removeEventListener('aani:content-refresh', onContentRefresh);
-  }, [fetchStories]);
+    window.addEventListener(BLOCK_CHANGED_EVENT, onBlockChanged);
+    return () => {
+      window.removeEventListener('aani:content-refresh', onContentRefresh);
+      window.removeEventListener(BLOCK_CHANGED_EVENT, onBlockChanged);
+    };
+  }, [fetchStories, setGroupedStories]);
 
   // بث القصص: بدون اشتراك Realtime لا يعرف شريط المشاهد أن حساباً متابَعاً
   // نشر قصة جديدة أثناء بقائه في التطبيق. RLS في Supabase يقرر الأحداث

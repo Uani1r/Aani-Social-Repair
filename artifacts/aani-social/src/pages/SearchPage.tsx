@@ -10,6 +10,7 @@ import { requestContentRefresh } from '@/lib/contentRefresh';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { displayName, type Profile } from '@/lib/types';
+import { loadBlockedUserIds, subscribeBlockChanged } from '@/lib/blockState';
 
 const searchStateCache = new Map<string, { term: string; profiles: Profile[] }>();
 
@@ -148,11 +149,15 @@ export default function SearchPage({ userId }: { userId: string }) {
   const cachedSearch = searchStateCache.get(userId);
   const [term, setTerm] = useState(cachedSearch?.term || '');
   const [profiles, setProfiles] = useState<Profile[]>(cachedSearch?.profiles || []);
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchHistory, setSearchHistory] = useState<Profile[]>([]);
   const searchRequestRef = useRef(0);
   const searchTimeoutRef = useRef<number | null>(null);
+  const termRef = useRef(term);
+  termRef.current = term;
+  const handleSearchRef = useRef<(value: string) => Promise<void>>(async () => undefined);
 
   const historyKey = `aani_search_history_${userId}`;
 
@@ -164,6 +169,33 @@ export default function SearchPage({ userId }: { userId: string }) {
       searchTimeoutRef.current = null;
     };
   }, [historyKey]);
+
+  useEffect(() => {
+    let active = true;
+    void loadBlockedUserIds(userId).then(ids => {
+      if (!active) return;
+      setBlockedIds(ids);
+      setProfiles(current => current.filter(profile => !ids.has(profile.id)));
+    });
+    const unsubscribe = subscribeBlockChanged(detail => {
+      if (detail.actorId && detail.actorId !== userId) return;
+      void loadBlockedUserIds(userId, { force: true }).then(ids => {
+        if (!active) return;
+        setBlockedIds(ids);
+        if (detail.blocked) {
+          setProfiles(current => current.filter(profile => !ids.has(profile.id)));
+        } else {
+          // رفع الحظر: أعد البحث من الخادم كي تعود النتائج المخفية.
+          const currentTerm = termRef.current;
+          if (normalizeSearchQuery(currentTerm)) void handleSearchRef.current(currentTerm);
+        }
+      });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [userId]);
 
   useEffect(() => {
     searchStateCache.set(userId, { term, profiles });
@@ -219,6 +251,7 @@ export default function SearchPage({ userId }: { userId: string }) {
     setLoading(true);
     setSearchError(null);
     try {
+      const blocked = await loadBlockedUserIds(userId);
       // عدد البدائل ≤ 16 لكل حقل ⇒ كل طلب PostgREST محدود الحجم مهما طال النص.
       const variants = getSearchVariants(normalizedQuery);
       const buildFilters = (
@@ -284,6 +317,7 @@ export default function SearchPage({ userId }: { userId: string }) {
       // Map يضمن إزالة التكرار مع الحفاظ على هذا الترتيب.
       const profileById = new Map<string, Profile>();
       tiers.flat().forEach((profile) => {
+        if (blocked.has(profile.id)) return;
         if (profileById.has(profile.id)) return;
         if (scoreProfileMatch(profile, normalizedQuery) > 0) profileById.set(profile.id, profile);
       });
@@ -297,6 +331,8 @@ export default function SearchPage({ userId }: { userId: string }) {
       if (requestId === searchRequestRef.current) setLoading(false);
     }
   };
+
+  handleSearchRef.current = handleSearch;
 
   const handleSearchInput = (nextTerm: string) => {
     setTerm(nextTerm);
@@ -328,6 +364,7 @@ export default function SearchPage({ userId }: { userId: string }) {
   // السحب للتحديث من أعلى البحث: يعيد البحث نفسه بالمصطلح الحالي — لا يمسح
   // المصطلح ولا سجل البحث، ويبقى البحث المعروض كما هو حتى تصل النتائج الجديدة.
   // مؤشر Ani الموحّد في Shell يظهر أثناء التحديث الفعلي وحده.
+  const visibleProfiles = profiles.filter(profile => !blockedIds.has(profile.id));
   const pullRefreshHandlers = usePullRefresh({
     onRefresh: () => {
       if (!normalizeSearchQuery(term)) return;
@@ -377,7 +414,7 @@ export default function SearchPage({ userId }: { userId: string }) {
             </button>
           </div>
           <div className="space-y-1">
-            {searchHistory.map(profile => (
+            {searchHistory.filter(profile => !blockedIds.has(profile.id)).map(profile => (
               <div key={profile.id} className="flex items-center gap-2 py-2">
                 <Link
                   href={`/profile/${encodeURIComponent(profile.id)}?from=search`}
@@ -426,9 +463,9 @@ export default function SearchPage({ userId }: { userId: string }) {
         </div>
       )}
 
-      {!loading && !searchError && profiles.length > 0 && (
+      {!loading && !searchError && visibleProfiles.length > 0 && (
         <div className="card space-y-2 content-fade-in">
-          {profiles.map(profile => (
+          {visibleProfiles.map(profile => (
             <Link
               key={profile.id}
               href={`/profile/${encodeURIComponent(profile.id)}?from=search`}
@@ -454,7 +491,7 @@ export default function SearchPage({ userId }: { userId: string }) {
         </div>
       )}
 
-      {!loading && !searchError && normalizeSearchQuery(term) && profiles.length === 0 && (
+      {!loading && !searchError && normalizeSearchQuery(term) && visibleProfiles.length === 0 && (
         <div className="card rounded-2xl py-3">
           <EmptyState className="py-4" />
           <p className="text-center text-xs text-zinc-500">جرّب اسماً آخر أو اسم مستخدم بدون @</p>

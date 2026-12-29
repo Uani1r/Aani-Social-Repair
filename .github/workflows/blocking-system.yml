@@ -1,0 +1,237 @@
+name: Blocking system SQL and browser tests
+
+# Focused proof for the comprehensive blocking system:
+#   * SQL/RLS on a temporary PostgreSQL 17 database using the real migration.
+#   * Browser tests for profile unavailability, unblock buttons, search hiding,
+#     conversation composer states and the blocked accounts list.
+on:
+  push:
+    branches: [main, feat/blocking-system]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: blocking-system-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  blocking-system-sql:
+    name: Blocking system SQL/RLS tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_blocking_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_blocking_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the blocking test harness schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_blocking_system_schema.sql
+
+      - name: Apply the blocking migration twice (idempotency)
+        run: |
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_blocking_system.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_blocking_system.sql
+
+      - name: Run the blocking SQL/RLS assertions
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_blocking_system.test.sql
+
+  blocking-system-browser:
+    name: Blocking system browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+          done
+
+      - name: Install Chromium and WebKit
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium webkit > /tmp/pw-install.log 2>&1 || (tail -30 /tmp/pw-install.log; exit 1)
+
+      - name: Run the blocking system browser tests
+        working-directory: artifacts/aani-social
+        shell: bash
+        run: |
+          set +e
+          pnpm exec playwright test tests/browser/blocking-system.spec.ts --config=playwright.blocking.config.ts --project=chromium --project=webkit --reporter=line > /tmp/pw.log 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            grep -nE "^  [0-9]+\) |Error:|Expected:|Received:|at .*(blocking-system\.spec|blockingHarness|appRuntimeClient)\.ts" /tmp/pw.log | head -180
+          fi
+          exit "$status"
+
+  # تكامل حقيقي لصلاحيات Realtime للمكالمات عبر Supabase محلي كامل
+  # (Postgres + Auth + REST + Realtime) بثلاثة حسابات مستقلة A/B/C:
+  # لا يقرأ صندوق المكالمات إلا صاحبه، ولا يرسل إشارة بين محظورين،
+  # والإشارات private فلا تصل القنوات العامة.
+  blocking-system-realtime:
+    name: Blocking call signaling real Realtime integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+          done
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+          github-token: ${{ github.token }}
+
+      - name: Start local Supabase services (Postgres, Auth, REST, Realtime)
+        run: |
+          set -euo pipefail
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo fuser -k 54321/tcp 54322/tcp 54323/tcp 54324/tcp 54329/tcp 2>/dev/null || true
+          mkdir -p "$RUNNER_TEMP/aani-supabase"
+          cd "$RUNNER_TEMP/aani-supabase"
+          supabase init --force
+          if ! grep -q '^\[realtime\]' supabase/config.toml; then
+            printf '\n[realtime]\nenabled = true\n' >> supabase/config.toml
+          fi
+          supabase start
+          supabase status -o env > "$RUNNER_TEMP/supabase.env"
+          set -a
+          source "$RUNNER_TEMP/supabase.env"
+          set +a
+          API="${API_URL:-http://127.0.0.1:54321}"
+          ANON="${ANON_KEY:-${PUBLISHABLE_KEY:-}}"
+          SERVICE="${SERVICE_ROLE_KEY:-${SECRET_KEY:-}}"
+          DB_URL_VALUE="${DB_URL:-postgresql://postgres:postgres@127.0.0.1:54322/postgres}"
+          if [ -z "$ANON" ] || [ -z "$SERVICE" ]; then
+            echo "Missing local Supabase anon/service key"
+            sed 's/=.*/=<redacted>/' "$RUNNER_TEMP/supabase.env"
+            exit 1
+          fi
+          {
+            echo "VITE_SUPABASE_URL=$API"
+            echo "VITE_SUPABASE_ANON_KEY=$ANON"
+            echo "VITE_SUPABASE_PUBLISHABLE_KEY=$ANON"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE"
+            echo "AANI_TEST_DB_URL=$DB_URL_VALUE"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the blocking schema and apply the real migration twice
+        run: |
+          set -euo pipefail
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/integration/blocking_call_realtime_schema.sql
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_blocking_system.sql
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_blocking_system.sql
+          psql "$AANI_TEST_DB_URL" -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
+          sleep 4
+          REALTIME_CONTAINER="$(docker ps -q --filter name=realtime | head -n1)"
+          if [ -n "$REALTIME_CONTAINER" ]; then
+            docker restart "$REALTIME_CONTAINER"
+            sleep 6
+          fi
+
+      - name: Run the real cross-account call signaling permission test
+        working-directory: artifacts/aani-social
+        run: node scripts/tests/blocking-call-realtime.mjs
+
+      - name: Dump local Supabase logs on failure
+        if: failure()
+        run: |
+          set +e
+          RT="$(docker ps -q --filter name=realtime | head -n1)"
+          echo "DIAG_RT_TAIL=$(docker logs "$RT" 2>&1 | tail -n 20 | tr '\n' '|' | cut -c1-1600)"
+          psql "$AANI_TEST_DB_URL" -c "select policyname, permissive from pg_policies where schemaname = 'realtime' and tablename = 'messages' order by policyname;"
+
+      - name: Stop local Supabase
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/aani-supabase" ]; then
+            cd "$RUNNER_TEMP/aani-supabase"
+            supabase stop --no-backup || true
+          fi

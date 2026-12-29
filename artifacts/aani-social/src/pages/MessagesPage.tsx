@@ -28,6 +28,7 @@ import { MessagesSkeleton, ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import ConversationComposerGate from '@/components/messages/ConversationComposerGate';
 import { storageBucket, supabase, supabaseConfigured } from '@/lib/supabase';
+import { notifyBlockChanged } from '@/lib/blockState';
 import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
 import {
   clearLegacyMutedIds,
@@ -1316,6 +1317,8 @@ export default function MessagesPage({
   const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [moderationBusy, setModerationBusy] = useState(false);
+  const [partnerBlockState, setPartnerBlockState] = useState<'none' | 'blocked' | 'blocked_by'>('none');
+  const [composerGateKey, setComposerGateKey] = useState(0);
   const threadRequestRef = useRef(0);
   const shouldFollowLatestRef = useRef(true);
   const initialThreadScrollStateRef = useRef(createInitialThreadScrollState(
@@ -1468,6 +1471,11 @@ export default function MessagesPage({
 
   useLayoutEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
   useEffect(() => { setAttachmentOpen(false); }, [selectedId]);
+
+  useEffect(() => {
+    setPartnerBlockState('none');
+    setComposerGateKey(key => key + 1);
+  }, [selectedId]);
 
   useEffect(() => () => {
     if (emojiPickerCloseTimerRef.current !== null) window.clearTimeout(emojiPickerCloseTimerRef.current);
@@ -1934,6 +1942,20 @@ export default function MessagesPage({
       const mutualIdSet = new Set(mutualIds);
       const profileById = new Map<string, Profile>(((profilesResult.data || []) as Profile[]).map(profile => [profile.id, profile] as [string, Profile]));
       profileById.forEach((profile, profileId) => knownConversationProfilesRef.current.set(profileId, profile));
+      // المحظور B لا تقرأ RLS ملف A؛ نمنح المحادثة المفتوحة عبر رابط/إشعار
+      // ملفاً بديلاً بلا اسم أو صورة كي تفتح الشاشة وتُظهر شريط «غير متوفر».
+      if (selectedId && !profileById.has(selectedId)) {
+        const placeholder: Profile = {
+          id: selectedId,
+          username: '',
+          full_name: 'هذا الحساب غير متوفر',
+          display_name: 'هذا الحساب غير متوفر',
+          avatar_url: null,
+          bio: '',
+        };
+        profileById.set(selectedId, placeholder);
+        knownConversationProfilesRef.current.set(selectedId, placeholder);
+      }
       setMutualFollowers(mutualIds.flatMap(id => {
         const profile = profileById.get(id);
         return profile ? [profile] : [];
@@ -4361,8 +4383,14 @@ export default function MessagesPage({
       try {
         const { error } = await supabase.rpc('aani_block_user', { p_blocked_user_id: contactId });
         if (error) throw error;
-        if (selectedId === contactId) handleBackToMessages();
-        await loadConversationList();
+        notifyBlockChanged({ actorId: currentUserId, targetId: contactId, blocked: true });
+        if (selectedId === contactId) {
+          setPartnerBlockState('blocked');
+          setComposerGateKey(key => key + 1);
+          await Promise.all([loadConversationList({ quiet: true }), loadThread({ quiet: true })]);
+        } else {
+          await loadConversationList();
+        }
         toast.success('تم حظر الحساب');
       } catch (error) {
         console.error('[messages] تعذر حظر الحساب:', error);
@@ -5006,7 +5034,12 @@ export default function MessagesPage({
                   </div>
                 )}
                 <div className="messages-thread-actions">
-                  <button type="button" aria-label="اتصال صوتي أو فيديو" onClick={() => openCallPicker(target)} disabled={isConversationRequestLocked(selectedConversation)}>
+                  <button
+                    type="button"
+                    aria-label="اتصال صوتي أو فيديو"
+                    onClick={() => openCallPicker(target)}
+                    disabled={isConversationRequestLocked(selectedConversation) || partnerBlockState !== 'none'}
+                  >
                     <Phone size={20} />
                   </button>
                   <button
@@ -5328,7 +5361,7 @@ export default function MessagesPage({
                                   <button
                                     type="button"
                                     aria-label={`إعادة الاتصال، مكالمة ${callLogModeLabel(callLogMessage.mode)}`}
-                                    disabled={isConversationRequestLocked(selectedConversation)}
+                                    disabled={isConversationRequestLocked(selectedConversation) || partnerBlockState !== 'none'}
                                     onClick={event => {
                                       event.stopPropagation();
                                       startCallNow(callLogMessage.mode, target);
@@ -5565,7 +5598,18 @@ export default function MessagesPage({
                     : 'تم رفض طلب المراسلة؛ لا يمكنك إرسال رسائل في هذه المحادثة.'}</p>
                 </div>
               ) : selectedConversation ? (
-                <ConversationComposerGate partnerId={selectedConversation.profile.id}>
+                <ConversationComposerGate
+                  key={`${selectedConversation.profile.id}:${composerGateKey}`}
+                  partnerId={selectedConversation.profile.id}
+                  viewerId={currentUserId}
+                  onBlockStateChange={setPartnerBlockState}
+                  onUnblocked={() => {
+                    notifyBlockChanged({ actorId: currentUserId, targetId: selectedConversation.profile.id, blocked: false });
+                    setPartnerBlockState('none');
+                    setComposerGateKey(key => key + 1);
+                    void Promise.all([loadConversationList({ quiet: true }), loadThread({ quiet: true })]);
+                  }}
+                >
                 <form
                 ref={messageComposerRef}
                 className={`messages-composer${replyMessage || editingMessage ? ' has-reply' : ''}${emojiPickerOpen ? ' is-emoji-panel-open' : ''}${voiceRecordingStatus !== 'idle' ? ' is-recording' : ''}`}
