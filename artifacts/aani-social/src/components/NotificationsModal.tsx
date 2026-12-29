@@ -42,7 +42,7 @@ type NotificationsModalProps = {
   onOpenComments: (postId: string, commentId?: string) => void;
   onOpenStory: (storyId: string, ownerId: string) => void;
   notificationSettings?: ProfileNotificationSettings | null;
-  language?: 'ar' | 'en';
+  language?: 'ar' | 'ckb' | 'en';
   openFollowRequests?: boolean;
   onOpenFollowRequestsHandled?: () => void;
   onOpenFollowRequests?: () => void;
@@ -1551,7 +1551,7 @@ export default function NotificationsModal({
   };
 
   return (
-    <div className="aani-notifications-page fixed inset-0 z-[150] overflow-hidden bg-[#0a0a0a] text-[#f4f4f5]" dir={language === 'ar' ? 'rtl' : 'ltr'}>
+    <div className="aani-notifications-page fixed inset-0 z-[150] overflow-hidden bg-[#0a0a0a] text-[#f4f4f5]" dir={language === 'en' ? 'ltr' : 'rtl'}>
       <section
         role="dialog"
         aria-modal="true"
@@ -1571,7 +1571,7 @@ export default function NotificationsModal({
         {settings.followers !== false && (
           <FollowRequestsSection
             currentUserId={currentUserId}
-            dir={language === 'ar' ? 'rtl' : 'ltr'}
+            dir={language === 'en' ? 'ltr' : 'rtl'}
             openInitially={openFollowRequests}
             onOpenInitiallyHandled={onOpenFollowRequestsHandled}
           />
