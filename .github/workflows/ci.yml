@@ -187,6 +187,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (call sessions, ICE and audio route)
         run: pnpm --filter @workspace/aani-social run test:call-delivery
 
+      # إدارة أسماء المستخدمين: القواعد والرسالة الموحدة، حارس السجل، لوحة
+      # «اليوزرات» (القسم والترتيب ومحلّلات RPC)، وعدم وجود القوائم المحمية في العميل.
+      - name: Unit tests @workspace/aani-social (username rules and admin usernames section)
+        run: pnpm --filter @workspace/aani-social run test:username-admin
+
       # عدّاد مشاهدات المنشورات: منطق الوحدة (شروط الظهور 50% لمدة ثانية، منع
       # التكرار، استثناء صاحب المنشور، وعدم زيادة العدد قبل نجاح التسجيل) بلا شبكة.
       - name: Unit tests @workspace/aani-social (post views)
@@ -2499,6 +2504,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-accounts.spec.ts
 
+      # قسم اليوزرات: قائمة الـ36 من الخادم، البحث بالـusername فقط، المنح
+      # بتأكيد ومنع النقر المزدوج، الحجز اليدوي المتعدد، ورفض غير المخوّل.
+      - name: Run the admin usernames browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-usernames.spec.ts
+
       # لوحة الإدارة على الهاتف: الورقة/النافذة، نافذة تأكيد التوثيق الصغيرة
       # بلا سبب، ألوانها المحسوبة، والنقر المزدوج وفشل الخادم.
       - name: Run the admin panel mobile browser tests
@@ -3652,6 +3663,74 @@ jobs:
 
       - name: Test username rules, registry, claims, RLS and onboarding
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_registry_onboarding.test.sql
+
+  # إدارة أسماء المستخدمين (20280203000000): قوائم الحماية الخادمية (A/B/C)،
+  # الأسماء المميزة الـ36، لوحة «اليوزرات» (القائمة والبحث والمنح والحجز اليدوي)،
+  # RBAC خادمياً، سجل التدقيق، والاحتفاظ بالاسم المميز بعد حذف الحساب. تُطبَّق
+  # الترحيلات على PostgreSQL مؤقت وحدها ثم يُعاد تطبيق الجديد (idempotency).
+  username-reserved-admin:
+    name: Username reserved names and admin grant SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_username_reserved_admin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_username_reserved_admin_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the temporary auth and profiles schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/username_registry_schema.sql
+
+      - name: Extend the temporary schema with the admin RBAC stubs and accounts
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/username_reserved_admin_schema.sql
+
+      - name: Apply the username registry and onboarding migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270314000000_profile_onboarding_and_username_registry.sql
+
+      - name: Re-apply the registry migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270314000000_profile_onboarding_and_username_registry.sql
+
+      - name: Apply the onboarding guard security-context fix
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271202000000_fix_onboarding_guard_security_context.sql
+
+      - name: Apply the username reserved names and admin grant migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280203000000_aani_username_reserved_and_admin_grant.sql
+
+      - name: Re-apply the new migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280203000000_aani_username_reserved_and_admin_grant.sql
+
+      - name: Assert the protected lists, premium names, admin grant, manual reserve, audit and deletion
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_reserved_admin.test.sql
+
+      - name: Two concurrent premium grants and manual reservations
+        run: bash artifacts/aani-social/supabase/tests/username_reserved_admin_concurrency.sh
 
   # لوحة الإدارة: يطبّق الترحيلات الثلاثة (RBAC + actions + توحيد RBAC) على
   # PostgreSQL اختباري معزول، ثم يشغّل اختبار SQL/RLS للوحة الإدارة ويختبر
