@@ -38,6 +38,13 @@ import {
   type AdminAccountsFixtureRow,
   type AdminAccountsSort,
 } from './adminAccountsFixture';
+import {
+  createUsernamesServerState,
+  grantPayload,
+  premiumListPayload,
+  reservePayload,
+  searchPayload,
+} from './adminUsernamesFixture';
 import '@/features/admin-panel/components/console/console.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -89,6 +96,14 @@ const adsState = {
   } as Record<string, { enabled: boolean; maxPerDay: number; insertAfterItems: number; minIntervalItems: number }>,
 };
 const adsSaveFail = params.get('ads-save-fail') === '1';
+/** «خادم» قسم اليوزرات المحاكى: القائمة والبحث والحجز والمنح في الذاكرة. */
+const usernamesServer = createUsernamesServerState();
+/** `?usernames-grant-fail=1` يجعل الخادم يرفض المنح برسالة واضحة. */
+const usernamesGrantFail = params.get('usernames-grant-fail') === '1';
+/** `?usernames-reserve-fail=1` يجعل الخادم يرفض الحجز اليدوي. */
+const usernamesReserveFail = params.get('usernames-reserve-fail') === '1';
+/** `?usernames-denied=1` يعرض اللوحة بلا صلاحية admin.users.manage. */
+const usernamesDenied = params.get('usernames-denied') === '1';
 /** أصوات مكتبة الإدارة: تُحاكى القائمة والحذف في الذاكرة كما يعيدها الخادم. */
 const soundRows = [
   {
@@ -277,6 +292,9 @@ interface HarnessRpcParams {
   p_placements?: Array<Record<string, unknown>>;
   p_sound_id?: string;
   p_new_title?: string;
+  p_username?: string;
+  p_target_username?: string;
+  p_query?: string;
 }
 
 const fakeClient = {
@@ -297,6 +315,30 @@ const fakeClient = {
   rpc: async (name: string, rpcParams?: Record<string, unknown>) => {
     const query = (rpcParams ?? {}) as HarnessRpcParams;
     rpcCalls.push({ name, params: (rpcParams ?? {}) as Record<string, unknown> });
+
+    // قسم «اليوزرات»: القائمة 36 فقط من «الخادم»، والبحث بالـusername فقط،
+    // والحجز والمنح يغيّران الحالة ثم تعيد الواجهة القراءة من الخادم.
+    if (name === 'aani_admin_premium_usernames') {
+      return premiumListPayload(usernamesServer);
+    }
+
+    if (name === 'aani_admin_search_username_owners') {
+      return searchPayload(usernamesServer, query.p_query, query.p_limit);
+    }
+
+    if (name === 'aani_admin_reserve_username') {
+      if (usernamesReserveFail) {
+        return { data: { ok: false, error: 'اسم المستخدم هذا مستخدم بالفعل' }, error: null };
+      }
+      return reservePayload(usernamesServer, query.p_username);
+    }
+
+    if (name === 'aani_admin_grant_premium_username') {
+      if (usernamesGrantFail) {
+        return { data: { ok: false, error: 'هذا الاسم المميز ممنوح لحساب آخر.' }, error: null };
+      }
+      return grantPayload(usernamesServer, query.p_username, query.p_target_username);
+    }
 
     if (name === 'aani_admin_console_counts') {
       return {
@@ -797,6 +839,12 @@ const PANEL: UseAdminPanelResult = {
   refetch: async () => {},
 };
 
+/** لوحة بلا admin.users.manage: قسم اليوزرات يظهر معطّلاً بلا صلاحية. */
+const PANEL_NO_USERNAMES: UseAdminPanelResult = {
+  ...PANEL,
+  hasPermission: (permission) => permission !== 'admin.users.manage',
+};
+
 function Harness() {
   const [location] = useLocation();
   const panelPath = forcedPath ?? location;
@@ -848,7 +896,7 @@ function Harness() {
           onNavigationTap={() => {}}
         />
       )}
-      <ConsoleShell panel={PANEL} />
+      <ConsoleShell panel={usernamesDenied ? PANEL_NO_USERNAMES : PANEL} />
       <div data-testid="location" data-location={location} />
     </>
   );

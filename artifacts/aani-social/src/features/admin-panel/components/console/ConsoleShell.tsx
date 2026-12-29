@@ -39,6 +39,7 @@ import DiagnosticsSection from './DiagnosticsSection';
 import FounderNumbersSection from './FounderNumbersSection';
 import AdsSection from './AdsSection';
 import SoundLibrarySection from './SoundLibrarySection';
+import UsernamesSection from './UsernamesSection';
 import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
@@ -235,6 +236,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'ads' ? <AdsSection /> : null}
               {openId === 'broadcast' ? <AdminBroadcastSection /> : null}
               {openId === 'sounds' ? <SoundLibrarySection panel={panel} /> : null}
+              {openId === 'usernames' ? <UsernamesSection /> : null}
             </>
           ) : (
             <Notice tone="strong">
