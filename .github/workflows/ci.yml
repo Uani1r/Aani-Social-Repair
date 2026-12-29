@@ -583,6 +583,12 @@ jobs:
       - name: Unit tests @workspace/aani-social (admin panel permissions/guards/rpc)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts ./src/features/admin-panel/tests/hideFollowLists.test.ts ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts ./src/features/admin-panel/tests/reportTarget.test.ts ./src/features/admin-panel/tests/permissionManagement.test.ts ./src/features/admin-panel/tests/soundLibrary.test.ts
 
+      # إخفاء قوائم المتابعين: خدمات RPC fail-closed (بحث/إخفاء/إلغاء/حالة)،
+      # سلوك قسم الإدارة (لا نجاح وهمي، لا طلبان متزامنان، لا نتيجة بحث قديمة)،
+      # حارس الرؤية والتحقق في FollowListView، وربط أعداد المتابعين بالحساب.
+      - name: Unit tests @workspace/aani-social (hide follow lists behavior)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/pages/profileFollowCounts.test.ts
+
       # زوار الملف وروابط الملفات الشخصية في التعليقات والإعجابات: محلّل RPC
       # fail-closed، منع تكرار الزوار، الترتيب والعرض المحلي، الصلاحية المستقلة
       # (اختيارية ولا تفتح اللوحة)، وحراسة RLS في الترحيل، وربط الأزرار دون تداخل.
@@ -1846,6 +1852,74 @@ jobs:
 
       - name: Assert visitors RLS, recording, blocking and permission grant/revoke
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_visitors.test.sql
+
+  # إخفاء قوائم المتابعين (20280207000000) على PostgreSQL 17 مؤقت: بيئة مصغّرة
+  # مستقلة (auth + profiles + follows + سياسة خصوصية/حظر قائمة + أدوار)، ثم
+  # ترحيلات RBAC الفعلية اللازمة، ثم الترحيل مرتين (idempotency)، ثم الاختبار:
+  # صلاحيات RPC (الإداري/العادي/anon)، حد البحث (1/20/50/500 والبحث الفارغ)،
+  # RLS قبل الإخفاء وبعده في الاتجاهين، أعداد المتابعين للحساب العام والخاص،
+  # الإخفاء والإلغاء مع التدقيق وثبات صفوف follows، ولا سياسات/دوال مكررة.
+  # لا Supabase حقيقي ولا شبكة ولا إنتاج.
+  aani-hide-follow-lists-sql:
+    name: Hide follow lists SQL and RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_hide_follow_lists_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_hide_follow_lists_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the reduced hide-follow-lists schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_hide_follow_lists_schema.sql
+
+      - name: Apply the admin RBAC migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
+
+      - name: Apply the admin actions and audit migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
+
+      - name: Apply the admin permission management migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280102000000_aani_admin_permission_management.sql
+
+      - name: Apply the admin gifts grant delegation migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280120000000_aani_admin_gifts_grant_delegation.sql
+
+      - name: Apply the hide follow lists migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280207000000_aani_hide_follow_lists.sql
+
+      - name: Re-apply the hide follow lists migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280207000000_aani_hide_follow_lists.sql
+
+      - name: Assert follow list RPC privileges, search limits, RLS, counts, hide/unhide and audit
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_hide_follow_lists.test.sql
 
   # منصة مكافأة الويب في جلسة المكافأة: الترحيل 20280112 يُطبَّق فعلياً على
   # PostgreSQL مؤقت، ثم يُعاد تطبيقه (idempotency)، ثم يُنفَّذ اختباره.

@@ -31,9 +31,11 @@ import {
   CONSOLE_HIDE_FOLLOW_LISTS_RPC,
   CONSOLE_UNHIDE_FOLLOW_LISTS_RPC,
   CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC,
+  CONSOLE_SEARCH_FOLLOW_LIST_ACCOUNTS_RPC,
   consoleHideFollowLists,
   consoleUnhideFollowLists,
   consoleFollowListHiddenStatus,
+  consoleSearchFollowListAccounts,
   consoleAdminAccounts,
   consoleAppealReply,
   consoleAuditPage,
@@ -1287,3 +1289,209 @@ test('consoleHideFollowLists يرفض نتيجة الخادم (fail-closed)', as
   assert.equal(result.ok, false);
   reset();
 });
+
+// ——— إخفاء المتابعين: تحقق صريح fail-closed لكل دالة ———
+
+const FOLLOW_ACCOUNT_ID = 'a0000000-0000-4000-8000-000000000009';
+
+test('consoleSearchFollowListAccounts يقبل الاستجابة الصحيحة', async () => {
+  let received: unknown = null;
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      assert.equal(name, CONSOLE_SEARCH_FOLLOW_LIST_ACCOUNTS_RPC);
+      received = params;
+      return {
+        data: {
+          rows: [{
+            id: FOLLOW_ACCOUNT_ID,
+            username: 'hidden_account',
+            full_name: 'حساب مخفي',
+            display_name: null,
+            avatar_url: null,
+            is_hidden: true,
+          }],
+        },
+        error: null,
+      };
+    }),
+  );
+  const result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, true);
+  assert.deepEqual(received, { p_search: 'hidden', p_limit: 20 });
+  if (result.ok) {
+    assert.equal(result.data.length, 1);
+    assert.equal(result.data[0].id, FOLLOW_ACCOUNT_ID);
+    assert.equal(result.data[0].is_hidden, true);
+  }
+  reset();
+});
+
+test('consoleSearchFollowListAccounts يرفض خطأ RPC', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: null, error: { message: 'not authorized: admin.users.manage', code: '42501' } })),
+  );
+  const result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.match(result.error, /not authorized/);
+  reset();
+});
+
+test('consoleSearchFollowListAccounts يرفض البيانات null', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: null, error: null })));
+  const result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, false);
+  reset();
+});
+
+test('consoleSearchFollowListAccounts يرفض شكل JSON غير صحيح', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: { rows: 'not-an-array' }, error: null })));
+  let result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, false);
+  reset();
+
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: [{ id: FOLLOW_ACCOUNT_ID }], error: null })));
+  result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, false);
+  reset();
+
+  setAdminPanelSupabaseClient(makeClient(async () => ({ data: { rows: [{ id: 5, is_hidden: false }] }, error: null })));
+  result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, false);
+  reset();
+});
+
+test('consoleSearchFollowListAccounts يرفض صفاً لا يحتوي UUID صالحاً', async () => {
+  for (const badId of ['u-1', '', null, 'a0000000-0000-4000-8000-00000000000', 123]) {
+    setAdminPanelSupabaseClient(
+      makeClient(async () => ({ data: { rows: [{ id: badId, is_hidden: false }] }, error: null })),
+    );
+    const result = await consoleSearchFollowListAccounts('hidden', 20);
+    assert.equal(result.ok, false, `id ${String(badId)} must be rejected`);
+    reset();
+  }
+});
+
+test('consoleSearchFollowListAccounts يرفض is_hidden غير Boolean ولا يحوّل المفقود إلى false', async () => {
+  for (const badValue of [null, undefined, 'false', 0, 1, {}]) {
+    setAdminPanelSupabaseClient(
+      makeClient(async () => ({ data: { rows: [{ id: FOLLOW_ACCOUNT_ID, is_hidden: badValue }] }, error: null })),
+    );
+    const result = await consoleSearchFollowListAccounts('hidden', 20);
+    assert.equal(result.ok, false, `is_hidden ${String(badValue)} must be rejected`);
+    reset();
+  }
+  // صف بلا is_hidden أصلاً: يُرفض ولا يُعتبر false.
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: { rows: [{ id: FOLLOW_ACCOUNT_ID }] }, error: null })),
+  );
+  const result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, false);
+  reset();
+});
+
+test('consoleHideFollowLists يرفض استجابة لا تثبت نجاح العملية', async () => {
+  const badPayloads: unknown[] = [
+    null,
+    { ok: true },
+    { ok: true, hidden: null },
+    { ok: true, hidden: 'true' },
+    { ok: true, hidden: false },
+    { hidden: true },
+    'ok',
+  ];
+  for (const data of badPayloads) {
+    setAdminPanelSupabaseClient(makeClient(async () => ({ data, error: null })));
+    const result = await consoleHideFollowLists(FOLLOW_ACCOUNT_ID);
+    assert.equal(result.ok, false, `payload ${JSON.stringify(data)} must not prove success`);
+    reset();
+  }
+});
+
+test('consoleUnhideFollowLists يرفض استجابة لا تثبت نجاح العملية', async () => {
+  const badPayloads: unknown[] = [
+    null,
+    { ok: true },
+    { ok: true, hidden: null },
+    { ok: true, hidden: 'false' },
+    { ok: true, hidden: true },
+    { hidden: false },
+  ];
+  for (const data of badPayloads) {
+    setAdminPanelSupabaseClient(makeClient(async () => ({ data, error: null })));
+    const result = await consoleUnhideFollowLists(FOLLOW_ACCOUNT_ID);
+    assert.equal(result.ok, false, `payload ${JSON.stringify(data)} must not prove success`);
+    reset();
+  }
+});
+
+test('consoleHideFollowLists و consoleUnhideFollowLists يرفضان خطأ RPC', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: null, error: { message: 'not authorized: admin.users.manage', code: '42501' } })),
+  );
+  let result = await consoleHideFollowLists(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  reset();
+
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: null, error: { message: 'not authorized: admin.users.manage', code: '42501' } })),
+  );
+  result = await consoleUnhideFollowLists(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  reset();
+});
+
+test('consoleHideFollowLists و consoleUnhideFollowLists يرفضان نتيجة حساب آخر', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: { ok: true, hidden: true, user_id: 'a0000000-0000-4000-8000-000000000010' }, error: null })),
+  );
+  let result = await consoleHideFollowLists(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  reset();
+
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: { ok: true, hidden: false, user_id: 'a0000000-0000-4000-8000-000000000010' }, error: null })),
+  );
+  result = await consoleUnhideFollowLists(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  reset();
+});
+
+test('consoleFollowListHiddenStatus يرفض خطأ RPC و null وغير Boolean', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: null, error: { message: 'not authorized: admin.users.manage', code: '42501' } })),
+  );
+  let result = await consoleFollowListHiddenStatus(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  reset();
+
+  for (const data of [null, undefined, 'true', 1, {}, []]) {
+    setAdminPanelSupabaseClient(makeClient(async () => ({ data, error: null })));
+    result = await consoleFollowListHiddenStatus(FOLLOW_ACCOUNT_ID);
+    assert.equal(result.ok, false, `status ${JSON.stringify(data)} must be rejected`);
+    reset();
+  }
+});
+
+test('خدمات إخفاء المتابعين ترفض الاستثناء ولا تعرض نجاحاً', async () => {
+  setAdminPanelSupabaseClient(makeClient(async () => { throw new Error('network down'); }));
+  let result = await consoleHideFollowLists(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.match(result.error, /network down/);
+  reset();
+
+  setAdminPanelSupabaseClient(makeClient(async () => { throw new Error('network down'); }));
+  result = await consoleUnhideFollowLists(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  reset();
+
+  setAdminPanelSupabaseClient(makeClient(async () => { throw new Error('network down'); }));
+  result = await consoleFollowListHiddenStatus(FOLLOW_ACCOUNT_ID);
+  assert.equal(result.ok, false);
+  reset();
+
+  setAdminPanelSupabaseClient(makeClient(async () => { throw new Error('network down'); }));
+  result = await consoleSearchFollowListAccounts('hidden', 20);
+  assert.equal(result.ok, false);
+  reset();
+});
+

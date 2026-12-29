@@ -86,6 +86,7 @@ import { endSessionAfterAccountDeletion, signOutThisDevice } from '@/lib/pushSig
 import './ProfilePage.css';
 import { firstMediaUrlOfPost, preloadMediaList, thumbnailUrl } from '@/lib/mediaPreload';
 import { USERNAME_HINT, describeUsernameClaimError, validateUsername } from '@/lib/usernameRules';
+import { createFollowCountsGate, type ProfileFollowCounts } from './profileFollowCounts';
 
 /**
  * نداء دوال رقم الهاتف عبر `supabase.functions`: الجلسة تُرسل مع كل طلب،
@@ -630,6 +631,8 @@ export default function ProfilePage({
   const showRoseBadgeLayer = roseBadgeOwned && (roseEditor.placement !== null || roseEditor.editing);
   const [followers, setFollowers] = useState(0);
   const [following, setFollowing] = useState(0);
+  // بوابة أعداد المتابعين: تربط النتيجة بمعرّف الحساب الذي بدأ الطلب من أجله.
+  const followCountsGateRef = useRef(createFollowCountsGate());
   const [isFollowing, setIsFollowing] = useState(false);
   const [followRequestSent, setFollowRequestSent] = useState(false);
   // هل الشخص الذي أزور ملفه يتابعني؟ يُستخدم لإظهار زر «رد المتابعة»
@@ -1488,6 +1491,13 @@ export default function ProfilePage({
   useEffect(() => {
     if (!supabaseConfigured || !activeUserId) return;
     let active = true;
+    // أعداد المتابعين مربوطة بمعرّف الحساب الذي بدأ الطلب: نتيجة طلب قديم لا
+    // تُطبَّق على حساب أحدث عند التنقل السريع بين الملفات.
+    const countsGate = followCountsGateRef.current;
+    const countsOwner = countsGate.begin(activeUserId);
+    // أعداد الحساب السابق لا تُعرض لحساب أحدث قبل وصول أعداد هذا الحساب.
+    setFollowers(0);
+    setFollowing(0);
     // لا تُورَّث حالة «جاهز» من حساب سابق: حتى تصل قراءة الحساب الحالي تبقى
     // الحقول المشروطة غير قابلة للتعديل.
     setConditionalFieldsStatus('loading');
@@ -1580,16 +1590,12 @@ export default function ProfilePage({
       ]);
 
       // الأعداد: عبر RPC ضيقة (عددين فقط، بلا معرفات) للحفاظ على سلوك الأعداد
-      // (RLS للإخفاء لا يغيّر العدد الإجمالي). فشل RPC لا يُخفّض العدد إلى 0.
-      let fCount: number | null = null;
-      let fingCount: number | null = null;
+      // (RLS للإخفاء لا يغيّر العدد الإجمالي). فشل RPC لا يُخفّض العدد إلى 0،
+      // والنتيجة مربوطة بمعرّف الحساب الذي بدأ الطلب (countsOwner).
+      let counts: ProfileFollowCounts | null = null;
       try {
         const { data: countsData, error: countsError } = await supabase.rpc('aani_profile_follow_counts', { p_user_id: activeUserId });
-        if (!countsError && countsData && typeof countsData === 'object') {
-          const cd = countsData as { followers_count?: unknown; following_count?: unknown };
-          if (typeof cd.followers_count === 'number') fCount = cd.followers_count;
-          if (typeof cd.following_count === 'number') fingCount = cd.following_count;
-        }
+        if (!countsError) counts = countsGate.accept(countsOwner, countsData);
       } catch {
         // keep previous counts (don't overwrite with 0)
       }
@@ -1656,8 +1662,11 @@ export default function ProfilePage({
         // RLS تُخفي ملف من حظرني (أو حساباً محذوفاً): شاشة «غير متوفر» النظيفة.
         setProfileUnavailable(true);
       }
-      if (fCount !== null) setFollowers(fCount);
-      if (fingCount !== null) setFollowing(fingCount);
+      // النتيجة تُطبَّق فقط إذا كان الحساب الذي بدأ الطلب ما زال هو الحساب الحالي.
+      if (counts && countsGate.isCurrent(countsOwner)) {
+        setFollowers(counts.followers_count);
+        setFollowing(counts.following_count);
+      }
       setIsFollowing(Boolean(checkFollow));
       setFollowsMe(Boolean(checkFollowsMe));
       setFollowRequestSent(Boolean(checkRequest));

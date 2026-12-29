@@ -83,6 +83,8 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
   // لا تُعرض القائمة إلا عندما تكون الحالة 'visible' لنفس المفتاح.
   const [visibility, setVisibility] = useState<Visibility>({ key: sessionKey, status: 'checking' });
   const [verifyNonce, setVerifyNonce] = useState(0);
+  // رقم آخر تحقق صادر من هذا المكوّن: استجابة قديمة لا تستبدل نتيجة أحدث.
+  const verifySeqRef = useRef(0);
   const [viewerFollowingIds, setViewerFollowingIds] = useState<Set<string>>(new Set());
   const [, navigate] = useLocation();
   const listScrollRef = useRef<HTMLDivElement | null>(null);
@@ -108,9 +110,12 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
 
   // التحقق الصارم من الخادم قبل أي تحميل. true = مخفية، false = ظاهرة،
   // أي شيء آخر (null، خطأ، انقطاع، Supabase غير مهيأ) = مجهول (لا عرض).
+  // لكل تحقق رقم طلب متزايد: استجابة تحقق قديم لا تغيّر نتيجة جلسة أحدث.
   useEffect(() => {
     let active = true;
     const key = sessionKey;
+    const requestId = ++verifySeqRef.current;
+    const isCurrent = () => active && verifySeqRef.current === requestId;
     setVisibility({ key, status: 'checking' });
     setListsState(prev => (prev.key === key ? prev : { key, lists: EMPTY_LISTS }));
 
@@ -123,10 +128,11 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
       setVisibility({ key, status: 'failed' });
       return () => { active = false; };
     }
-    void supabase
-      .rpc('aani_is_follow_list_hidden', { p_user_id: targetUserId })
+    // Promise.resolve يحوّل الاستدعاء إلى Promise حقيقي دائماً، فيبقى .catch
+    // متاحاً ومضموناً لتحويل الرفض أو استثناء الشبكة إلى failed.
+    void Promise.resolve(supabase.rpc('aani_is_follow_list_hidden', { p_user_id: targetUserId }))
       .then(({ data, error }) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         if (error || (data !== true && data !== false)) {
           setVisibility({ key, status: 'failed' });
           return;
@@ -138,6 +144,12 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
           return;
         }
         setVisibility({ key, status: 'visible' });
+      })
+      .catch(() => {
+        // استجابة مرفوضة أو استثناء شبكة: failed قابلة لإعادة المحاولة، ولا
+        // تبقى الشاشة عالقة في checking ولا يظهر رفض promise غير مُلتقط.
+        if (!isCurrent()) return;
+        setVisibility({ key, status: 'failed' });
       });
     return () => {
       active = false;

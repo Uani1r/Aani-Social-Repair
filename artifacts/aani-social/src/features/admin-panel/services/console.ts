@@ -459,6 +459,51 @@ export const CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC = 'aani_admin_get_follow_list
 export const CONSOLE_SEARCH_FOLLOW_LIST_ACCOUNTS_RPC = 'aani_admin_search_follow_list_accounts';
 export const CONSOLE_PROFILE_FOLLOW_COUNTS_RPC = 'aani_profile_follow_counts';
 
+/** UUID صالح فقط (8-4-4-4-12 ست عشري): لا تُقبل قيم مفقودة ولا نصوص أخرى. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID_RE.test(value);
+
+/**
+ * Boolean صريح فقط: القيمة المفقودة أو null أو النص لا تتحول إلى false.
+ * ما ليس boolean صريحاً يعيد null (مجهول) لا false.
+ */
+const asStrictBoolean = (value: unknown): boolean | null =>
+  value === true || value === false ? value : null;
+
+/**
+ * نتيجة hide/unhide: تُقبل فقط إذا أثبت الخادم نجاح العملية (ok === true)
+ * وكانت hidden قيمة Boolean صريحة مساوية للحالة المتوقعة من العملية.
+ */
+function parseHideResult(
+  data: unknown,
+  expectedHidden: boolean,
+  fallbackError: string,
+): { ok: true; hidden: boolean } | { ok: false; error: string } {
+  const serverError = isRecord(data) && typeof data.error === 'string' && data.error
+    ? data.error
+    : fallbackError;
+  if (!isRecord(data) || data.ok !== true) return { ok: false, error: serverError };
+  const hidden = asStrictBoolean(data.hidden);
+  if (hidden === null || hidden !== expectedHidden) return { ok: false, error: serverError };
+  return { ok: true, hidden };
+}
+
+/** صف بحث واحد: معرّف UUID صالح وحالة إخفاء Boolean صريحة، وإلا يُرفض الصف كله. */
+function parseFollowListAccountRow(row: unknown): ConsoleFollowListAccount | null {
+  if (!isRecord(row) || !isUuid(row.id)) return null;
+  const isHidden = asStrictBoolean(row.is_hidden);
+  if (isHidden === null) return null;
+  return {
+    id: row.id,
+    username: typeof row.username === 'string' ? row.username : null,
+    full_name: typeof row.full_name === 'string' ? row.full_name : null,
+    display_name: typeof row.display_name === 'string' ? row.display_name : null,
+    avatar_url: typeof row.avatar_url === 'string' ? row.avatar_url : null,
+    is_hidden: isHidden,
+  };
+}
+
 export async function consoleProfileFollowCounts(userId: string): Promise<AdminRpcResult<{ followers_count: number; following_count: number }>> {
   const supabase = getAdminPanelSupabaseClient();
   if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
@@ -480,13 +525,12 @@ export async function consoleHideFollowLists(userId: string): Promise<AdminRpcRe
   try {
     const { data, error } = await supabase.rpc(CONSOLE_HIDE_FOLLOW_LISTS_RPC, { p_user_id: userId });
     if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
-    if (!isRecord(data) || data.ok !== true || data.hidden !== true) {
-      return { ok: false, error: isRecord(data) && typeof data.error === 'string' ? data.error : 'رُفض الإخفاء على الخادم.' };
-    }
-    if (typeof data.user_id === 'string' && data.user_id !== userId) {
+    const parsed = parseHideResult(data, true, 'رُفض الإخفاء على الخادم.');
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    if (isRecord(data) && typeof data.user_id === 'string' && data.user_id !== userId) {
       return { ok: false, error: 'نتيجة خادم لا تطابق الحساب المطلوب.' };
     }
-    return { ok: true, data: { ok: true, hidden: true } };
+    return { ok: true, data: { ok: true, hidden: parsed.hidden } };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
   }
@@ -498,13 +542,12 @@ export async function consoleUnhideFollowLists(userId: string): Promise<AdminRpc
   try {
     const { data, error } = await supabase.rpc(CONSOLE_UNHIDE_FOLLOW_LISTS_RPC, { p_user_id: userId });
     if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
-    if (!isRecord(data) || data.ok !== true || data.hidden !== false) {
-      return { ok: false, error: isRecord(data) && typeof data.error === 'string' ? data.error : 'رُفض إلغاء الإخفاء على الخادم.' };
-    }
-    if (typeof data.user_id === 'string' && data.user_id !== userId) {
+    const parsed = parseHideResult(data, false, 'رُفض إلغاء الإخفاء على الخادم.');
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    if (isRecord(data) && typeof data.user_id === 'string' && data.user_id !== userId) {
       return { ok: false, error: 'نتيجة خادم لا تطابق الحساب المطلوب.' };
     }
-    return { ok: true, data: { ok: true, hidden: false } };
+    return { ok: true, data: { ok: true, hidden: parsed.hidden } };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
   }
@@ -519,23 +562,24 @@ export interface ConsoleFollowListAccount {
   is_hidden: boolean;
 }
 
-/** بحث خادمي لقسم إخفاء المتابعين: يعيد الحقول المسموحة فقط مع الحالة الصريحة. */
+/** قراءة حالة الإخفاء من الخادم: Boolean صريح فقط، وأي شيء آخر يُرفض (fail-closed). */
 export async function consoleFollowListHiddenStatus(userId: string): Promise<AdminRpcResult<boolean>> {
   const supabase = getAdminPanelSupabaseClient();
   if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
   try {
     const { data, error } = await supabase.rpc(CONSOLE_FOLLOW_LIST_HIDDEN_STATUS_RPC, { p_user_id: userId });
     if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
-    // strict boolean only
-    if (data !== true && data !== false) {
+    const hidden = asStrictBoolean(data);
+    if (hidden === null) {
       return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفضت العملية.' };
     }
-    return { ok: true, data: data === true };
+    return { ok: true, data: hidden };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
   }
 }
 
+/** بحث خادمي لقسم إخفاء المتابعين: يعيد الحقول المسموحة فقط مع الحالة الصريحة. */
 export async function consoleSearchFollowListAccounts(
   search: string,
   limit = 20,
@@ -553,17 +597,9 @@ export async function consoleSearchFollowListAccounts(
     }
     const rows: ConsoleFollowListAccount[] = [];
     for (const row of data.rows as unknown[]) {
-      if (!isRecord(row) || typeof row.id !== 'string' || typeof row.is_hidden !== 'boolean') {
-        return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفض البحث.' };
-      }
-      rows.push({
-        id: row.id,
-        username: typeof row.username === 'string' ? row.username : null,
-        full_name: typeof row.full_name === 'string' ? row.full_name : null,
-        display_name: typeof row.display_name === 'string' ? row.display_name : null,
-        avatar_url: typeof row.avatar_url === 'string' ? row.avatar_url : null,
-        is_hidden: row.is_hidden,
-      });
+      const parsed = parseFollowListAccountRow(row);
+      if (!parsed) return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفض البحث.' };
+      rows.push(parsed);
     }
     return { ok: true, data: rows };
   } catch (err) {
