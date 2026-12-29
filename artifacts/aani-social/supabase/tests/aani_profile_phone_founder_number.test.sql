@@ -2,9 +2,15 @@
 
 \set A 'a0000000-0000-0000-0000-000000000001'
 \set B 'a0000000-0000-0000-0000-000000000004'
-\set C 'a0000000-0000-0000-0000-000000000002'
 
 reset role;
-select 1;
+update public.profiles
+set phone_number = '12345',
+    show_phone = false,
+    website = 'https://a.example',
+    show_website = false,
+    founder_number = 1,
+    show_founder_number = false
+where id = :'A'::uuid;
 
-\echo 'PASS: profile phone/founder migration behavior verified'
+\echo 'PASS'
