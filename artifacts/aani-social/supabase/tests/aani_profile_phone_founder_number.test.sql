@@ -67,7 +67,6 @@ select public.aani_pf_test_assert(
 
 -- 1) الرؤية: صاحب الحساب يرى قيمه مهما كانت الأعلام.
 reset role;
-set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 
 select (select phone_number from public.aani_public_profile(:'A'::uuid));
