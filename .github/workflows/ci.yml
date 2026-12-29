@@ -496,7 +496,9 @@ jobs:
           status=$?
           echo "::error::exit=$status"
           awk '/^not ok /{print "::error::" $0; e=0} /^  error: /{e=1; print "::error::" $0; next} e>0 && NF>0 && e<=4 {print "::error::" $0; e++}' /tmp/onb.log > /tmp/onb.fail
-          head -60 /tmp/onb.fail
+          head -40 /tmp/onb.fail
+          grep -E "^(ok|not ok)" /tmp/onb.log | tail -4 | while IFS= read -r line; do echo "::error::progress: $line"; done
+          tail -6 /tmp/onb.log | while IFS= read -r line; do echo "::error::tail: $line"; done
           grep -E "^# (tests|pass|fail)" /tmp/onb.log | while IFS= read -r line; do echo "::error::$line"; done
           exit 0
 
