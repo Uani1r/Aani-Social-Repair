@@ -22,16 +22,16 @@
 
 ## 2. أرقام الجرد الحالية
 
-- ملفات المصدر المفحوصة: 546
+- ملفات المصدر المفحوصة: 544
 - الملفات المحوَّلة إلى مفاتيح i18n: 14
 - مفاتيح i18n مستخدمة في الكود: 202 (موضع استدعاء: 219)
-- نصوص عربية ثابتة ما زالت في المصدر: 5310
+- نصوص عربية ثابتة ما زالت في المصدر: 5292
 
 ### أسباب الاستثناء (لا تُترجم)
 
 | السبب | العدد | التوضيح |
 |---|---|---|
-| تعليق | 11648 | تعليق في الكود لا يراه المستخدم |
+| تعليق | 11630 | تعليق في الكود لا يراه المستخدم |
 | سجل تقني (console) | 353 | نص تشخيصي في السجلات لا يظهر للمستخدم |
 | قالب بريد/رابط | 3 | نص بريد يبقى عربياً لأنه يُرسل إلى فريق الدعم |
 
@@ -39,7 +39,7 @@
 
 | الملف | مفاتيح مستخدمة | نصوص عربية متبقية في الملف |
 |---|---|---|
-| [App.tsx](../src/App.tsx) | 6 | 10 |
+| [App.tsx](../src/App.tsx) | 6 | 9 |
 | [components/auth/ProfileFormFields.tsx](../src/components/auth/ProfileFormFields.tsx) | 18 | 0 |
 | [components/NotificationsModal.tsx](../src/components/NotificationsModal.tsx) | 16 | 9 |
 | [components/ProfileSettingsPreferences.tsx](../src/components/ProfileSettingsPreferences.tsx) | 46 | 3 |
@@ -175,7 +175,6 @@
 | [lib/profileFields.ts](../src/lib/profileFields.ts) | common | 13 | لا |
 | [components/story/StoryHeader.tsx](../src/components/story/StoryHeader.tsx) | stories | 12 | لا |
 | [features/admin-panel/components/console/ui.tsx](../src/features/admin-panel/components/console/ui.tsx) | admin | 12 | لا |
-| [features/profile-visitors/ProfileVisitorsScreen.tsx](../src/features/profile-visitors/ProfileVisitorsScreen.tsx) | profile | 12 | لا |
 | [components/ChatPhotoEditor.tsx](../src/components/ChatPhotoEditor.tsx) | messages | 11 | لا |
 | [components/ChatVideoMessage.tsx](../src/components/ChatVideoMessage.tsx) | messages | 11 | لا |
 | [components/PasswordRecoverySheet.tsx](../src/components/PasswordRecoverySheet.tsx) | auth | 11 | لا |
@@ -185,7 +184,6 @@
 | [lib/oauthNativeCore.ts](../src/lib/oauthNativeCore.ts) | common | 11 | لا |
 | [lib/profileCompletion.ts](../src/lib/profileCompletion.ts) | common | 11 | لا |
 | [modules/notification-diagnostics/diagnostics.adapters.ts](../src/modules/notification-diagnostics/diagnostics.adapters.ts) | notifications | 11 | لا |
-| [App.tsx](../src/App.tsx) | common | 10 | نعم (جزئياً) |
 | [components/ChatImageMessage.tsx](../src/components/ChatImageMessage.tsx) | messages | 10 | لا |
 | [components/ProfileRoseBadge.tsx](../src/components/ProfileRoseBadge.tsx) | profile | 10 | لا |
 | [components/gifts/GoldenLionGiftAnimation.tsx](../src/components/gifts/GoldenLionGiftAnimation.tsx) | gifts | 10 | لا |
@@ -193,6 +191,7 @@
 | [lib/adRewardRules.ts](../src/lib/adRewardRules.ts) | common | 10 | لا |
 | [lib/messagesVoiceServer.ts](../src/lib/messagesVoiceServer.ts) | messages | 10 | لا |
 | [lib/oauthRedirect.ts](../src/lib/oauthRedirect.ts) | common | 10 | لا |
+| [App.tsx](../src/App.tsx) | common | 9 | نعم (جزئياً) |
 | [components/EditPostSheet.tsx](../src/components/EditPostSheet.tsx) | common | 9 | لا |
 | [components/HighlightCoverCropper.tsx](../src/components/HighlightCoverCropper.tsx) | common | 9 | لا |
 | [components/LikesListSheet.tsx](../src/components/LikesListSheet.tsx) | common | 9 | لا |
@@ -248,7 +247,6 @@
 | [features/admin-panel/components/suspension/SuspensionPendingPage.tsx](../src/features/admin-panel/components/suspension/SuspensionPendingPage.tsx) | admin | 5 | لا |
 | [features/admin-panel/components/suspension/SuspensionResultPage.tsx](../src/features/admin-panel/components/suspension/SuspensionResultPage.tsx) | admin | 5 | لا |
 | [features/profile-cinematic-entry/service.ts](../src/features/profile-cinematic-entry/service.ts) | profile | 5 | لا |
-| [features/profile-visitors/service.ts](../src/features/profile-visitors/service.ts) | profile | 5 | لا |
 | [hooks/useAppSession.ts](../src/hooks/useAppSession.ts) | common | 5 | لا |
 | [lib/accountPhoneAlias.ts](../src/lib/accountPhoneAlias.ts) | common | 5 | لا |
 | [lib/ads/nativeFeed.ts](../src/lib/ads/nativeFeed.ts) | ads | 5 | لا |
@@ -569,20 +567,19 @@
 
 ## 6. قائمة النصوص العربية الثابتة الباقية (تفصيل كامل)
 
-<details><summary>5310 نصاً — المسار والنص والقسم والنوع وحالة ckb وسبب الاستثناء</summary>
+<details><summary>5292 نصاً — المسار والنص والقسم والنوع وحالة ckb وسبب الاستثناء</summary>
 
 | المسار | السطر | النص | المفتاح | القسم | ثابت/ديناميكي | حالة ckb | سبب الاستثناء |
 |---|---|---|---|---|---|---|---|
-| App.tsx | 652 | {/* فتح العنصر المبلّغ عنه من لوحة الإدارة: مستمع واحد يُوجّه الأنواع | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 653 | إلى المسارات القائمة (منشور/ريل/قصة/حساب/تعليق)، ولا يمنح صلاحية. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 656 | {/* تركيب عادي لكل مسار: الصفحة تُفك عند مغادرتها وتُركّب عند العودة. | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 657 | أُعيد هذا السلوك بعد أن كان Keep-Alive يُخفي الصفحات ويُوقف | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 658 | وسائطها، فكانت المنشورات والصور والفيديو والريلز تختفي بعد | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 659 | التنقل بين التبويبات. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 708 | {/* شاشة زوار الملف الكاملة: قبل /profile/:userId حتى لا تُطابق «visitors» كمعرّف حساب. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 735 | {/* بلا path: يُطابق كل شيء، فلا يُعرض إلا إذا لم يطابق أي مسار أعلاه. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 752 | {/* رابط استعادة كلمة المرور من البريد: تعيين الكلمة بلا تسجيل خروج. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| App.tsx | 764 | {/* تشخيص فشل النشر في الإنتاج: زر يظهر بعد أول فشل، ولوحة تفاصيل مع نسخ. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 651 | {/* فتح العنصر المبلّغ عنه من لوحة الإدارة: مستمع واحد يُوجّه الأنواع | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 652 | إلى المسارات القائمة (منشور/ريل/قصة/حساب/تعليق)، ولا يمنح صلاحية. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 655 | {/* تركيب عادي لكل مسار: الصفحة تُفك عند مغادرتها وتُركّب عند العودة. | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 656 | أُعيد هذا السلوك بعد أن كان Keep-Alive يُخفي الصفحات ويُوقف | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 657 | وسائطها، فكانت المنشورات والصور والفيديو والريلز تختفي بعد | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 658 | التنقل بين التبويبات. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 730 | {/* بلا path: يُطابق كل شيء، فلا يُعرض إلا إذا لم يطابق أي مسار أعلاه. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 747 | {/* رابط استعادة كلمة المرور من البريد: تعيين الكلمة بلا تسجيل خروج. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| App.tsx | 759 | {/* تشخيص فشل النشر في الإنتاج: زر يظهر بعد أول فشل، ولوحة تفاصيل مع نسخ. */} | — | common | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
 | components/AaniBrandLogo.tsx | 34 | آني - Aani | — | common | ثابت | الملف غير محوَّل |  |
 | components/AaniWordmark.tsx | 47 | آني - Ani | — | common | ثابت | الملف غير محوَّل |  |
 | components/AaniWordmark.tsx | 65 | {/* قصّ الطرف العلوي للعمود الأوسط السفلي من A (المستطيل الأسود في المصدر) | — | common | ثابت (JSX) | الملف غير محوَّل |  |
@@ -3656,23 +3653,6 @@
 | features/profile-cinematic-entry/service.ts | 150 | رفض الخادم العملية. | — | profile | ثابت | الملف غير محوَّل |  |
 | features/profile-cinematic-entry/service.ts | 160 | لا حساب محدد. | — | profile | ثابت | الملف غير محوَّل |  |
 | features/profile-cinematic-entry/service.ts | 178 | لا حساب محدد. | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 44 | تعذر تحديد الحساب الحالي. | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 106 | زوار الملف | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 114 | العودة | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 126 | {new Intl.NumberFormat('ar').format(total)} زائر | — | profile | ثابت (JSX) | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 147 | إعادة المحاولة | — | profile | ثابت (JSX) | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 164 | مستخدم | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 176 | الملف الشخصي لـ ${profileName} | — | profile | ديناميكي (template) | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 208 | اسم المستخدم غير متاح | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 213 | اسم المستخدم غير متاح | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 221 | آخر زيارة: {formatVisitorLastVisit(visitor.lastVisitedAt)} | — | profile | ثابت (JSX) | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 252 | جارٍ التحميل… | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/ProfileVisitorsScreen.tsx | 252 | تحميل المزيد | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/service.ts | 95 | الاتصال بقاعدة البيانات غير متاح. | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/service.ts | 101 | تعذر تحميل زوار الملف. | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/service.ts | 103 | تعذر تحميل زوار الملف. | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/service.ts | 106 | تعذر تحميل زوار الملف. | — | profile | ثابت | الملف غير محوَّل |  |
-| features/profile-visitors/service.ts | 159 | غير متاح | — | profile | ثابت | الملف غير محوَّل |  |
 | features/qi-payments/components/QiPurchasesScreen.tsx | 164 | تعذّر تجهيز مفتاح العملية على هذا الجهاز. | — | payments | ثابت | الملف غير محوَّل |  |
 | features/qi-payments/components/QiPurchasesScreen.tsx | 224 | وسيلة الدفع الوحيدة: | — | payments | ثابت (JSX) | الملف غير محوَّل |  |
 | features/qi-payments/components/QiPurchasesScreen.tsx | 240 | شراء العملات | — | payments | ثابت (JSX) | الملف غير محوَّل |  |
@@ -5531,258 +5511,258 @@
 | pages/MfaChallengePage.tsx | 94 | تحقق | — | common | ثابت | الملف غير محوَّل |  |
 | pages/MfaChallengePage.tsx | 99 | فقدت جهاز المصادقة؟ | — | common | ثابت (JSX) | الملف غير محوَّل |  |
 | pages/MfaChallengePage.tsx | 104 | تسجيل الخروج | — | common | ثابت (JSX) | الملف غير محوَّل |  |
-| pages/ProfilePage.tsx | 209 | تعذر فتح الصورة على هذا الجهاز. اختر صورة JPEG أو PNG. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 240 | استغرق تجهيز الصورة وقتاً طويلاً. جرّب صورة JPEG أو PNG أصغر. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 259 | تعذر تجهيز الصورة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 263 | تعذر تجهيز الصورة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 334 | صورة ${alt} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 341 | صورة ${alt} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 346 | إغلاق معاينة الصورة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 364 | المنشورات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 376 | الفيديو | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 386 | إعادات النشر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 395 | المنشورات المشار فيها | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 406 | تبويبات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 459 | المنشور | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 460 | المجموعة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 461 | القصة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 606 | لا جلسة؛ لم يُحفظ موضع الوردة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 618 | حُفظ موضع الوردة وحجمها. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 980 | معرف المستخدم غير متوفر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1031 | تعذر جلب المنشورات المشار فيها | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1086 | تعذر تحميل المنشورات المشار فيها. أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1153 | [profile] تعذر تحميل إعداد إخفاء الستوري: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1155 | [profile] تعذر تحميل إعداد إخفاء الستوري القديم: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1190 | [profile stories] تعذر تحميل قصص الملف الشخصي: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1199 | [profile stories] تعذر تحميل قصص الملف الشخصي: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1362 | تعذر تحميل بيانات الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1408 | [profile settings] تعذر تحميل قائمة الحظر: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1420 | [profile settings] تعذر تحميل الحسابات المخفية عن القصص: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1422 | [profile settings] تعذر تحميل الحسابات المخفية القديمة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1439 | [profile settings] تعذر تحميل الحسابات: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1440 | تعذر تحميل بيانات الحسابات. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1544 | عدد المجموعات أكبر من الحد الذي يمكن تحميله. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1549 | تعذر تحميل مجموعات أبرز القصص كاملة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1568 | عدد قصص أبرز القصص أكبر من الحد الذي يمكن تحميله. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1588 | [profile highlights] تعذر تحميل المجموعات: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1589 | تعذر تحميل مجموعات القصص: ${collectionsError.message} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1592 | [profile highlights] تعذر تحميل قصص أبرز القصص: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1593 | تعذر تحميل قصص أبرز القصص: ${highlightsError.message} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1701 | سيتمكن هذا الحساب من رؤية قصصك مجدداً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1701 | لن يتمكن هذا الحساب من رؤية قصصك. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1703 | [profile] تعذر تحديث إخفاء الستوري: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1704 | تعذر تحديث إعداد إخفاء الستوري. شغّل سكريبت إعدادات الملف الشخصي في Supabase ثم أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1712 | هل تريد حظر ${displayName(person)}؟ سيؤدي ذلك إلى إلغاء المتابعة ومنع التواصل. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1724 | تم حظر الحساب وإلغاء المتابعة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1727 | [profile] تعذر حظر الحساب: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1728 | تعذر حظر الحساب. تأكد من تطبيق تحديث الحظر في Supabase. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1746 | تم إلغاء الحظر. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1749 | [profile] تعذر إلغاء الحظر: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1750 | تعذر إلغاء الحظر. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1774 | سبق أن أبلغت عن هذا الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1777 | تم إرسال البلاغ لمراجعته. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1779 | [profile] تعذر إرسال بلاغ الحساب: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 1780 | تعذر إرسال البلاغ. تأكد من تطبيق جداول البلاغات في Supabase. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1792 | تعذر تحديث خصوصية الحساب | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1800 | أصبح الحساب خاصاً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1800 | أصبح الحساب عاماً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1810 | تعذر تحديث خيار إظهار المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1818 | تم تفعيل إظهار المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1818 | تم إخفاء المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 1885 | تعذر تحميل رقم الهاتف والموقع الإلكتروني. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2009 | حُفظ رقم الدخول بالهاتف. يمكنك الدخول به مع كلمة مرور الحساب — بلا رمز SMS. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2035 | حُذف رقم الدخول بالهاتف. يمكنك إضافته مجدداً في أي وقت. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2050 | لا يوجد بريد مؤكد لهذا الحساب لإرسال رابط التحقق. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2060 | أرسلنا رابط تحقق إلى بريد الحساب. افتح الرابط لتعيين كلمة المرور. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2062 | تعذر إرسال رابط التحقق. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2083 | اختر كلمة مرور من ${MIN_PASSWORD_LENGTH} أحرف على الأقل. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2087 | كلمتا المرور الجديدتان غير متطابقتين. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2091 | أدخل كلمة المرور الحالية للتحقق. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2100 | تعذر تحديد طريقة التحقق من الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2110 | تعذر التحقق من هوية الحساب نفسه. لم تُغيَّر كلمة المرور. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2115 | تعذر تأكيد الجلسة الحالية. لم تُغيَّر كلمة المرور. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2123 | تم تحديث كلمة المرور. جلستك ما زالت قائمة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2125 | تعذر تحديث كلمة المرور. تحقق من كلمة المرور الحالية. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2137 | تعذر تعطيل الحساب الآن. لم يتغيّر شيء؛ حاول مجددًا. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2144 | تم تعطيل الحساب مؤقتاً، لكن تعذر إلغاء تسجيل هذا الجهاز من الإشعارات ولم تُنهَ الجلسة. أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2150 | تم تعطيل الحساب مؤقتاً وإنهاء الجلسات الأخرى. سجّل الدخول مجدداً لإعادة تفعيله. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2153 | تعذر تعطيل الحساب مؤقتاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2160 | حذف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2167 | تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2169 | تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2177 | تم حذف الحساب، لكن تعذر إنهاء الجلسة المحلية. أعد تحميل الصفحة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2181 | تم حذف الحساب نهائياً وإدراج وسائطه في طابور الحذف. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2186 | تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2203 | تم إلغاء حظر الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2205 | [profile settings] تعذر إلغاء الحظر: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2206 | تعذر إلغاء الحظر. طبّق تحديث إعدادات الخصوصية في Supabase ثم حاول مجدداً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2229 | تم إلغاء إخفاء القصص عن الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2229 | تم إلغاء كتم المحادثة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2231 | [profile settings] تعذر إلغاء كتم/إخفاء الحساب: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2232 | تعذر إلغاء إخفاء القصص. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2249 | تعذر تسجيل الخروج من هذا الجهاز. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2262 | أُرسل هذا البلاغ؛ غيّر الوصف لإرسال بلاغ جديد. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2267 | اكتب وصفاً للمشكلة (5 أحرف على الأقل). | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2271 | الوصف أطول من 2000 حرف. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2276 | صيغة الصورة غير مدعومة (JPEG أو PNG أو WebP فقط). | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2280 | حجم الصورة يتجاوز 5 ميغابايت. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2288 | يلزم تسجيل الدخول لإرسال بلاغ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2301 | تعذّر رفع الصورة؛ لم يُرسل البلاغ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2309 | تعذّر إرسال البلاغ؛ أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2312 | أُرسل البلاغ، وحالته الآن: جديد. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2316 | تعذّر إرسال البلاغ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2347 | اختر صورة بصيغة JPEG أو PNG أو HEIC. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2372 | تعذر تجهيز الصورة. جرّب صورة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2422 | انتظر انتهاء تجهيز الصورة قبل الحفظ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2426 | اعتمد قصاصة الصورة الشخصية أو ألغِها قبل الحفظ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2430 | اتصال قاعدة البيانات غير متاح. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2438 | أدخل اسماً لا يتجاوز 120 حرفاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2447 | أدخل تاريخ ميلاد صالحاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2508 | لم يُرجِع رفع ${kind === 'avatar' ? 'الصورة الشخصية' : 'الغلاف'} رابطاً صالحاً للملف. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2527 | [profile] فشل رفع الصورة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2528 | خطأ غير معروف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2529 | if (/تجهيز توقيع\|imagekit-auth\|تسجيل الدخول/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2530 | تعذر الاتصال بخدمة الرفع. تأكد من تسجيل الدخول وحاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2531 | } else if (/فشل رفع\|upload\|imagekit/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2532 | فشل رفع الصورة إلى خدمة التخزين. تحقق من اتصالك وحاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2533 | } else if (/حجم\|كبيرة\|large/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2534 | حجم الصورة يتجاوز الحد المسموح. اختر صورة أصغر. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2535 | } else if (/رابط صالح/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2536 | فشل الرفع: لم يُستلم رابط صحيح من خدمة التخزين. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2538 | فشل رفع الصورة: ${msg} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2578 | لم يتم تحديث ملفك الشخصي في قاعدة البيانات. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2581 | لم يتم تأكيد حفظ رابط الصورة الشخصية. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2584 | لم يتم تأكيد حفظ رابط الغلاف. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2601 | تم حفظ تعديلات الملف الشخصي. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2603 | تم حفظ بقية التعديلات، لكن موضع الغلاف لم يُحفظ لعدم توفر أعمدته في قاعدة البيانات. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2613 | [profile] تعذر حفظ تعديلات الملف الشخصي: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2616 | const isUploadError = saveError.message && /تجهيز توقيع\|imagekit-auth\|تسجيل الدخول\|فشل رفع\|upload\|imagekit\|حجم.*كبيرة\|large\|رابط صالح/i.test | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2619 | اسم المستخدم مستخدم بالفعل. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2621 | تعذر حفظ بيانات الملف الجديدة. طبّق ترحيل بيانات الملف الشخصي في Supabase ثم حاول مجدداً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2622 | } else if (/لم يتم (تحديث\|تأكيد حفظ)/.test(saveError.message \|\| '')) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2625 | تعذر حفظ تعديلات الملف الشخصي. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2647 | اتصال قاعدة البيانات غير متاح. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2656 | [profile] تعذر حفظ ترتيب المحتوى: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2658 | طبّق ترحيل إعادة ترتيب محتوى الملف الشخصي في Supabase أولاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2659 | تعذر حفظ الترتيب الجديد. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2661 | تم حفظ الترتيب الجديد. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2665 | [profile] تعذر حفظ ترتيب المحتوى: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2666 | تعذر حفظ الترتيب الجديد. تحقق من الاتصال ثم حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2690 | اتصال قاعدة البيانات غير متاح. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2702 | [profile] تعذر حفظ ترتيب قصص المجموعة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2704 | طبّق ترحيل إعادة ترتيب قصص أبرز القصص في Supabase أولاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2705 | تعذر حفظ ترتيب القصص. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2707 | تم حفظ ترتيب القصص. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2711 | [profile] تعذر حفظ ترتيب قصص المجموعة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
-| pages/ProfilePage.tsx | 2712 | تعذر حفظ ترتيب القصص. تحقق من الاتصال ثم حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2722 | نُقل ${PROFILE_REORDER_LABELS[kind]} إلى الموضع ${index + 1} من ${nextIds.length}. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2924 | إغلاق | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2935 | العودة إلى البحث | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2959 | اختيار صورة الغلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2960 | اختيار الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2974 | جارٍ الحفظ… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2974 | جارٍ تجهيز الصورة… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2974 | حفظ | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2985 | معاينة صورة الغلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2989 | تغيير صورة الغلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2989 | إضافة صورة غلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2994 | معاينة الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2995 | تغيير الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 2995 | إضافة صورة شخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3002 | أدخل اسمك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3014 | اكتب نبذة عنك... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3018 | أضف وظيفتك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3019 | إظهار الوظيفة في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3025 | أضف مدينتك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3026 | إظهار المدينة في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3033 | إظهار تاريخ الميلاد في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3039 | أضف رقم هاتفك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3040 | إظهار رقم الهاتف في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3047 | إظهار الموقع الإلكتروني في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3054 | إظهار الرقم التأسيسي في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3062 | جارٍ تحميل رقم الهاتف والموقع الإلكتروني… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3063 | تعذر تحميل رقم الهاتف والموقع الإلكتروني. لا يمكن تعديلهما الآن حفاظاً على القيم المحفوظة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3070 | إعادة المحاولة | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3083 | إخفاء الترتيب | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3083 | تعديل المنشورات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3087 | إعادة ترتيب القصص والمنشورات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3104 | قصص ${reorderStoriesCollection.title} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3138 | {/* تعويض ارتفاع الشريط الثابت في تدفق الصفحة: نفس ارتفاع الشريط بالضبط */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3146 | وسم الشعبية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3171 | {/* كتلة واحدة في الشريط نفسه: شعار آني الرسمي ← فاصل عمودي ← اسم المستخدم */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3173 | {/* إطار قصّ حول الرمز الأبيض وحده (176 130 160 244 في 512×512) فلا يبقى فراغ كبير */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3184 | حفظ تعديلات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3184 | المزيد من خيارات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3190 | جارٍ الحفظ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3190 | تم | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3199 | خيارات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3206 | إلغاء إخفاء الستوري | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3206 | إخفاء الستوري عن هذا الشخص | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3243 | أضف تفاصيل تساعدنا في مراجعة البلاغ | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3247 | جارٍ الإرسال… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3247 | إرسال البلاغ | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3458 | اكتب تفاصيل المشكلة هنا... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3529 | غير مضاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3540 | جارٍ التحميل... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3544 | تعذر التحميل | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3545 | غير مضاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3553 | قبل الدخول بالهاتف، عيّن كلمة مرور للحساب من «تعيين كلمة مرور احتياطية» (حسابات Google/Apple). | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3561 | تغيير كلمة المرور | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3561 | تعيين كلمة مرور احتياطية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3586 | غير متاح | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3587 | جارٍ الإرسال... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3587 | إرسال رابط التحقق | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3606 | جارٍ الحفظ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3606 | تحديث كلمة المرور | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3610 | لا تملك كلمة المرور الحالية؟ أرسل رابط تحقق إلى البريد | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3623 | جارٍ تحميل الجلسة... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3623 | الجلسة صالحة حتى ${new Date(currentSessionExpiry * 1000).toLocaleString('ar')} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3623 | تعذر قراءة بيانات الجلسة الحالية. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3627 | جارٍ تسجيل الخروج... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3627 | تسجيل الخروج من هذا الجهاز | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3636 | خاص — يتطلب متابعة مقبولة لعرض المحتوى | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3636 | عام — يمكن للجميع رؤية المحتوى العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3638 | خصوصية الحساب | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3645 | أيقونة العين وعدد المشاهدات ظاهرة على منشوراتك للجميع | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3645 | أيقونة العين وعدد المشاهدات مخفيان عن الجميع | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3647 | إظهار المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3662 | إلغاء الحظر يعيد إمكانية التواصل وفق إعدادات الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3662 | تظهر هنا الحسابات المكتومة في الرسائل أو المخفية عنها قصصك. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3672 | جارٍ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3672 | إلغاء الحظر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3672 | جارٍ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3672 | إلغاء الكتم | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3743 | جارٍ تسجيل الخروج... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3743 | تسجيل الخروج | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3775 | جارٍ الحفظ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3775 | حفظ الرقم | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3795 | جارٍ التعطيل... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3795 | تعطيل مؤقتاً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3811 | حذف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3811 | جارٍ الحذف... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3811 | حذف نهائياً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3841 | {/* مساحة رأس الملف: مرجع ثابت لإحداثيات الوردة النسبية (الغلاف + الاسم) */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3877 | اختيار صورة غلاف جديدة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3877 | إضافة صورة غلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3888 | {/* طبقة رسم الحدود للحركة السينمائية: داخل stacking context مساحة الرأس | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3889 | (isolation: isolate) بعد الغلاف وقبل صف الصورة الشخصية (z-20)، فتقع | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3890 | فوق الغلاف وتحت الصورة الشخصية تماماً؛ مثبَّتة بلا أثر في التدفق ولا | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3891 | في القياسات، وتُزال وحدها بعد انتهاء الحركة. */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3900 | عرض قصص ${displayName(person)} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3944 | تغيير الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3944 | إضافة صورة شخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3953 | {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 3977 | {/* الترتيب الافتراضي: الاسم ← شارة التوثيق ← وسام الوردة */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4001 | جارٍ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4001 | إلغاء الحظر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4017 | إرسال رسالة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4024 | {/* حساب خاص لا يتابعه المشاهد: تُخفى الإحصاءات وقائمتا المتابعة معاً، | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4025 | فلا يبقى سوى المعلومات العامة وزر «طلب متابعة». */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4052 | معلومات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4080 | الرقم التأسيسي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4125 | لا تُعرض المنشورات والريلز والقصص وأبرز القصص إلا للمتابعين الذين وافق صاحب الحساب على طلبهم. | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4172 | إعادة المحاولة | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
-| pages/ProfilePage.tsx | 4277 | اقتصاص الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 208 | تعذر فتح الصورة على هذا الجهاز. اختر صورة JPEG أو PNG. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 239 | استغرق تجهيز الصورة وقتاً طويلاً. جرّب صورة JPEG أو PNG أصغر. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 258 | تعذر تجهيز الصورة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 262 | تعذر تجهيز الصورة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 333 | صورة ${alt} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 340 | صورة ${alt} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 345 | إغلاق معاينة الصورة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 363 | المنشورات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 375 | الفيديو | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 385 | إعادات النشر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 394 | المنشورات المشار فيها | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 405 | تبويبات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 458 | المنشور | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 459 | المجموعة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 460 | القصة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 570 | لا جلسة؛ لم يُحفظ موضع الوردة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 582 | حُفظ موضع الوردة وحجمها. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 944 | معرف المستخدم غير متوفر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 995 | تعذر جلب المنشورات المشار فيها | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1050 | تعذر تحميل المنشورات المشار فيها. أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1117 | [profile] تعذر تحميل إعداد إخفاء الستوري: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1119 | [profile] تعذر تحميل إعداد إخفاء الستوري القديم: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1154 | [profile stories] تعذر تحميل قصص الملف الشخصي: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1163 | [profile stories] تعذر تحميل قصص الملف الشخصي: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1326 | تعذر تحميل بيانات الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1372 | [profile settings] تعذر تحميل قائمة الحظر: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1384 | [profile settings] تعذر تحميل الحسابات المخفية عن القصص: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1386 | [profile settings] تعذر تحميل الحسابات المخفية القديمة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1403 | [profile settings] تعذر تحميل الحسابات: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1404 | تعذر تحميل بيانات الحسابات. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1508 | عدد المجموعات أكبر من الحد الذي يمكن تحميله. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1513 | تعذر تحميل مجموعات أبرز القصص كاملة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1532 | عدد قصص أبرز القصص أكبر من الحد الذي يمكن تحميله. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1552 | [profile highlights] تعذر تحميل المجموعات: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1553 | تعذر تحميل مجموعات القصص: ${collectionsError.message} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1556 | [profile highlights] تعذر تحميل قصص أبرز القصص: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1557 | تعذر تحميل قصص أبرز القصص: ${highlightsError.message} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1665 | سيتمكن هذا الحساب من رؤية قصصك مجدداً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1665 | لن يتمكن هذا الحساب من رؤية قصصك. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1667 | [profile] تعذر تحديث إخفاء الستوري: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1668 | تعذر تحديث إعداد إخفاء الستوري. شغّل سكريبت إعدادات الملف الشخصي في Supabase ثم أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1676 | هل تريد حظر ${displayName(person)}؟ سيؤدي ذلك إلى إلغاء المتابعة ومنع التواصل. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1688 | تم حظر الحساب وإلغاء المتابعة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1691 | [profile] تعذر حظر الحساب: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1692 | تعذر حظر الحساب. تأكد من تطبيق تحديث الحظر في Supabase. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1710 | تم إلغاء الحظر. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1713 | [profile] تعذر إلغاء الحظر: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1714 | تعذر إلغاء الحظر. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1738 | سبق أن أبلغت عن هذا الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1741 | تم إرسال البلاغ لمراجعته. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1743 | [profile] تعذر إرسال بلاغ الحساب: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 1744 | تعذر إرسال البلاغ. تأكد من تطبيق جداول البلاغات في Supabase. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1756 | تعذر تحديث خصوصية الحساب | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1764 | أصبح الحساب خاصاً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1764 | أصبح الحساب عاماً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1774 | تعذر تحديث خيار إظهار المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1782 | تم تفعيل إظهار المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1782 | تم إخفاء المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1849 | تعذر تحميل رقم الهاتف والموقع الإلكتروني. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1973 | حُفظ رقم الدخول بالهاتف. يمكنك الدخول به مع كلمة مرور الحساب — بلا رمز SMS. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 1999 | حُذف رقم الدخول بالهاتف. يمكنك إضافته مجدداً في أي وقت. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2014 | لا يوجد بريد مؤكد لهذا الحساب لإرسال رابط التحقق. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2024 | أرسلنا رابط تحقق إلى بريد الحساب. افتح الرابط لتعيين كلمة المرور. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2026 | تعذر إرسال رابط التحقق. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2047 | اختر كلمة مرور من ${MIN_PASSWORD_LENGTH} أحرف على الأقل. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2051 | كلمتا المرور الجديدتان غير متطابقتين. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2055 | أدخل كلمة المرور الحالية للتحقق. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2064 | تعذر تحديد طريقة التحقق من الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2074 | تعذر التحقق من هوية الحساب نفسه. لم تُغيَّر كلمة المرور. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2079 | تعذر تأكيد الجلسة الحالية. لم تُغيَّر كلمة المرور. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2087 | تم تحديث كلمة المرور. جلستك ما زالت قائمة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2089 | تعذر تحديث كلمة المرور. تحقق من كلمة المرور الحالية. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2101 | تعذر تعطيل الحساب الآن. لم يتغيّر شيء؛ حاول مجددًا. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2108 | تم تعطيل الحساب مؤقتاً، لكن تعذر إلغاء تسجيل هذا الجهاز من الإشعارات ولم تُنهَ الجلسة. أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2114 | تم تعطيل الحساب مؤقتاً وإنهاء الجلسات الأخرى. سجّل الدخول مجدداً لإعادة تفعيله. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2117 | تعذر تعطيل الحساب مؤقتاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2124 | حذف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2131 | تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2133 | تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2141 | تم حذف الحساب، لكن تعذر إنهاء الجلسة المحلية. أعد تحميل الصفحة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2145 | تم حذف الحساب نهائياً وإدراج وسائطه في طابور الحذف. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2150 | تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2167 | تم إلغاء حظر الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2169 | [profile settings] تعذر إلغاء الحظر: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2170 | تعذر إلغاء الحظر. طبّق تحديث إعدادات الخصوصية في Supabase ثم حاول مجدداً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2193 | تم إلغاء إخفاء القصص عن الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2193 | تم إلغاء كتم المحادثة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2195 | [profile settings] تعذر إلغاء كتم/إخفاء الحساب: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2196 | تعذر إلغاء إخفاء القصص. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2213 | تعذر تسجيل الخروج من هذا الجهاز. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2226 | أُرسل هذا البلاغ؛ غيّر الوصف لإرسال بلاغ جديد. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2231 | اكتب وصفاً للمشكلة (5 أحرف على الأقل). | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2235 | الوصف أطول من 2000 حرف. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2240 | صيغة الصورة غير مدعومة (JPEG أو PNG أو WebP فقط). | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2244 | حجم الصورة يتجاوز 5 ميغابايت. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2252 | يلزم تسجيل الدخول لإرسال بلاغ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2265 | تعذّر رفع الصورة؛ لم يُرسل البلاغ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2273 | تعذّر إرسال البلاغ؛ أعد المحاولة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2276 | أُرسل البلاغ، وحالته الآن: جديد. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2280 | تعذّر إرسال البلاغ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2311 | اختر صورة بصيغة JPEG أو PNG أو HEIC. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2336 | تعذر تجهيز الصورة. جرّب صورة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2386 | انتظر انتهاء تجهيز الصورة قبل الحفظ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2390 | اعتمد قصاصة الصورة الشخصية أو ألغِها قبل الحفظ. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2394 | اتصال قاعدة البيانات غير متاح. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2402 | أدخل اسماً لا يتجاوز 120 حرفاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2411 | أدخل تاريخ ميلاد صالحاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2472 | لم يُرجِع رفع ${kind === 'avatar' ? 'الصورة الشخصية' : 'الغلاف'} رابطاً صالحاً للملف. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2491 | [profile] فشل رفع الصورة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2492 | خطأ غير معروف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2493 | if (/تجهيز توقيع\|imagekit-auth\|تسجيل الدخول/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2494 | تعذر الاتصال بخدمة الرفع. تأكد من تسجيل الدخول وحاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2495 | } else if (/فشل رفع\|upload\|imagekit/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2496 | فشل رفع الصورة إلى خدمة التخزين. تحقق من اتصالك وحاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2497 | } else if (/حجم\|كبيرة\|large/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2498 | حجم الصورة يتجاوز الحد المسموح. اختر صورة أصغر. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2499 | } else if (/رابط صالح/i.test(msg)) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2500 | فشل الرفع: لم يُستلم رابط صحيح من خدمة التخزين. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2502 | فشل رفع الصورة: ${msg} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2542 | لم يتم تحديث ملفك الشخصي في قاعدة البيانات. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2545 | لم يتم تأكيد حفظ رابط الصورة الشخصية. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2548 | لم يتم تأكيد حفظ رابط الغلاف. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2565 | تم حفظ تعديلات الملف الشخصي. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2567 | تم حفظ بقية التعديلات، لكن موضع الغلاف لم يُحفظ لعدم توفر أعمدته في قاعدة البيانات. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2577 | [profile] تعذر حفظ تعديلات الملف الشخصي: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2580 | const isUploadError = saveError.message && /تجهيز توقيع\|imagekit-auth\|تسجيل الدخول\|فشل رفع\|upload\|imagekit\|حجم.*كبيرة\|large\|رابط صالح/i.test | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2583 | اسم المستخدم مستخدم بالفعل. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2585 | تعذر حفظ بيانات الملف الجديدة. طبّق ترحيل بيانات الملف الشخصي في Supabase ثم حاول مجدداً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2586 | } else if (/لم يتم (تحديث\|تأكيد حفظ)/.test(saveError.message \|\| '')) { | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2589 | تعذر حفظ تعديلات الملف الشخصي. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2611 | اتصال قاعدة البيانات غير متاح. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2620 | [profile] تعذر حفظ ترتيب المحتوى: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2622 | طبّق ترحيل إعادة ترتيب محتوى الملف الشخصي في Supabase أولاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2623 | تعذر حفظ الترتيب الجديد. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2625 | تم حفظ الترتيب الجديد. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2629 | [profile] تعذر حفظ ترتيب المحتوى: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2630 | تعذر حفظ الترتيب الجديد. تحقق من الاتصال ثم حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2654 | اتصال قاعدة البيانات غير متاح. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2666 | [profile] تعذر حفظ ترتيب قصص المجموعة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2668 | طبّق ترحيل إعادة ترتيب قصص أبرز القصص في Supabase أولاً. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2669 | تعذر حفظ ترتيب القصص. حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2671 | تم حفظ ترتيب القصص. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2675 | [profile] تعذر حفظ ترتيب قصص المجموعة: | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
+| pages/ProfilePage.tsx | 2676 | تعذر حفظ ترتيب القصص. تحقق من الاتصال ثم حاول مرة أخرى. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2686 | نُقل ${PROFILE_REORDER_LABELS[kind]} إلى الموضع ${index + 1} من ${nextIds.length}. | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2888 | إغلاق | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2899 | العودة إلى البحث | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2923 | اختيار صورة الغلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2924 | اختيار الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2938 | جارٍ الحفظ… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2938 | جارٍ تجهيز الصورة… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2938 | حفظ | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2949 | معاينة صورة الغلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2953 | تغيير صورة الغلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2953 | إضافة صورة غلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2958 | معاينة الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2959 | تغيير الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2959 | إضافة صورة شخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2966 | أدخل اسمك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2978 | اكتب نبذة عنك... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2982 | أضف وظيفتك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2983 | إظهار الوظيفة في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2989 | أضف مدينتك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2990 | إظهار المدينة في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 2997 | إظهار تاريخ الميلاد في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3003 | أضف رقم هاتفك | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3004 | إظهار رقم الهاتف في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3011 | إظهار الموقع الإلكتروني في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3018 | إظهار الرقم التأسيسي في الملف الشخصي العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3026 | جارٍ تحميل رقم الهاتف والموقع الإلكتروني… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3027 | تعذر تحميل رقم الهاتف والموقع الإلكتروني. لا يمكن تعديلهما الآن حفاظاً على القيم المحفوظة. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3034 | إعادة المحاولة | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3047 | إخفاء الترتيب | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3047 | تعديل المنشورات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3051 | إعادة ترتيب القصص والمنشورات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3068 | قصص ${reorderStoriesCollection.title} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3102 | {/* تعويض ارتفاع الشريط الثابت في تدفق الصفحة: نفس ارتفاع الشريط بالضبط */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3110 | وسم الشعبية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3135 | {/* كتلة واحدة في الشريط نفسه: شعار آني الرسمي ← فاصل عمودي ← اسم المستخدم */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3137 | {/* إطار قصّ حول الرمز الأبيض وحده (176 130 160 244 في 512×512) فلا يبقى فراغ كبير */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3148 | حفظ تعديلات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3148 | المزيد من خيارات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3154 | جارٍ الحفظ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3154 | تم | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3163 | خيارات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3170 | إلغاء إخفاء الستوري | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3170 | إخفاء الستوري عن هذا الشخص | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3207 | أضف تفاصيل تساعدنا في مراجعة البلاغ | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3211 | جارٍ الإرسال… | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3211 | إرسال البلاغ | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3408 | اكتب تفاصيل المشكلة هنا... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3479 | غير مضاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3490 | جارٍ التحميل... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3494 | تعذر التحميل | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3495 | غير مضاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3503 | قبل الدخول بالهاتف، عيّن كلمة مرور للحساب من «تعيين كلمة مرور احتياطية» (حسابات Google/Apple). | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3511 | تغيير كلمة المرور | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3511 | تعيين كلمة مرور احتياطية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3536 | غير متاح | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3537 | جارٍ الإرسال... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3537 | إرسال رابط التحقق | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3556 | جارٍ الحفظ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3556 | تحديث كلمة المرور | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3560 | لا تملك كلمة المرور الحالية؟ أرسل رابط تحقق إلى البريد | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3573 | جارٍ تحميل الجلسة... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3573 | الجلسة صالحة حتى ${new Date(currentSessionExpiry * 1000).toLocaleString('ar')} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3573 | تعذر قراءة بيانات الجلسة الحالية. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3577 | جارٍ تسجيل الخروج... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3577 | تسجيل الخروج من هذا الجهاز | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3586 | خاص — يتطلب متابعة مقبولة لعرض المحتوى | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3586 | عام — يمكن للجميع رؤية المحتوى العام | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3588 | خصوصية الحساب | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3595 | أيقونة العين وعدد المشاهدات ظاهرة على منشوراتك للجميع | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3595 | أيقونة العين وعدد المشاهدات مخفيان عن الجميع | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3597 | إظهار المشاهدات | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3612 | إلغاء الحظر يعيد إمكانية التواصل وفق إعدادات الحساب. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3612 | تظهر هنا الحسابات المكتومة في الرسائل أو المخفية عنها قصصك. | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3622 | جارٍ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3622 | إلغاء الحظر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3622 | جارٍ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3622 | إلغاء الكتم | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3693 | جارٍ تسجيل الخروج... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3693 | تسجيل الخروج | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3725 | جارٍ الحفظ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3725 | حفظ الرقم | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3745 | جارٍ التعطيل... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3745 | تعطيل مؤقتاً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3761 | حذف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3761 | جارٍ الحذف... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3761 | حذف نهائياً | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3791 | {/* مساحة رأس الملف: مرجع ثابت لإحداثيات الوردة النسبية (الغلاف + الاسم) */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3827 | اختيار صورة غلاف جديدة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3827 | إضافة صورة غلاف | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3838 | {/* طبقة رسم الحدود للحركة السينمائية: داخل stacking context مساحة الرأس | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3839 | (isolation: isolate) بعد الغلاف وقبل صف الصورة الشخصية (z-20)، فتقع | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3840 | فوق الغلاف وتحت الصورة الشخصية تماماً؛ مثبَّتة بلا أثر في التدفق ولا | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3841 | في القياسات، وتُزال وحدها بعد انتهاء الحركة. */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3850 | عرض قصص ${displayName(person)} | — | profile | ديناميكي (template) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3894 | تغيير الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3894 | إضافة صورة شخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3903 | {/* مرساة الاسم: يُقاس إليها الموضع الافتراضي للوردة والالتقاط الذكي */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3927 | {/* الترتيب الافتراضي: الاسم ← شارة التوثيق ← وسام الوردة */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3951 | جارٍ... | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3951 | إلغاء الحظر | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3967 | إرسال رسالة | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3974 | {/* حساب خاص لا يتابعه المشاهد: تُخفى الإحصاءات وقائمتا المتابعة معاً، | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 3975 | فلا يبقى سوى المعلومات العامة وزر «طلب متابعة». */} | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 4002 | معلومات الملف الشخصي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 4030 | الرقم التأسيسي | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 4075 | لا تُعرض المنشورات والريلز والقصص وأبرز القصص إلا للمتابعين الذين وافق صاحب الحساب على طلبهم. | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 4122 | إعادة المحاولة | — | profile | ثابت (JSX) | الملف محوَّل — نص لم يُحوَّل بعد |  |
+| pages/ProfilePage.tsx | 4227 | اقتصاص الصورة الشخصية | — | profile | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
 | pages/QiPurchasesPage.tsx | 14 | → العودة إلى الملف الشخصي | — | payments | ثابت (JSX) | الملف غير محوَّل |  |
 | pages/ReelsPage.tsx | 72 | [reels] تعذر تحميل الريلز: | — | reels | ثابت | الملف محوَّل — نص لم يُحوَّل بعد | سجل تقني (console) |
 | pages/SearchPage.tsx | 55 | ٠ | — | search | ثابت | الملف محوَّل — نص لم يُحوَّل بعد |  |
