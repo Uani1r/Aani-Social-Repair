@@ -169,7 +169,7 @@ test.describe('شاشة زوار الملف الكاملة', () => {
     await expect(page.getByTestId('profile-visitors-load-more')).toHaveCount(0);
     // الترتيب من الأحدث إلى الأقدم كما أعاده الخادم، وبلا تكرار في userId.
     const ids = await rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-testid') ?? ''));
-    expect(ids).toEqual(VISITORS_32.map(visitor => `profile-visitor-visitor-${visitor.userId}`));
+    expect(ids).toEqual(VISITORS_32.map(visitor => `profile-visitor-${visitor.userId}`));
     expect(new Set(ids).size).toBe(32);
     // العدد الإجمالي ظاهر وتاريخ آخر زيارة بالدقة الأصلية.
     await expect(page.getByTestId('profile-visitors-total')).toBeVisible();
@@ -201,7 +201,7 @@ test.describe('شاشة زوار الملف الكاملة', () => {
     await expect(newest.getByRole('button', { name: 'إلغاء المتابعة' })).toBeVisible();
     await expect(page.getByTestId('route-location')).toHaveAttribute('data-location', '/profile/visitors');
     await expect(page.getByTestId('profile-route-open')).toHaveCount(0);
-    await expect(page.getByTestId('profile-visitor-visitor-visitor-older').getByRole('button', { name: 'إلغاء المتابعة' })).toBeVisible();
+    await expect(page.getByTestId('profile-visitor-visitor-older').getByRole('button', { name: 'إلغاء المتابعة' })).toBeVisible();
 
     // الضغط على صورة الزائر (الأفاتار) داخل الرابط يفتح ملفه الشخصي.
     const link = page.getByTestId('profile-visitor-link-visitor-newest');
