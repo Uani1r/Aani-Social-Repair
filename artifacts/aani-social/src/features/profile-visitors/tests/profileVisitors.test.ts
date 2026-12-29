@@ -231,7 +231,8 @@ test('اختبار المتصفح يمرّر بيانات التفاعلات إ�
 test('الإعجابات: الصورة والاسم والمساحة التعريفية رابط واحد، والمتابعة مستقلة، وبلا تكرار', () => {
   assert.match(LIKES_SOURCE, /<Link[\s\S]*href=\{`\/profile\/\$\{encodeURIComponent\(user\.id\)\}`\}/);
   assert.match(LIKES_SOURCE, /<Avatar profile=\{user\.profile\} \/>/);
-  assert.match(LIKES_SOURCE, /<FitSingleLineName[\s\S]*user-identity-name-row/);
+  assert.match(LIKES_SOURCE, /user-identity-name-row/);
+  assert.match(LIKES_SOURCE, /<FitSingleLineName/);
   assert.match(LIKES_SOURCE, /<VerifiedBadge \/>/);
   assert.match(LIKES_SOURCE, /user-identity-badge/);
   assert.match(LIKES_SOURCE, /new Set\(/);

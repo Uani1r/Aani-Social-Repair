@@ -2574,6 +2574,15 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
 
+      # زوار الملف وروابط الملفات الشخصية: ظهور الزر فوق «تعديل الملف الشخصي»
+      # عند منح الصلاحية واختفاؤه دونها، الشاشة الكاملة (تاريخ محلي عربي وترتيب
+      # وتحميل بالصفحات بلا تكرار)، فتح الملف من الصورة/الاسم في التعليقات
+      # والردود والإعجابات، وزر المتابعة المستقل الذي لا يفتح الملف. يُشغَّل أولاً
+      # حتى لا يحجبه فشل مجموعة أخرى في المهمة نفسها.
+      - name: Run the profile visitors and social profile links browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-visitors-and-social.spec.ts --project=chromium --project=webkit
+
       - name: Run the messages navigation browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/messages-navigation.spec.ts
@@ -2616,14 +2625,6 @@ jobs:
       - name: Run the profile post views browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/post-views.spec.ts --project=chromium --project=webkit
-
-      # زوار الملف وروابط الملفات الشخصية: ظهور الزر فوق «تعديل الملف الشخصي»
-      # عند منح الصلاحية واختفاؤه دونها، الشاشة الكاملة (تاريخ محلي عربي وترتيب
-      # وتحميل بالصفحات بلا تكرار)، فتح الملف من الصورة/الاسم في التعليقات
-      # والردود والإعجابات، وزر المتابعة المستقل الذي لا يفتح الملف.
-      - name: Run the profile visitors and social profile links browser tests
-        working-directory: artifacts/aani-social
-        run: pnpm exec playwright test tests/browser/profile-visitors-and-social.spec.ts --project=chromium --project=webkit
 
       # الاسم الكامل في أنحاء التطبيق: اختبارات واجهة حقيقية تقيس ما يُعرض
       # فعلاً على 320/390/768 (الملف الشخصي، الهوية، رأس المنشور، التعليقات،
