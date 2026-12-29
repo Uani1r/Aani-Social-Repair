@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 import { Link } from 'wouter';
 import { Film, Home, MessageCircle, Search, UserRound } from 'lucide-react';
+import { useTranslation } from '@/i18n';
 
 type ShellBottomNavProps = {
   path: string;
@@ -12,13 +13,14 @@ type ShellBottomNavProps = {
 };
 
 export default function ShellBottomNav({ path, messagesUnreadCount, hidden, onNavigationTap }: ShellBottomNavProps) {
+  const { t } = useTranslation();
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const nav = [
-    ['/feed', Home, 'الرئيسية', 'feed'],
-    ['/reels', Film, 'ريلز', 'reels'],
-    ['/search', Search, 'البحث', 'search'],
-    ['/messages', MessageCircle, 'الرسائل', 'messages'],
-    ['/profile', UserRound, 'ملفي', 'profile'],
+    ['/feed', Home, t('navigation.feed'), 'feed'],
+    ['/reels', Film, t('navigation.reels'), 'reels'],
+    ['/search', Search, t('navigation.search'), 'search'],
+    ['/messages', MessageCircle, t('navigation.messages'), 'messages'],
+    ['/profile', UserRound, t('navigation.profile'), 'profile'],
   ] as const;
 
   return (

@@ -11,6 +11,7 @@ import {
   readLocalUserPreferences,
   saveLocalUserPreferences,
   userPreferencesFromProfile,
+  type LanguagePreference,
   type UserPreferences,
 } from '@/lib/userPreferences';
 import {
@@ -29,16 +30,17 @@ import {
   type FontPreference,
 } from '@/lib/fontPreferences';
 import type { Profile } from '@/lib/types';
+import { setLanguage, useTranslation } from '@/i18n';
 
 type NotificationCategory = keyof UserPreferences['notifications'];
 
 export type ProfileSettingsPreferenceScreen = 'notifications' | 'appearance' | 'language' | 'media-quality' | 'font-style';
 
-const NOTIFICATION_PERMISSION_LABELS: Record<NativePermissionState, string> = {
-  granted: 'مسموح من إعدادات النظام',
-  denied: 'مرفوض من إعدادات النظام',
-  prompt: 'لم يُطلب إذن النظام بعد',
-  'prompt-with-rationale': 'سيُطلب إذن النظام عند الحاجة',
+const NOTIFICATION_PERMISSION_KEYS: Record<NativePermissionState, string> = {
+  granted: 'settings.permissionGranted',
+  denied: 'settings.permissionDenied',
+  prompt: 'settings.permissionPrompt',
+  'prompt-with-rationale': 'settings.permissionPromptWithRationale',
 };
 
 /**
@@ -47,6 +49,7 @@ const NOTIFICATION_PERMISSION_LABELS: Record<NativePermissionState, string> = {
  * هذا الصف — طلب الإذن نفسه من نظام الهاتف عند أول دخول ناجح وحده.
  */
 function NotificationPermissionState() {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<NativePermissionState | null>(null);
   useEffect(() => {
     let active = true;
@@ -92,21 +95,21 @@ function NotificationPermissionState() {
       <div className="profile-settings-copy">
         <span className="profile-settings-label">
           <BellRing size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginInlineEnd: 6 }} />
-          إذن الإشعارات
+          {t('settings.permissionLabel')}
         </span>
         <span className="profile-settings-description">
-          {status ? NOTIFICATION_PERMISSION_LABELS[status] : 'جارٍ التحقق من إذن النظام…'}
+          {status ? t(NOTIFICATION_PERMISSION_KEYS[status]) : t('settings.permissionChecking')}
         </span>
       </div>
     </div>
   );
 }
 
-const notificationOptions: { key: NotificationCategory; label: string; description: string }[] = [
-  { key: 'messages', label: 'الرسائل', description: 'إشعارات الرسائل الجديدة' },
-  { key: 'followers', label: 'المتابعون الجدد', description: 'طلبات ومتابعات الحساب الجديدة' },
-  { key: 'interactions', label: 'التفاعلات', description: 'الإعجابات والتعليقات والإشارات' },
-  { key: 'stories', label: 'الستوريات', description: 'التفاعلات ومشاهدات القصص' },
+const notificationOptions: { key: NotificationCategory; labelKey: string; descriptionKey: string }[] = [
+  { key: 'messages', labelKey: 'settings.messages', descriptionKey: 'settings.messagesDescription' },
+  { key: 'followers', labelKey: 'settings.followers', descriptionKey: 'settings.followersDescription' },
+  { key: 'interactions', labelKey: 'settings.interactions', descriptionKey: 'settings.interactionsDescription' },
+  { key: 'stories', labelKey: 'settings.stories', descriptionKey: 'settings.storiesDescription' },
 ];
 
 function PreferenceChoice({
@@ -148,6 +151,7 @@ export default function ProfileSettingsPreferences({
   onProfileUpdate: (next: Profile) => void;
   screen: ProfileSettingsPreferenceScreen;
 }) {
+  const { t } = useTranslation();
   const [preferences, setPreferences] = useState(() => userPreferencesFromProfile(profile, readLocalUserPreferences(currentUserId)));
   const [fontPreference, setFontPreference] = useState<FontPreference>(() => resolveFontPreference(profile.font_preference, readStoredLocalFontPreference()));
   const [fontSize, setFontSize] = useState<number>(() => readLocalFontSize());
@@ -169,14 +173,10 @@ export default function ProfileSettingsPreferences({
     setPreferences(locked);
     saveLocalUserPreferences(currentUserId, locked);
     setTheme('dark');
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = next.language === 'ar' ? 'ar' : 'en';
-      document.documentElement.dir = next.language === 'ar' ? 'rtl' : 'ltr';
-    }
     onProfileUpdate({ ...profile, ...profilePreferencesPatch(locked) });
 
     saveQueueRef.current = saveQueueRef.current.then(async () => {
-      if (!supabaseConfigured) throw new Error('إعدادات Supabase غير مكتملة.');
+      if (!supabaseConfigured) throw new Error('Supabase is not configured.');
       const { error } = await supabase
         .from('profiles')
         .update(profilePreferencesPatch(locked))
@@ -184,7 +184,30 @@ export default function ProfileSettingsPreferences({
       if (error) throw error;
     }).catch(error => {
       console.error('[profile settings] تعذرت مزامنة التفضيلات:', error);
-      toast.error('حُفظ التفضيل على هذا الجهاز، لكن تعذرت مزامنته مع Supabase. تحقق من تطبيق ترحيل التفضيلات.');
+      toast.error(t('settings.preferencesSyncFailed'));
+    });
+  };
+
+  // تبديل اللغة: فوري بلا Reload وبلا خروج، ويُحدَّث حقل language_preference
+  // وحده في الحساب (لا بقية التفضيلات)، مع الحفاظ على الاختيار المحلي عند فشل المزامنة.
+  const saveLanguage = (language: LanguagePreference) => {
+    const next: UserPreferences = { ...preferences, language };
+    setPreferences(next);
+    saveLocalUserPreferences(currentUserId, next);
+    setLanguage(language, { persist: true });
+    onProfileUpdate({ ...profile, language_preference: language });
+
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      if (!supabaseConfigured) throw new Error('Supabase is not configured.');
+      const { error } = await supabase
+        .from('profiles')
+        .update({ language_preference: language })
+        .eq('id', currentUserId);
+      if (error) throw error;
+      toast.success(t('settings.languageSaved'));
+    }).catch(error => {
+      console.error('[profile settings] تعذرت مزامنة اللغة:', error);
+      toast.error(t('settings.languageSyncFailed'));
     });
   };
 
@@ -197,7 +220,7 @@ export default function ProfileSettingsPreferences({
     onProfileUpdate({ ...profile, font_preference: databaseValue });
 
     saveQueueRef.current = saveQueueRef.current.then(async () => {
-      if (!supabaseConfigured) throw new Error('إعدادات Supabase غير مكتملة.');
+      if (!supabaseConfigured) throw new Error('Supabase is not configured.');
       const { error } = await supabase
         .from('profiles')
         .update({ font_preference: databaseValue })
@@ -205,19 +228,15 @@ export default function ProfileSettingsPreferences({
       if (error) throw error;
     }).catch(error => {
       console.error('[profile settings] تعذرت مزامنة الخط:', error);
-      toast.error('حُفظ الخط محلياً وطُبّق، لكن تعذرت مزامنته مع الحساب. الاختيار المحلي يبقى المعتمد على هذا الجهاز.');
+      toast.error(t('settings.fontSyncFailed'));
     });
   };
 
   const unpersistedFontMessage = (rollbackFailed: boolean | undefined, reset: boolean) => {
     if (rollbackFailed) {
-      return reset
-        ? 'استُعيد الخط الافتراضي وحجم النص لهذه الجلسة، لكن تعذّر حفظهما أو استرجاع القيم السابقة على هذا الجهاز.'
-        : 'طُبّق الخط وحجم النص لهذه الجلسة، لكن تعذّر حفظهما أو استرجاع القيم السابقة على هذا الجهاز.';
+      return reset ? t('settings.fontSaveFailedResetNotice') : t('settings.fontSaveFailedNotice');
     }
-    return reset
-      ? 'استُعيد الخط الافتراضي وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.'
-      : 'طُبّق الخط وحجم النص لهذه الجلسة فقط، وتعذّر حفظه على هذا الجهاز.';
+    return reset ? t('settings.fontSaveFailedResetSessionNotice') : t('settings.fontSaveFailedSessionNotice');
   };
 
   const saveAndApplyFontSettings = () => {
@@ -225,7 +244,7 @@ export default function ProfileSettingsPreferences({
     setFontPreference(saved.fontId);
     setFontSize(saved.fontSize);
     if (saved.persisted) {
-      toast.success('تم حفظ الخط وحجم النص وتطبيقهما على التطبيق بالكامل.');
+      toast.success(t('settings.fontSavedToast'));
       syncFontPreferenceToProfile(saved.fontId);
     } else {
       // فشل localStorage: التطبيق جرى لهذه الجلسة فقط؛ لا رسالة نجاح توحي بالحفظ.
@@ -238,7 +257,7 @@ export default function ProfileSettingsPreferences({
     setFontPreference(restored.fontId);
     setFontSize(restored.fontSize);
     if (restored.persisted) {
-      toast.success(`تمت استعادة الخط الافتراضي وحجم النص ${DEFAULT_FONT_SIZE}px.`);
+      toast.success(t('settings.fontResetToast', { size: DEFAULT_FONT_SIZE }));
       syncFontPreferenceToProfile(restored.fontId);
     } else {
       toast.warning(unpersistedFontMessage(restored.rollbackFailed, true));
@@ -254,9 +273,9 @@ export default function ProfileSettingsPreferences({
     } as CSSProperties;
     return (
       <div className="profile-settings-font-preferences font-settings-panel px-4 pb-6 pt-2">
-        <h3 className="font-settings-heading">الخطوط وحجم النص</h3>
-        <p className="profile-settings-note">اختر الخط وحجم النص لمعاينة فورية؛ لا يُطبّق على التطبيق ولا يُحفظ إلا عند الضغط على «حفظ وتطبيق».</p>
-        <div className="font-grid" id="fontGrid" role="radiogroup" aria-label="نوع الخط">
+        <h3 className="font-settings-heading">{t('settings.fontTitle')}</h3>
+        <p className="profile-settings-note">{t('settings.fontNote')}</p>
+        <div className="font-grid" id="fontGrid" role="radiogroup" aria-label={t('settings.fontGroupLabel')}>
           {FONT_PREFERENCES.map((font, index) => {
             const active = fontPreference === font.id;
             return (
@@ -265,18 +284,18 @@ export default function ProfileSettingsPreferences({
                 type="button"
                 role="radio"
                 aria-checked={active}
-                aria-label={`الخط ${index + 1}`}
+                aria-label={t('settings.fontOptionLabel', { index: index + 1 })}
                 data-font-id={font.id}
                 onClick={() => setFontPreference(font.id)}
                 className={`font-option-btn${active ? ' active' : ''}`}
               >
-                <span className={`font-option-preview ${font.previewClass}`} aria-hidden="true">آني</span>
+                <span className={`font-option-preview ${font.previewClass}`} aria-hidden="true">{t('settings.fontPreviewWord')}</span>
               </button>
             );
           })}
         </div>
         <div className="size-preview-text font-choice-preview font-preview-live" dir="rtl" aria-live="polite" style={previewStyle}>
-          آني
+          {t('settings.fontPreviewWord')}
         </div>
         <button
           type="button"
@@ -286,15 +305,15 @@ export default function ProfileSettingsPreferences({
           aria-controls="sizeControlBox"
           onClick={() => setSizeControlOpen(open => !open)}
         >
-          <span>حجم النص الافتراضي</span>
+          <span>{t('settings.fontSizeDefault')}</span>
           <span className="font-size-value" id="currentSizeBadge">{fontSize}px</span>
         </button>
         {sizeControlOpen ? (
           <div className="size-control-box" id="sizeControlBox">
             <div className="size-range-labels" dir="rtl">
-              <span>صغير (12px)</span>
+              <span>{t('settings.fontSizeSmall')}</span>
               <strong className="font-size-value" id="sliderValueLabel">{fontSize}px</strong>
-              <span>كبير (24px)</span>
+              <span>{t('settings.fontSizeLarge')}</span>
             </div>
             <input
               type="range"
@@ -305,14 +324,14 @@ export default function ProfileSettingsPreferences({
               step={1}
               value={fontSize}
               onChange={event => setFontSize(normalizeFontSize(event.target.value))}
-              aria-label="حجم النص"
+              aria-label={t('settings.fontSizeLabel')}
               aria-valuemin={MIN_FONT_SIZE}
               aria-valuemax={MAX_FONT_SIZE}
               aria-valuenow={fontSize}
-              aria-valuetext={`${fontSize} بكسل`}
+              aria-valuetext={t('settings.fontSizeUnit', { size: fontSize })}
             />
             <div className="size-preview-text font-preview-live" id="sizePreviewText" dir="rtl" style={previewStyle}>
-              آني
+              {t('settings.fontPreviewWord')}
             </div>
           </div>
         ) : null}
@@ -322,16 +341,16 @@ export default function ProfileSettingsPreferences({
           className="save-settings-btn"
           onClick={saveAndApplyFontSettings}
         >
-          حفظ وتطبيق على التطبيق بالكامل
+          {t('settings.saveFontApply')}
         </button>
         <button
           type="button"
           className="profile-settings-action reset-settings-btn mt-3 w-full"
           onClick={restoreDefaultFontSettings}
         >
-          استعادة الإعدادات الافتراضية ({DEFAULT_FONT_SIZE}px)
+          {t('settings.restoreDefaults', { size: DEFAULT_FONT_SIZE })}
         </button>
-        <p className="profile-settings-note mt-2">الخط الافتراضي هو الخيار الأول في القائمة — حجم النص الافتراضي {DEFAULT_FONT_SIZE}px.</p>
+        <p className="profile-settings-note mt-2">{t('settings.fontDefaultNote', { size: DEFAULT_FONT_SIZE })}</p>
       </div>
     );
   }
@@ -339,21 +358,21 @@ export default function ProfileSettingsPreferences({
   if (screen === 'notifications') {
     return (
       <div className="profile-settings-preferences px-4 pb-6 pt-2">
-        <p className="profile-settings-note">تتحكم هذه المفاتيح في الإشعارات التي تظهر داخل قائمة الإشعارات، وتُزامَن مع حسابك.</p>
+        <p className="profile-settings-note">{t('settings.notificationsNote')}</p>
         <NotificationPermissionState />
         {notificationOptions.map(option => {
           const enabled = preferences.notifications[option.key];
           return (
             <div key={option.key} className="profile-settings-row profile-settings-privacy">
               <div className="profile-settings-copy">
-                <span className="profile-settings-label">{option.label}</span>
-                <span className="profile-settings-description">{option.description}</span>
+                <span className="profile-settings-label">{t(option.labelKey)}</span>
+                <span className="profile-settings-description">{t(option.descriptionKey)}</span>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={enabled}
-                aria-label={option.label}
+                aria-label={t(option.labelKey)}
                 onClick={() => savePreferences({
                   ...preferences,
                   notifications: { ...preferences.notifications, [option.key]: !enabled },
@@ -372,9 +391,9 @@ export default function ProfileSettingsPreferences({
   if (screen === 'appearance') {
     return (
       <div className="profile-settings-preferences px-4 pb-6 pt-2">
-        <p className="profile-settings-note">الوضع الداكن هو مظهر التطبيق الوحيد حالياً ولا يمكن تغييره.</p>
-        <div role="radiogroup" aria-label="المظهر">
-          <PreferenceChoice label="داكن" description="الوضع الداكن مفعّل دائماً" checked onSelect={() => savePreferences({ ...preferences, appearance: 'dark' })} />
+        <p className="profile-settings-note">{t('settings.appearanceNote')}</p>
+        <div role="radiogroup" aria-label={t('settings.appearanceLabel')}>
+          <PreferenceChoice label={t('settings.darkMode')} description={t('settings.darkModeDescription')} checked onSelect={() => savePreferences({ ...preferences, appearance: 'dark' })} />
         </div>
       </div>
     );
@@ -383,10 +402,11 @@ export default function ProfileSettingsPreferences({
   if (screen === 'language') {
     return (
       <div className="profile-settings-preferences px-4 pb-6 pt-2">
-        <p className="profile-settings-note">يتغير اتجاه الواجهة ولغتها المعلنة فوراً ويُحفظ الاختيار في حسابك؛ بعض النصوص ما زالت بالعربية.</p>
-        <div role="radiogroup" aria-label="اللغة">
-          <PreferenceChoice label="العربية" description="من اليمين إلى اليسار" checked={preferences.language === 'ar'} onSelect={() => savePreferences({ ...preferences, language: 'ar' })} />
-          <PreferenceChoice label="English" description="Left to right" checked={preferences.language === 'en'} onSelect={() => savePreferences({ ...preferences, language: 'en' })} />
+        <p className="profile-settings-note">{t('settings.languageNote')}</p>
+        <div role="radiogroup" aria-label={t('settings.languageLabel')}>
+          <PreferenceChoice label={t('settings.arabicLabel')} description={t('settings.arabicDescription')} checked={preferences.language === 'ar'} onSelect={() => saveLanguage('ar')} />
+          <PreferenceChoice label={t('settings.kurdishLabel')} description={t('settings.kurdishDescription')} checked={preferences.language === 'ckb'} onSelect={() => saveLanguage('ckb')} />
+          <PreferenceChoice label={t('settings.englishLabel')} description={t('settings.englishDescription')} checked={preferences.language === 'en'} onSelect={() => saveLanguage('en')} />
         </div>
       </div>
     );
@@ -394,10 +414,10 @@ export default function ProfileSettingsPreferences({
 
   return (
     <div className="profile-settings-preferences px-4 pb-6 pt-2">
-      <p className="profile-settings-note">تُحفظ جودة الرفع في حسابك وتُستخدم تلقائياً عند رفع الصور. لا يُضغط الفيديو.</p>
-      <div role="radiogroup" aria-label="جودة الوسائط">
-        <PreferenceChoice label="جودة HD" description="الحفاظ على جودة الصور" checked={preferences.mediaQuality === 'hd'} onSelect={() => savePreferences({ ...preferences, mediaQuality: 'hd' })} />
-        <PreferenceChoice label="توفير البيانات" description="ضغط الصور قبل رفعها" checked={preferences.mediaQuality === 'data-saving'} onSelect={() => savePreferences({ ...preferences, mediaQuality: 'data-saving' })} />
+      <p className="profile-settings-note">{t('settings.mediaQualityNote')}</p>
+      <div role="radiogroup" aria-label={t('settings.mediaQualityLabel')}>
+        <PreferenceChoice label={t('settings.hdQuality')} description={t('settings.hdQualityDescription')} checked={preferences.mediaQuality === 'hd'} onSelect={() => savePreferences({ ...preferences, mediaQuality: 'hd' })} />
+        <PreferenceChoice label={t('settings.dataSaver')} description={t('settings.dataSaverDescription')} checked={preferences.mediaQuality === 'data-saving'} onSelect={() => savePreferences({ ...preferences, mediaQuality: 'data-saving' })} />
       </div>
     </div>
   );

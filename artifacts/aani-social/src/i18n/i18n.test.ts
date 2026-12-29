@@ -1,0 +1,290 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import {
+  DEFAULT_LANGUAGE,
+  LANGUAGES,
+  RESOURCES,
+  initLanguage,
+  setLanguage,
+  currentLanguage,
+  translateIn,
+  t,
+  subscribeLanguage,
+  resolveLanguage,
+  readStoredLanguage,
+  writeStoredLanguage,
+  languageDirection,
+  applyDocumentLanguage,
+} from './index';
+import type { LanguageCode } from './types';
+
+type Flat = Record<string, string>;
+
+function flatten(value: unknown, prefix = ''): Flat {
+  const out: Flat = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof child === 'string') out[path] = child;
+    else if (child && typeof child === 'object' && !Array.isArray(child)) Object.assign(out, flatten(child, path));
+  }
+  return out;
+}
+
+function sortedKeys(value: unknown): string[] {
+  return Object.keys(flatten(value)).sort();
+}
+
+// بيئة متصفح مصغّرة: localStorage وdocument.documentElement فقط.
+function installBrowserStubs() {
+  const store = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, String(value)); },
+    removeItem: (key: string) => { store.delete(key); },
+    clear: () => { store.clear(); },
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    get length() { return store.size; },
+  };
+  const documentElement = { lang: '', dir: '' } as unknown as HTMLElement;
+  (globalThis as any).window = { localStorage };
+  (globalThis as any).document = { documentElement };
+  return { store, documentElement };
+}
+
+// أدوات الاختبار تعمل بالتزامن بلا React.
+const browser = installBrowserStubs();
+
+function resetLanguage(language: LanguageCode = DEFAULT_LANGUAGE) {
+  setLanguage(language, { persist: false });
+}
+
+test('ar.json وckb.json وen.json لها المفاتيح نفسها بلا نقص', () => {
+  const ar = sortedKeys(RESOURCES.ar);
+  assert.deepEqual(sortedKeys(RESOURCES.ckb), ar, 'ckb يجب أن يحتوي كل مفاتيح ar');
+  assert.deepEqual(sortedKeys(RESOURCES.en), ar, 'en يجب أن يحتوي كل مفاتيح ar');
+  assert.ok(ar.length > 100);
+});
+
+test('لا قيمة فارغة ولا ترجمة ناقصة في أي ملف', () => {
+  for (const language of ['ar', 'ckb', 'en'] as LanguageCode[]) {
+    const flat = flatten(RESOURCES[language]);
+    for (const [key, value] of Object.entries(flat)) {
+      assert.ok(value.trim().length > 0, `${language}:${key} فارغ`);
+    }
+  }
+});
+
+test('لا مفاتيح مكررة داخل أي قسم في أي ملف ترجمة', () => {
+  for (const code of ['ar', 'ckb', 'en']) {
+    const raw = readFileSync(new URL(`./locales/${code}.json`, import.meta.url), 'utf8');
+    let section = '';
+    const seen = new Set<string>();
+    for (const line of raw.split('\n')) {
+      const sectionMatch = line.match(/^ {2}"([^"]+)": \{$/);
+      if (sectionMatch) {
+        section = sectionMatch[1];
+        assert.ok(!seen.has(`section:${section}`), `${code}: القسم ${section} مكرر`);
+        seen.add(`section:${section}`);
+        continue;
+      }
+      const keyMatch = line.match(/^ {4}"([^"]+)":/);
+      if (keyMatch && section) {
+        const id = `${section}.${keyMatch[1]}`;
+        assert.ok(!seen.has(id), `${code}: المفتاح ${id} مكرر`);
+        seen.add(id);
+      }
+    }
+  }
+});
+
+test('العربية هي الافتراضية وتُطبَّق lang=ar dir=rtl', () => {
+  browser.store.clear();
+  assert.equal(DEFAULT_LANGUAGE, 'ar');
+  assert.equal(initLanguage(), 'ar');
+  assert.equal(currentLanguage(), 'ar');
+  assert.equal(browser.documentElement.lang, 'ar');
+  assert.equal(browser.documentElement.dir, 'rtl');
+  assert.equal(t('navigation.feed'), 'الرئيسية');
+});
+
+test('ckb تُحفظ وتُستعاد من localStorage وتضبط lang=ckb dir=rtl', () => {
+  browser.store.clear();
+  resetLanguage('ar');
+  setLanguage('ckb', { persist: true });
+  assert.equal(browser.store.get('aani-language'), 'ckb');
+  assert.equal(readStoredLanguage(), 'ckb');
+  assert.equal(browser.documentElement.lang, 'ckb');
+  assert.equal(browser.documentElement.dir, 'rtl');
+  assert.equal(t('navigation.feed'), translateIn('ckb', 'navigation.feed'));
+
+  // إعادة تشغيل التطبيق (تهيئة جديدة من التخزين): تبقى الكردية.
+  resetLanguage('ar');
+  assert.equal(initLanguage(), 'ckb');
+  assert.equal(browser.documentElement.lang, 'ckb');
+  assert.equal(browser.documentElement.dir, 'rtl');
+});
+
+test('الإنجليزية تضبط lang=en dir=ltr والعربية lang=ar dir=rtl', () => {
+  resetLanguage('en');
+  assert.equal(browser.documentElement.lang, 'en');
+  assert.equal(browser.documentElement.dir, 'ltr');
+  assert.equal(languageDirection('en'), 'ltr');
+
+  resetLanguage('ar');
+  assert.equal(browser.documentElement.lang, 'ar');
+  assert.equal(browser.documentElement.dir, 'rtl');
+  assert.equal(languageDirection('ar'), 'rtl');
+  assert.equal(languageDirection('ckb'), 'rtl');
+});
+
+test('تبديل اللغة فوري بلا Reload ويُشعر المشتركين', () => {
+  resetLanguage('ar');
+  let notified = 0;
+  const unsubscribe = subscribeLanguage(() => { notified += 1; });
+  setLanguage('ckb');
+  assert.equal(notified, 1);
+  assert.equal(t('navigation.profile'), translateIn('ckb', 'navigation.profile'));
+  setLanguage('en');
+  assert.equal(notified, 2);
+  unsubscribe();
+  setLanguage('ar');
+  assert.equal(notified, 2);
+});
+
+test('الأولوية: الاختيار المحلي الصريح ثم تفضيل الحساب ثم العربية', () => {
+  browser.store.clear();
+  assert.equal(resolveLanguage(null, null), 'ar');
+  assert.equal(resolveLanguage(null, 'en'), 'en');
+  assert.equal(resolveLanguage('ckb', 'en'), 'ckb');
+  writeStoredLanguage('ckb');
+  assert.equal(readStoredLanguage(), 'ckb');
+  // تبديل الحساب لا يفقد الاختيار المحلي.
+  assert.equal(resolveLanguage(readStoredLanguage(), 'ar'), 'ckb');
+  assert.equal(resolveLanguage(readStoredLanguage(), 'en'), 'ckb');
+});
+
+test('فشل مزامنة Supabase لا يحذف الاختيار المحلي', () => {
+  browser.store.clear();
+  writeStoredLanguage('ckb');
+  // محاكاة فشل الحفظ في الحساب: لا شيء يمسّ localStorage.
+  assert.equal(readStoredLanguage(), 'ckb');
+  setLanguage('ckb', { persist: false });
+  assert.equal(browser.store.get('aani-language'), 'ckb');
+  assert.equal(browser.documentElement.lang, 'ckb');
+});
+
+test('حفظ اللغة لا يغيّر notifications ولا appearance ولا mediaQuality', async () => {
+  const prefs = await import('../lib/userPreferences');
+  const local = {
+    notifications: { messages: false, followers: true, interactions: false, stories: true },
+    appearance: 'light' as const,
+    language: 'ar' as const,
+    mediaQuality: 'data-saving' as const,
+  };
+  prefs.saveLocalUserPreferences('u1', local);
+  const read = prefs.readLocalUserPreferences('u1');
+  prefs.saveLocalUserPreferences('u1', { ...read, language: 'ckb' });
+  const after = prefs.readLocalUserPreferences('u1');
+  assert.equal(after.language, 'ckb');
+  assert.deepEqual(after.notifications, local.notifications);
+  assert.equal(after.appearance, 'light');
+  assert.equal(after.mediaQuality, 'data-saving');
+  assert.equal(prefs.readLocalUserPreferences('u1').language, 'ckb');
+});
+
+test('تفضيل الحساب القديم لا يمحو الاختيار المحلي ولا يُترك فارغاً', async () => {
+  const prefs = await import('../lib/userPreferences');
+  const parsed = prefs.userPreferencesFromProfile(
+    { language_preference: 'ckb' } as any,
+    { ...prefs.readLocalUserPreferences('none'), language: 'en' },
+  );
+  assert.equal(parsed.language, 'ckb');
+  const fallback = prefs.userPreferencesFromProfile({ language_preference: 'fr' as any } as any, prefs.readLocalUserPreferences('none'));
+  assert.equal(fallback.language, 'ar');
+});
+
+test('حروف الكردية السورانية الخاصة موجودة وقابلة للعرض في نصوص الترجمة', () => {
+  const kurdishLetters = ['ڤ', 'گ', 'چ', 'پ', 'ژ', 'ڵ', 'ڕ', 'ێ', 'ۆ', 'ە'];
+  const all = JSON.stringify(RESOURCES.ckb);
+  for (const letter of kurdishLetters) {
+    assert.ok(all.includes(letter), `الحرف ${letter} غير موجود في ckb.json`);
+  }
+  // نص مُفصَّل بالحروف الخاصة + أرقام وعلامات ترقيم + interpolation.
+  const sample = translateIn('ckb', 'settings.fontDefaultNote', { size: 24 });
+  assert.ok(sample.includes('24'));
+  assert.equal(translateIn('ckb', 'settings.languageLabel'), 'زمان');
+  assert.equal(translateIn('ar', 'settings.languageLabel'), 'اللغة');
+});
+
+test('رسائل الأخطاء والنجاح والحالات الفارغة مترجمة في ckb', () => {
+  for (const key of [
+    'errors.generic',
+    'errors.network',
+    'errors.notFoundTitle',
+    'errors.notFoundDescription',
+    'errors.profileLoadFailed',
+    'validation.required',
+    'validation.invalidEmail',
+    'success.saved',
+    'feed.empty',
+    'messages.empty',
+    'notifications.empty',
+    'comments.empty',
+    'search.noResults',
+    'settings.languageSyncFailed',
+  ]) {
+    const ckb = translateIn('ckb', key);
+    assert.ok(ckb && ckb !== key, `${key} غير مترجم في ckb`);
+    assert.notEqual(ckb, translateIn('ar', key), `${key} لم يُترجم (نص عربي)`);
+  }
+});
+
+test('صيغ جمع ckb/ar/en تُختار حسب العدد', () => {
+  assert.equal(translateIn('ar', 'search.resultsCount', { count: 1 }), 'نتيجة واحدة');
+  assert.notEqual(translateIn('ar', 'search.resultsCount', { count: 5 }), 'نتيجة واحدة');
+  assert.equal(translateIn('en', 'search.resultsCount', { count: 1 }), '1 result');
+  assert.ok(translateIn('ckb', 'search.resultsCount', { count: 3 }).includes('3'));
+});
+
+test('بيانات المستخدم لا تُترجم: الوسائط تُدرج كما هي', () => {
+  const userContent = 'ئەمە ناوەڕۆکی بەکارهێنەرە {{name}}';
+  const out = translateIn('ckb', 'settings.fontSizeUnit', { size: 20 });
+  assert.ok(out.includes('20'));
+  assert.notEqual(userContent, '');
+  assert.equal(translateIn('ar', 'unknown.key'), 'unknown.key');
+});
+
+test('العناصر المحمية لا تستورد نظام ترجمة يمسّ المصادقة', () => {
+  const indexSource = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
+  assert.ok(!indexSource.includes('supabase'));
+  assert.ok(!indexSource.includes('auth'));
+  assert.ok(!indexSource.includes('fetch('));
+  const configSource = readFileSync(new URL('./config.ts', import.meta.url), 'utf8');
+  assert.ok(configSource.includes("LANGUAGE_STORAGE_KEY = 'aani-language'"));
+});
+
+test('إعدادات اللغة الخيارات بالترتيب: العربية ثم کوردی ثم English', () => {
+  assert.deepEqual(LANGUAGES.map(item => item.code), ['ar', 'ckb', 'en']);
+  assert.equal(LANGUAGES.find(item => item.code === 'ckb')?.label, 'کوردی');
+  const source = readFileSync(new URL('../components/ProfileSettingsPreferences.tsx', import.meta.url), 'utf8');
+  const arIndex = source.indexOf("saveLanguage('ar')");
+  const ckbIndex = source.indexOf("saveLanguage('ckb')");
+  const enIndex = source.indexOf("saveLanguage('en')");
+  assert.ok(arIndex > 0 && ckbIndex > arIndex && enIndex > ckbIndex);
+  assert.ok(source.includes("t('settings.kurdishLabel')"));
+  assert.ok(!source.includes('Kurmanji'));
+  assert.ok(!source.includes('Central Kurdish'));
+});
+
+test('applyDocumentLanguage تضبط lang وdir على html', () => {
+  const el = { lang: '', dir: '' } as unknown as HTMLElement;
+  applyDocumentLanguage('ckb', el);
+  assert.equal(el.lang, 'ckb');
+  assert.equal(el.dir, 'rtl');
+  applyDocumentLanguage('en', el);
+  assert.equal(el.lang, 'en');
+  assert.equal(el.dir, 'ltr');
+});

@@ -49,6 +49,7 @@ import { useSeenStoryIds } from '@/lib/seenStories';
 import { uploadMedia } from '@/lib/storyUpload';
 import ProfileHighlightsManager, { ProfileHighlightViewer, type ProfileHighlight, type ProfileHighlightCollection, type ProfileHighlightCollectionSummary } from '@/components/ProfileHighlightsManager';
 import { cleanUsername, displayName, getPostCoverUrl, getPostDestination, normalizePostMetadata, type Post, type Profile } from '@/lib/types';
+import { useTranslation } from '@/i18n';
 import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
 import { useCoreAccount } from '@/features/core-accounts/hooks/useCoreAccount';
 import { coreHasPermissionServer } from '@/features/core-accounts/services/rbac';
@@ -864,6 +865,7 @@ export default function ProfilePage({
 
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const pageDirection = typeof document !== 'undefined' && document.documentElement.dir === 'ltr' ? 'ltr' : 'rtl';
+  const { t } = useTranslation();
   const { posts, loading, refresh, error, repostsError } = usePosts('profile', activeUserId, currentUserId);
   // جلب بيانات الملف نفسه (المتابعون والأبرز والوسام): يُحفظ هنا ليُعاد تنفيذه ضمن
   // دورة التحديث الموحّدة مع usePosts عند السحب للتحديث — بلا إعادة تهيئة الصفحة
@@ -3222,35 +3224,35 @@ export default function ProfilePage({
         >
           <section className="profile-settings-panel" onClick={event => event.stopPropagation()}>
             <header className="profile-settings-header">
-              <button type="button" aria-label={navStack.length > 1 ? 'العودة إلى الشاشة السابقة' : 'العودة إلى الصفحة السابقة'} className="profile-settings-back" onClick={goBackInSettings}>
+              <button type="button" aria-label={navStack.length > 1 ? t('settings.backToPreviousScreen') : t('settings.backToPreviousPage')} className="profile-settings-back" onClick={goBackInSettings}>
                 <ChevronRight size={20} />
               </button>
               <h2 id="profile-settings-title">
-                {({
-                  home: 'الإعدادات',
-                  account: 'إعدادات الحساب',
-                  password: 'كلمة المرور',
-                  security: 'الأمان والأجهزة',
-                  privacy: 'خصوصية الحساب',
-                  blocked: 'الحسابات المحظورة',
-                  muted: 'الحسابات المكتومة',
-                  subscriptions: 'إدارة الاشتراكات',
-                  billing: 'سجل الفواتير والدفع',
-                  archive: 'الأرشيف',
-                  saved: 'العناصر المحفوظة',
-                  support: 'مركز المساعدة',
-                  report: 'الإبلاغ عن مشكلة',
-                  faq: 'الأسئلة الشائعة',
-                  legal: 'سياسة الخصوصية وشروط الخدمة',
-                  about: 'عن التطبيق',
-                  notifications: 'الإشعارات',
-                  appearance: 'المظهر',
-                  language: 'اللغة',
-                  'media-quality': 'جودة الوسائط',
-                  'font-style': 'الخطوط وحجم النص',
-                } as Record<SettingsScreen, string>)[settingsScreen]}
+                {t(({
+                  home: 'settings.title',
+                  account: 'settings.accountSettings',
+                  password: 'settings.password',
+                  security: 'settings.securityDevices',
+                  privacy: 'settings.privacy',
+                  blocked: 'settings.blockedAccounts',
+                  muted: 'settings.mutedAccounts',
+                  subscriptions: 'settings.subscriptions',
+                  billing: 'settings.billingHistory',
+                  archive: 'settings.archive',
+                  saved: 'settings.savedItems',
+                  support: 'settings.helpCenter',
+                  report: 'settings.reportProblem',
+                  faq: 'settings.faq',
+                  legal: 'settings.privacyPolicyTerms',
+                  about: 'settings.aboutApp',
+                  notifications: 'settings.notifications',
+                  appearance: 'settings.appearance',
+                  language: 'settings.language',
+                  'media-quality': 'settings.mediaQuality',
+                  'font-style': 'settings.fontsAndSize',
+                } as Record<SettingsScreen, string>)[settingsScreen])}
               </h2>
-              <button type="button" aria-label="إغلاق الإعدادات" className="profile-settings-close" onClick={closeSettingsOverlay}>
+              <button type="button" aria-label={t('settings.closeSettings')} className="profile-settings-close" onClick={closeSettingsOverlay}>
                 <X size={24} strokeWidth={2.5} />
               </button>
             </header>
@@ -3286,17 +3288,17 @@ export default function ProfilePage({
                       <ChevronLeft size={18} aria-hidden="true" />
                     </Link>
                   )}
-                  <p className="profile-settings-section-title">الحساب والخصوصية</p>
+                  <p className="profile-settings-section-title">{t('settings.accountPrivacy')}</p>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={startProfileEditing}>
-                    <span>تعديل الملف الشخصي</span>
+                    <span>{t('settings.editProfile')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('account')}>
-                    <span>إعدادات الحساب</span>
+                    <span>{t('settings.accountSettings')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('privacy')}>
-                    <span>خصوصية الحساب</span>
+                    <span>{t('settings.privacy')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   {own && (
@@ -3313,75 +3315,75 @@ export default function ProfilePage({
                       <ChevronLeft size={18} aria-hidden="true" />
                     </Link>
                   )}
-                  <p className="profile-settings-subscriptions-heading -mx-5 px-5 pt-4 pb-1 text-xs font-semibold text-neutral-500">الاشتراكات</p>
+                  <p className="profile-settings-subscriptions-heading -mx-5 px-5 pt-4 pb-1 text-xs font-semibold text-neutral-500">{t('settings.subscriptions')}</p>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-subscription-link" onClick={() => navigateToSettingsScreen('subscriptions')}>
                     <span className="flex items-center gap-2">
-                      <span>إدارة الاشتراكات</span>
-                      <span className="profile-settings-subscription-badge">مجاني</span>
+                      <span>{t('settings.manageSubscriptions')}</span>
+                      <span className="profile-settings-subscription-badge">{t('settings.free')}</span>
                     </span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-subscription-link" onClick={() => navigateToSettingsScreen('billing')}>
-                    <span>سجل الفواتير والدفع</span>
+                    <span>{t('settings.billingHistory')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
-                  <p className="profile-settings-subscriptions-heading -mx-5 px-5 pt-4 pb-1 text-xs font-semibold text-neutral-500">المحتوى والنشاط</p>
+                  <p className="profile-settings-subscriptions-heading -mx-5 px-5 pt-4 pb-1 text-xs font-semibold text-neutral-500">{t('settings.contentActivity')}</p>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('archive')}>
-                    <span>الأرشيف</span>
+                    <span>{t('settings.archive')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('saved')}>
-                    <span>العناصر المحفوظة</span>
+                    <span>{t('settings.savedItems')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
-                  <p className="profile-settings-subscriptions-heading -mx-5 text-xs text-neutral-500 font-semibold px-5 pt-4 pb-1">التفضيلات والوسائط</p>
+                  <p className="profile-settings-subscriptions-heading -mx-5 text-xs text-neutral-500 font-semibold px-5 pt-4 pb-1">{t('settings.preferencesMedia')}</p>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('notifications')}>
-                    <span>الإشعارات</span>
+                    <span>{t('settings.notifications')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('appearance')}>
-                    <span>المظهر</span>
+                    <span>{t('settings.appearance')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('language')}>
-                    <span>اللغة</span>
+                    <span>{t('settings.language')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('media-quality')}>
-                    <span>جودة الوسائط</span>
+                    <span>{t('settings.mediaQuality')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('font-style')}>
-                    <span className="profile-settings-copy"><span className="profile-settings-label">الخطوط وحجم النص</span><span className="profile-settings-description">{currentFontLabel} · {currentFontSize}px</span></span>
+                    <span className="profile-settings-copy"><span className="profile-settings-label">{t('settings.fontsAndSize')}</span><span className="profile-settings-description">{currentFontLabel} · {currentFontSize}px</span></span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
-                  <p className="profile-settings-subscriptions-heading -mx-5 text-xs text-neutral-500 font-semibold px-5 pt-4 pb-1">الدعم والمعلومات</p>
+                  <p className="profile-settings-subscriptions-heading -mx-5 text-xs text-neutral-500 font-semibold px-5 pt-4 pb-1">{t('settings.supportInfo')}</p>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => navigateToSettingsScreen('support')}>
-                    <span>مركز المساعدة</span>
+                    <span>{t('settings.helpCenter')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => navigateToSettingsScreen('legal')}>
-                    <span>سياسة الخصوصية وشروط الخدمة</span>
+                    <span>{t('settings.privacyPolicyTerms')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => navigateToSettingsScreen('about')}>
-                    <span>عن التطبيق</span>
+                    <span>{t('settings.aboutApp')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row profile-settings-logout-row" onClick={() => setShowLogoutConfirmation(true)}>
-                    <span>تسجيل الخروج</span>
+                    <span>{t('settings.signOut')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                 </>
               ) : settingsScreen === 'support' ? (
                 <div className="profile-settings-support-screen">
-                  <p className="profile-settings-note">نحن هنا لمساعدتك. اختر الإبلاغ عن مشكلة أو تصفح الإجابات السريعة.</p>
+                  <p className="profile-settings-note">{t('settings.supportIntro')}</p>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => { setSupportReport(''); setSupportReportImage(null); setSupportReportSent(false); setSupportReportNotice(null); navigateToSettingsScreen('report'); }}>
-                    <span className="profile-settings-copy"><span className="profile-settings-label">الإبلاغ عن مشكلة</span><span className="profile-settings-description">أخبرنا بما حدث لنساعدك في حل المشكلة.</span></span>
+                    <span className="profile-settings-copy"><span className="profile-settings-label">{t('settings.reportProblem')}</span><span className="profile-settings-description">{t('settings.reportProblemDescription')}</span></span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => navigateToSettingsScreen('faq')}>
-                    <span className="profile-settings-copy"><span className="profile-settings-label">الأسئلة الشائعة</span><span className="profile-settings-description">إجابات حول الحساب والخصوصية واستخدام التطبيق.</span></span>
+                    <span className="profile-settings-copy"><span className="profile-settings-label">{t('settings.faq')}</span><span className="profile-settings-description">{t('settings.faqDescription')}</span></span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                 </div>
@@ -3423,23 +3425,23 @@ export default function ProfilePage({
                       type="submit"
                       disabled={supportReportBusy || supportReport.trim().length < 5 || supportReportSent}
                     >
-                      {supportReportBusy ? 'جارٍ الإرسال...' : 'إرسال'}
+                      {supportReportBusy ? t('common.sending') : t('common.send')}
                     </button>
                   </form>
                 </div>
               ) : settingsScreen === 'faq' ? (
                 <div className="profile-settings-support-screen space-y-3">
                   <details className="profile-settings-support-card" open>
-                    <summary>كيف أغيّر إعدادات الإشعارات والمظهر؟</summary>
-                    <p>ارجع إلى الإعدادات ثم افتح قسم «التفضيلات والوسائط» لاختيار الإشعارات أو المظهر أو اللغة.</p>
+                    <summary>{t('settings.faqQ1')}</summary>
+                    <p>{t('settings.faqA1')}</p>
                   </details>
                   <details className="profile-settings-support-card">
-                    <summary>كيف أجعل حسابي خاصاً؟</summary>
-                    <p>من «خصوصية الحساب» فعّل خيار الحساب الخاص. ستحتاج طلبات المتابعة الجديدة إلى موافقتك.</p>
+                    <summary>{t('settings.faqQ2')}</summary>
+                    <p>{t('settings.faqA2')}</p>
                   </details>
                   <details className="profile-settings-support-card">
-                    <summary>كيف أبلّغ عن مشكلة؟</summary>
-                    <p>من مركز المساعدة اختر «الإبلاغ عن مشكلة»، واكتب وصفاً مختصراً ثم افتح رسالة البريد الجاهزة.</p>
+                    <summary>{t('settings.faqQ3')}</summary>
+                    <p>{t('settings.faqA3')}</p>
                   </details>
                   <details className="profile-settings-support-card">
                     <summary>هل يمكنني حذف حسابي من الإعدادات؟</summary>
