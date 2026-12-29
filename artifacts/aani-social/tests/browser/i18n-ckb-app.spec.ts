@@ -13,6 +13,17 @@ import { waitForWelcomeToPass } from './welcomeWait';
 
 const PROFILE_MORE_LABEL = 'المزيد من خيارات الملف الشخصي';
 
+/*
+ * هذه الاختبارات لا تبدّل الجلسة، فلا تحتاج شريط أدوات الاختبار المثبّت في
+ * الزاوية العليا (app-runtime-controls)؛ إخفاؤه يمنعه من الاعتراض على زر إغلاق
+ * الإعدادات في التطبيق الحقيقي، بلا force click وبلا تغيير في التطبيق نفسه.
+ */
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __aaniHideSessionControls?: boolean }).__aaniHideSessionControls = true;
+  });
+});
+
 async function waitForAppReady(page: Page): Promise<void> {
   await waitForWelcomeToPass(page);
   await page.locator('main.main-content').waitFor({ state: 'visible', timeout: 30_000 });

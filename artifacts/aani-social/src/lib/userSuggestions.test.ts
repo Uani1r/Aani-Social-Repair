@@ -97,8 +97,8 @@ test('تبويب الاقتراحات يعرض بطاقاته وحالاته و�
     MODAL.indexOf('          ) : (', MODAL.indexOf("activeFilter === 'suggestions' ? (")),
   );
   assert.match(branch, /<ListSkeleton count=\{5\}/, 'هيكل تحميل المطابق للبطاقات');
-  assert.match(branch, /لا توجد اقتراحات حالياً/, 'حالة الفراغ');
-  assert.match(branch, /تعذر تحميل الاقتراحات:/, 'حالة الخطأ');
+  assert.match(branch, /t\('notifications\.suggestionsEmpty'\)/, 'حالة الفراغ');
+  assert.match(branch, /t\('notifications\.suggestionsLoadError', \{ error: suggestionsError \}\)/, 'حالة الخطأ');
   assert.match(branch, /loadSuggestionsPage\(0, true\)/, 'إعادة المحاولة');
   assert.match(branch, /<UserSuggestionCard/, 'بطاقة الاقتراح');
   assert.match(branch, /suggestionsLoadingMore && <ListSkeleton count=\{2\}/, 'هيكل تحميل المزيد');
