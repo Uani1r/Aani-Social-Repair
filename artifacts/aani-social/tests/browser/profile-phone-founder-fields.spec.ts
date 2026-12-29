@@ -244,7 +244,7 @@ test('إظهار وإخفاء الهاتف والموقع والرقم التأ�
   const meta = page.locator('.profile-public-meta');
   await expect(meta).toContainText('07801112223');
   await expect(meta.locator('a')).toHaveAttribute('href', 'https://b.example/');
-  await expect(meta.locator('.founder-number-badge')).toContainText('# 7');
+  await expect(meta.locator('.founder-number-row')).toHaveText('7');
   await expect(meta.locator('.profile-public-phone')).toHaveAttribute('dir', 'ltr');
 
   // B يخفي الحقول مرة أخرى، ثم يقرأ A الملف: لا أثر لأي قيمة مخفية في الصفحة.
@@ -258,13 +258,13 @@ test('إظهار وإخفاء الهاتف والموقع والرقم التأ�
   await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
   const hiddenMeta = page.locator('.profile-public-meta');
   await expect(hiddenMeta).not.toContainText('07801112223');
-  await expect(hiddenMeta.locator('.founder-number-badge')).toHaveCount(0);
+  await expect(hiddenMeta.locator('.founder-number-row')).toHaveCount(0);
   await expect(page.locator('a[href="https://b.example/"]')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('07801112223');
   await expect(page.locator('body')).not.toContainText('b.example');
 });
 
-test('الرقم التأسيسي: يظهر # 0 عندما يكون الإظهار مفعّلاً، ويظهر الرقم الصحيح RTL، والترتيب مطلوب', async ({ page }) => {
+test('الرقم التأسيسي: يظهر 0 عندما يكون الإظهار مفعّلاً، ويظهر الرقم الصحيح RTL، والترتيب مطلوب', async ({ page }) => {
   // B برقم تأسيسي صفري وأعلام إظهار مفعّلة: تظهر شارة # 0.
   await openProfile(page, {
     account: 'account-a',
@@ -275,13 +275,43 @@ test('الرقم التأسيسي: يظهر # 0 عندما يكون الإظها
   });
   const metaB = page.locator('.profile-public-meta');
   await expect(metaB).toContainText('07801112223');
-  await expect(metaB.locator('.founder-number-badge')).toContainText('# 0');
+  const founderZero = metaB.locator('.founder-number-row');
+  await expect(founderZero).toHaveText('0');
+  await expect(founderZero.locator('.founder-number-icon')).toHaveCount(1);
+  await expect(founderZero).toHaveAttribute('dir', 'rtl');
+
+  const founderStyles = await founderZero.evaluate((element) => {
+    const row = getComputedStyle(element);
+    const icon = element.querySelector('svg');
+    if (!icon) throw new Error('Founder number icon is missing');
+    const iconStyle = getComputedStyle(icon);
+    return {
+      fontSize: row.fontSize,
+      gap: row.gap,
+      color: row.color,
+      borderWidth: row.borderTopWidth,
+      padding: row.padding,
+      iconWidth: iconStyle.width,
+      iconHeight: iconStyle.height,
+      iconStrokeWidth: iconStyle.strokeWidth,
+    };
+  });
+  expect(founderStyles).toEqual({
+    fontSize: '13.5px',
+    gap: '8px',
+    color: 'rgb(209, 213, 219)',
+    borderWidth: '0px',
+    padding: '0px',
+    iconWidth: '18px',
+    iconHeight: '18px',
+    iconStrokeWidth: '1.75',
+  });
 
   // A بكل الحقول ظاهرة: الترتيب الوظيفة، الموقع، الميلاد، الموقع الإلكتروني، الهاتف، الرقم التأسيسي.
   await openProfile(page, { account: 'account-a', profileId: ACCOUNT_A });
   const metaA = page.locator('.profile-public-meta');
-  await expect(metaA.locator('.founder-number-badge')).toHaveText('# 5');
-  await expect(metaA.locator('.founder-number-badge')).toHaveAttribute('dir', 'rtl');
+  await expect(metaA.locator('.founder-number-row')).toHaveText('5');
+  await expect(metaA.locator('.founder-number-row')).toHaveAttribute('dir', 'rtl');
   const items = await metaA.locator('.profile-public-meta-item').evaluateAll(nodes =>
     nodes.map(node => (node.textContent ?? '').trim()),
   );
@@ -293,5 +323,18 @@ test('الرقم التأسيسي: يظهر # 0 عندما يكون الإظها
   expect(birthIndex).toBeGreaterThan(findIndex('Baghdad'));
   expect(findIndex('a.example')).toBeGreaterThan(birthIndex);
   expect(findIndex('07701234567')).toBeGreaterThan(findIndex('a.example'));
-  expect(findIndex('# 5')).toBeGreaterThan(findIndex('07701234567'));
+  expect(findIndex('5')).toBeGreaterThan(findIndex('07701234567'));
+
+  // خصوصية: show_founder_number false مع رقم 0 → لا أثر للرقم التأسيسي.
+  await openProfile(page, {
+    account: 'account-a',
+    profileId: ACCOUNT_B,
+    overrides: {
+      [ACCOUNT_B]: { founder_number: 0, show_phone: true, show_website: true, show_founder_number: false },
+    },
+  });
+  const privateMeta = page.locator('.profile-public-meta');
+  await expect(privateMeta.locator('.founder-number-row')).toHaveCount(0);
+  await expect(privateMeta).not.toContainText('# 0');
+  await expect(page.locator('body')).not.toContainText('# 0');
 });
