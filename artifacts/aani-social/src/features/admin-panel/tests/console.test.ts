@@ -783,7 +783,7 @@ test('شارة التوثيق: المصدر is_verified وحده والشارة 
   assert.match(badge, /fill="#009BF5"/);
   assert.match(badge, /stroke="#FFFFFF"/);
   assert.match(badge, /role="img"/);
-  assert.match(badge, /aria-label="حساب موثّق"/);
+  assert.match(badge, /aria-label=\{t\('ui\.verifiedAria'\)\}/);
   assert.match(badge, /data-testid="verified-badge"/);
   // لا قراءة من user_metadata أو localStorage: المصدر عمود القاعدة فقط.
   assert.doesNotMatch(badge, /user_metadata|localStorage|sessionStorage/);

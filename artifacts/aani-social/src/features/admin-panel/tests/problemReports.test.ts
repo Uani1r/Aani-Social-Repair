@@ -85,7 +85,7 @@ test('خدمة اللوحة تستدعي RPCs خادمية وروابط موقّ
 });
 
 test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mailto وبزر واحد', () => {
-  assert.ok(PROFILE_SOURCE.includes('وصف المشكلة'));
+  assert.ok(PROFILE_SOURCE.includes("t('profile.problemDescriptionLabel')"));
   assert.ok(PROFILE_SOURCE.includes('submitProblemReport'));
   assert.ok(PROFILE_SOURCE.includes("supabase.rpc('aani_problem_report_submit'"));
   assert.ok(PROFILE_SOURCE.includes(".from('problem-reports')"));
@@ -107,7 +107,7 @@ test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mai
   assert.ok(PROFILE_SOURCE.includes("'image/webp'"));
   assert.ok(PROFILE_SOURCE.includes('supportReportBusy'));
   assert.ok(PROFILE_SOURCE.includes('supportReportSent'));
-  assert.ok(PROFILE_SOURCE.includes('أُرسل البلاغ'));
+  assert.ok(PROFILE_SOURCE.includes("t('profile.reportSentNewStatus')"));
 });
 
 test('الترحيل: جدول مستقل، RLS، صلاحية جديدة، ورفض غير المصرح', () => {
