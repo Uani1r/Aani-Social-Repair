@@ -18,20 +18,20 @@
 ## 2. أرقام الجرد الحالية
 
 - ملفات المصدر المفحوصة (AST): 546
-- الملفات التي تستورد i18n: 47
-- مفاتيح i18n مستخدمة فعلياً في الكود: 639 (موضع استدعاء: 739)
-- إجمالي المفاتيح في ar.json: 815 / ckb.json: 815 / en.json: 815
-- مفاتيح غير مستخدمة في الكود: 176
+- الملفات التي تستورد i18n: 48
+- مفاتيح i18n مستخدمة فعلياً في الكود: 904 (موضع استدعاء: 1078)
+- إجمالي المفاتيح في ar.json: 1085 / ckb.json: 1085 / en.json: 1085
+- مفاتيح غير مستخدمة في الكود: 181
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4836 (عربية: 4829، إنجليزية: 2، أخرى بلا حروف عربية/لاتينية: 5)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4477 (عربية: 4470، إنجليزية: 2، أخرى بلا حروف عربية/لاتينية: 5)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
 | السبب | العدد |
 |---|---|
 | سجل تقني (console) | 346 |
-| رسالة خطأ داخلية | 152 |
+| رسالة خطأ داخلية | 146 |
 | رمز مفرد | 58 |
 | معرّف تقني | 27 |
 | كود CSS | 4 |
@@ -81,6 +81,7 @@
 | [main.tsx](../src/main.tsx) | 0 | — | 0 |
 | [pages/AuthPage.tsx](../src/pages/AuthPage.tsx) | 63 | نعم | 0 |
 | [pages/FeedPage.tsx](../src/pages/FeedPage.tsx) | 2 | نعم | 0 |
+| [pages/MessagesPage.tsx](../src/pages/MessagesPage.tsx) | 339 | نعم | 0 |
 | [pages/not-found.tsx](../src/pages/not-found.tsx) | 4 | نعم | 0 |
 | [pages/OnboardingPage.tsx](../src/pages/OnboardingPage.tsx) | 10 | نعم | 0 |
 | [pages/PostDetailPage.tsx](../src/pages/PostDetailPage.tsx) | 1 | نعم | 0 |
@@ -93,7 +94,6 @@
 
 | الملف | القسم | عدد النصوص | محوَّل؟ |
 |---|---|---|---|
-| [pages/MessagesPage.tsx](../src/pages/MessagesPage.tsx) | messages | 359 | لا |
 | [pages/ProfilePage.tsx](../src/pages/ProfilePage.tsx) | profile | 319 | نعم (جزئياً) |
 | [pages/AdminSandbox.tsx](../src/pages/AdminSandbox.tsx) | admin | 127 | لا |
 | [features/admin-panel/components/console/AccountsSection.tsx](../src/features/admin-panel/components/console/AccountsSection.tsx) | admin | 118 | لا |
@@ -345,11 +345,11 @@
 - ناقصة من ckb (0): لا يوجد
 - ناقصة من en (0): لا يوجد
 - قيم فارغة (0): لا يوجد
-- غير مستخدمة (176): `admin.accounts`, `admin.audit`, `admin.content`, `admin.panel`, `admin.reports`, `admin.roles`, `ads.loading`, `ads.reward`, `ads.title`, `auth.createAccount`, `auth.email`, `auth.forgotPassword`, `auth.haveAccount`, `auth.login`, `auth.noAccount`, `auth.password`, `auth.signInWithApple`, `auth.signInWithGoogle`, `auth.signup`, `auth.submit`, `auth.submitting`, `auth.username`, `auth.welcomeBack`, `auth.welcomeSubtitle`, `auth.welcomeTitle`, `calls.accept`, `calls.call`, `calls.decline`, `calls.end`, `calls.incoming`, `calls.missed`, `calls.mute`, `calls.speaker`, `comments.empty`, `comments.loading`, `comments.placeholder`, `comments.profileOf`, `comments.send`, `common.appName`, `common.apply`, `common.back`, `common.confirm`, `common.copied`, `common.copy`, `common.default`, `common.done`, `common.error`, `common.kurdishAlphabet`, `common.noResults`, `common.now`, `common.off`, `common.on`, `common.optional`, `common.save`, `common.search`, `common.success`, `common.user`, `errors.generic`, `errors.mfaRequired`, `errors.mfaUnavailable`, `errors.network`, `errors.profileLoadFailed`, `errors.sessionRestoreFailed`, `feed.empty`, `feed.following`, `feed.forYou`, `feed.loading`, `feed.refresh`, `feed.title`, `gifts.send`, `gifts.title`, `legal.back`, `legal.privacyPolicy`, `legal.terms`, `media.camera`, `media.choose`, `media.gallery`, `media.photo`, `media.upload`, `media.uploadFailed`, `media.uploading`, `media.video`, `messages.empty`, `messages.placeholder`, `messages.searchPlaceholder`, `messages.send`, `messages.title`, `navigation.home`, `navigation.notifications`, `navigation.settings`, `notifications.all`, `notifications.empty`, `notifications.followers`, `notifications.interactions`, `notifications.loading`, `notifications.markAllRead`, `notifications.messages`, `notifications.stories`, `notifications.tabs.all`, `notifications.tabs.comments`, `notifications.tabs.follows`, `notifications.tabs.likes`, `notifications.tabs.suggestions`, `onboarding.bio`, `onboarding.completed`, `onboarding.displayName`, `onboarding.signOut`, `onboarding.subtitle`, `onboarding.title`, `payments.history`, `payments.purchase`, `payments.title`, `payments.wallet`, `posts.comment`, `posts.delete`, `posts.edit`, `posts.more`, `posts.save`, `posts.saved`, `posts.share`, `privacy.privateAccountDescription`, `privacy.title`, `profile.editProfile`, `profile.follow`, `profile.followers`, `profile.followersCount`, `profile.following`, `profile.followingCount`, `profile.loading`, `profile.message`, `profile.myProfile`, `profile.posts`, `profile.share`, `profile.verified`, `reels.empty`, `reels.title`, `search.noResults`, `search.placeholder`, `search.posts`, `search.resultsCount_few`, `search.resultsCount_many`, `search.resultsCount_one`, `search.resultsCount_other`, `search.resultsCount_two`, `search.users`, `settings.blockedAccounts`, `settings.followers`, `settings.followersDescription`, `settings.interactions`, `settings.interactionsDescription`, `settings.messages`, `settings.messagesDescription`, `settings.mutedAccounts`, `settings.password`, `settings.permissionDenied`, `settings.permissionGranted`, `settings.permissionPrompt`, `settings.permissionPromptWithRationale`, `settings.securityDevices`, `settings.stories`, `settings.storiesDescription`, `settings.title`, `stories.add`, `stories.title`, `stories.viewers`, `stories.yourStory`, `success.copied`, `success.done`, `success.languageChanged`, `success.saved`, `support.contact`, `support.title`, `validation.invalidEmail`, `validation.invalidUsername`, `validation.minLength`, `validation.required`
+- غير مستخدمة (181): `admin.accounts`, `admin.audit`, `admin.content`, `admin.panel`, `admin.reports`, `admin.roles`, `ads.loading`, `ads.reward`, `ads.title`, `auth.createAccount`, `auth.email`, `auth.forgotPassword`, `auth.haveAccount`, `auth.login`, `auth.noAccount`, `auth.password`, `auth.signInWithApple`, `auth.signInWithGoogle`, `auth.signup`, `auth.submit`, `auth.submitting`, `auth.username`, `auth.welcomeBack`, `auth.welcomeSubtitle`, `auth.welcomeTitle`, `calls.accept`, `calls.call`, `calls.decline`, `calls.end`, `calls.incoming`, `calls.missed`, `calls.mute`, `calls.speaker`, `comments.empty`, `comments.loading`, `comments.placeholder`, `comments.profileOf`, `comments.send`, `common.appName`, `common.apply`, `common.back`, `common.confirm`, `common.copied`, `common.copy`, `common.default`, `common.done`, `common.error`, `common.kurdishAlphabet`, `common.noResults`, `common.now`, `common.off`, `common.on`, `common.optional`, `common.save`, `common.search`, `common.success`, `common.user`, `errors.generic`, `errors.mfaRequired`, `errors.mfaUnavailable`, `errors.network`, `errors.profileLoadFailed`, `errors.sessionRestoreFailed`, `feed.empty`, `feed.following`, `feed.forYou`, `feed.loading`, `feed.refresh`, `feed.title`, `gifts.send`, `gifts.title`, `legal.back`, `legal.privacyPolicy`, `legal.terms`, `media.camera`, `media.choose`, `media.gallery`, `media.photo`, `media.upload`, `media.uploadFailed`, `media.uploading`, `media.video`, `messages.empty`, `messages.expire10Hours`, `messages.expire1Hour`, `messages.expire24Hours`, `messages.expire5Hours`, `messages.expire7Days`, `messages.expire90Days`, `messages.searchPlaceholder`, `messages.turnOffGlobalTimer`, `messages.turnOffTimer`, `navigation.home`, `navigation.notifications`, `navigation.settings`, `notifications.all`, `notifications.empty`, `notifications.followers`, `notifications.interactions`, `notifications.loading`, `notifications.markAllRead`, `notifications.messages`, `notifications.stories`, `notifications.tabs.all`, `notifications.tabs.comments`, `notifications.tabs.follows`, `notifications.tabs.likes`, `notifications.tabs.suggestions`, `onboarding.bio`, `onboarding.completed`, `onboarding.displayName`, `onboarding.signOut`, `onboarding.subtitle`, `onboarding.title`, `payments.history`, `payments.purchase`, `payments.title`, `payments.wallet`, `posts.comment`, `posts.delete`, `posts.edit`, `posts.more`, `posts.save`, `posts.saved`, `posts.share`, `privacy.privateAccountDescription`, `privacy.title`, `profile.editProfile`, `profile.follow`, `profile.followers`, `profile.followersCount`, `profile.following`, `profile.followingCount`, `profile.loading`, `profile.message`, `profile.myProfile`, `profile.posts`, `profile.share`, `profile.verified`, `reels.empty`, `reels.title`, `search.noResults`, `search.placeholder`, `search.posts`, `search.resultsCount_few`, `search.resultsCount_many`, `search.resultsCount_one`, `search.resultsCount_other`, `search.resultsCount_two`, `search.users`, `settings.blockedAccounts`, `settings.followers`, `settings.followersDescription`, `settings.interactions`, `settings.interactionsDescription`, `settings.messages`, `settings.messagesDescription`, `settings.mutedAccounts`, `settings.password`, `settings.permissionDenied`, `settings.permissionGranted`, `settings.permissionPrompt`, `settings.permissionPromptWithRationale`, `settings.securityDevices`, `settings.stories`, `settings.storiesDescription`, `settings.title`, `stories.add`, `stories.title`, `stories.viewers`, `stories.yourStory`, `success.copied`, `success.done`, `success.languageChanged`, `success.saved`, `support.contact`, `support.title`, `validation.invalidEmail`, `validation.invalidUsername`, `validation.minLength`, `validation.required`
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>4836 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>4477 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
@@ -4491,365 +4491,6 @@
 | pages/AdminSandbox.tsx | 812 | إجمالي الأرصدة المضافة | admin | JSX | الملف غير محوَّل |
 | pages/AdminSandbox.tsx | 820 | إجمالي الأرصدة المسحوبة | admin | JSX | الملف غير محوَّل |
 | pages/AdminSandbox.tsx | 828 | صافي الرصيد المسجَّل | admin | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 293 | فيديو | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 293 | صوتية | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 297 | مكالمة مكتملة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 298 | تم رفض المكالمة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 299 | خط مشغول | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 300 | مكالمة فائتة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 534 | تعذر تشغيل الرسالة الصوتية، اضغط لإعادة المحاولة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 534 | إيقاف الرسالة الصوتية | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 534 | تشغيل الرسالة الصوتية | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 548 | موضع الرسالة الصوتية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 549 | ${…} من ${…} | messages | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 549 | } من ${ | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 645 | 1 ساعة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 646 | 5 ساعات | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 647 | 10 ساعات | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 648 | 24 ساعة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 649 | 7 أيام | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 650 | إيقاف المؤقت | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 653 | إيقاف التشغيل | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 654 | 24 ساعة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 655 | 7 أيام | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 656 | 90 يوماً | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 998 | قيد الإرسال | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 998 | قيد الإرسال | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1001 | تعذر الإرسال | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1001 | تعذر الإرسال | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1004 | تمت القراءة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1004 | تمت القراءة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1007 | تم التوصيل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1007 | تم التوصيل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1009 | تم الإرسال | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1009 | تم الإرسال | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1033 | ابدأ محادثة جديدة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1045 | ملصق | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1046 | رسالة صوتية | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1048 | مكالمة ${…} · ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1050 | سجل مكالمة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1051 | مستند: ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1052 | موقع: ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1052 | موقع | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1056 | صورة مؤقتة · تم الفتح | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1056 | صورة مؤقتة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1057 | صور | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1057 | صورة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1058 | مشاركة منشور | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1059 | رد على قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1060 | أشار إليك في قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1061 | أرسل قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1062 | رسالة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1063 | أنت: ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1078 | ملصق | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1079 | رسالة صوتية | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1081 | مكالمة ${…} · ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1083 | سجل مكالمة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1084 | مستند: ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1085 | موقع: ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1085 | موقع | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1088 | صورة مؤقتة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1089 | صور | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1089 | صورة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1090 | مشاركة منشور | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1091 | رد على قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1092 | أشار إليك في قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1093 | أرسل قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1094 | رسالة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1121 | الآن | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1122 | }د` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1124 | }س` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1126 | }ي` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1137 | } بايت` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1138 | } كيلوبايت` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1139 | } ميغابايت` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1951 | هذا الحساب غير متوفر | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 1952 | هذا الحساب غير متوفر | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 2027 | تعذر تحميل المحادثات الآن. حاول مرة أخرى. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 2650 | [messages] تعذر إرسال حدث ${…}: | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 2653 | [messages] تعذر إرسال حدث ${…}: | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 2970 | [messages] تعذر إرسال حدث مؤجل ${…}: | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 2973 | [messages] تعذر إرسال حدث مؤجل ${…}: | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 2995 | [messages] تعذر الاتصال بقناة المحادثة (${…}): | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3436 | تعذر البحث عن الحسابات الآن. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3505 | صيغة التسجيل الصوتي غير مدعومة على هذا الجهاز. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3562 | لم يُسجَّل صوت. أعد التسجيل. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3563 | تعذر تجهيز الرسالة الصوتية. التسجيل محفوظ ويمكنك إعادة المحاولة. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3604 | تعذر إرسال الرسالة الصوتية. تحقق من الاتصال وحاول مرة أخرى. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3683 | تعذر تسجيل الصوت. تحقق من إذن الميكروفون. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3699 | صيغة التسجيل الصوتي غير مدعومة على هذا الجهاز. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3704 | لم يتم تسجيل صوت. اضغط مطولاً على الميكروفون ثم حاول مرة أخرى. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3720 | يرجى السماح بالوصول إلى الميكروفون من إعدادات المتصفح لإرسال البصمة الصوتية | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3724 | تعذر بدء التسجيل الصوتي. حاول مرة أخرى وتحقق من إعدادات المتصفح. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3732 | افتح محادثة مقبولة واتصل بالإنترنت لتسجيل رسالة صوتية. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3817 | لا يمكن تعديل هذا النوع من الرسائل. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3840 | تم تعديل الرسالة | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3843 | تعذر تعديل الرسالة. تأكد من تطبيق صلاحيات تعديل الرسائل في Supabase. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3890 | تعذر إرسال الرسالة. تحقق من الاتصال وحاول مرة أخرى. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3899 | تعذر إرسال الملصق. تحقق من قبول طلب المراسلة والاتصال. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3904 | بيانات الملصق كبيرة جداً. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 3921 | تعذر إرسال الملصق. تحقق من الاتصال وحاول مرة أخرى. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4041 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4063 | تم قبول طلب المراسلة ونقل المحادثة إلى الرسائل | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4065 | تم رفض طلب المراسلة | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4070 | تعذر تحديث الطلب. تأكد من تطبيق ترحيل طلبات المراسلة في Supabase. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4080 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4097 | تم حذف المحادثة نهائياً | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4100 | تعذر حذف المحادثة. تأكد من تطبيق ترحيل طلبات المراسلة في Supabase. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4195 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4220 | تمت إعادة إرسال العنصر | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4224 | تعذرت إعادة إرسال العنصر. تحقق من الاتصال وحاول مجدداً. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4251 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4262 | تم إيقاف مؤقت الرسائل | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4262 | تم تحديث مؤقت المحادثة للرسائل الجديدة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4265 | تعذر تحديث المؤقت. تأكد من تطبيق تحديث الرسائل المؤقتة في Supabase. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4274 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4284 | تم إيقاف المؤقت العام | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4284 | تم تطبيق المؤقت العام على الرسائل الجديدة في جميع المحادثات | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4287 | تعذر تحديث المؤقت العام. تحقق من تطبيق تحديث الرسائل في قاعدة البيانات. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4331 | تم إلغاء تثبيت المحادثة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4331 | تم تثبيت المحادثة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4343 | تم إلغاء أرشفة المحادثة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4343 | تمت أرشفة المحادثة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4349 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4359 | تم كتم المحادثة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4359 | تم إلغاء كتم المحادثة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4362 | تعذر إلغاء كتم المحادثة. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4362 | تعذر كتم المحادثة. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4376 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4380 | هل تريد حظر ${…}؟ سيُمنع الحساب من التواصل معك. | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4380 | }؟ سيُمنع الحساب من التواصل معك.` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4394 | تم حظر الحساب | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4397 | تعذر حظر الحساب. تحقق من تطبيق تحديث إجراءات مشاهدي الستوري. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4404 | ما سبب الإبلاغ عن ${…}؟ | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4404 | }؟` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4408 | اكتب سبباً للإبلاغ عن الحساب. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4412 | يجب ألا يتجاوز سبب البلاغ 1000 حرف. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4425 | سبق أن أبلغت عن هذا الحساب. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4429 | تم إرسال البلاغ لمراجعة الحساب. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4432 | تعذر إرسال البلاغ. تحقق من تطبيق تحديث إجراءات مشاهدي الستوري. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4442 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4470 | تم حذف المحادثة لدى الجميع | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4470 | تم حذف المحادثة من قائمتك | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4473 | تعذر حذف المحادثة. تأكد من تطبيق تحديث أدوات المحادثات في Supabase. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4520 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4581 | } · مكالمة ${ | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4583 | سجل مكالمة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4585 | رسالة صوتية | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4587 | صورة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4589 | ملصق | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4591 | مستند: ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4593 | موقع: ${…}, ${…}${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4597 | مشاركة منشور | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4599 | أشار إليك في قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4600 | أرسل قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4605 | تم نسخ الرسالة | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4608 | تعذر النسخ. اسمح بالوصول إلى الحافظة وحاول مرة أخرى. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4615 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4618 | ما سبب الإبلاغ عن هذه الرسالة؟ | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4622 | اكتب سبباً للإبلاغ عن الرسالة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4626 | يجب ألا يتجاوز سبب البلاغ 1000 حرف. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4640 | تم إرسال بلاغ الرسالة للمراجعة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4644 | سبق أن أبلغت عن هذه الرسالة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4660 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4664 | يمكن لمرسل الرسالة فقط حذفها لدى الجميع. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4693 | تم حذف الرسالة لدى الجميع | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4693 | تم حذف الرسالة من محادثتك | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4696 | تعذر حذف الرسالة. تأكد من تطبيق تحديث تفاعلات الرسائل في Supabase. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4724 | لا يمكن أن تتجاوز الرسالة 4000 حرفاً. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4728 | قاعدة البيانات غير مهيأة. | messages | toast/alert | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4754 | أُرسلت الرسالة إلى ${…} وتعذر إرسالها إلى ${…}. يمكنك إعادة المحاولة للمحددين. | messages | toast/alert (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4754 | أُرسلت الرسالة إلى ${…} وتعذر إرسالها إلى ${…}. يمكنك إعادة المحاولة للمحددين. | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4754 | } وتعذر إرسالها إلى ${ | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4754 | }. يمكنك إعادة المحاولة للمحددين.` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4756 | تم إرسال الرسالة إلى ${…} من المتابعين المتبادلين. | messages | toast/alert (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4756 | تم إرسال الرسالة إلى ${…} من المتابعين المتبادلين. | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4756 | } من المتابعين المتبادلين.` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4796 | ابحث | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4797 | ابحث في المحادثات | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4800 | مسح البحث | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4808 | خيارات الرسائل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4819 | قائمة الحساب | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4828 | الحساب الحالي | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4857 | أقسام الرسائل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4858 | الرسائل | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4863 | الطلبات | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4872 | إعادة المحاولة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4933 | عرض قصة ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4950 | متصل الآن | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4973 | مثبتة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4974 | مكتومة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4982 | جاري الكتابة... | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4986 | رسالة غير مقروءة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 4998 | إرسال رسالة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5008 | رسائلك | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5009 | أرسل صوراً ورسائل خاصة مع الأصدقاء. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5010 | إرسال رسالة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5015 | العودة إلى قائمة الرسائل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5033 | المحادثة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5039 | اتصال صوتي أو فيديو | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5047 | خيارات المحادثة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5062 | ابحث في المحادثة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5063 | ابحث في رسائل المحادثة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5077 | النتيجة السابقة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5078 | النتيجة التالية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5079 | إغلاق البحث | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5181 | تعذر تحميل رسائل المحادثة الآن. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5182 | إعادة المحاولة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5187 | تعذر تحميل الرسائل الأقدم الآن. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5188 | إعادة المحاولة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5192 | أرسل أول رسالة لبدء المحادثة. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5233 | رسالة محذوفة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5238 | رسالة محذوفة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5246 | لم تعد هذه الرسالة متاحة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5288 | أشرت إلى صديق في قصتك | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5288 | تمت الإشارة إليك | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5350 | مكالمة ${…} | messages | ديناميكي (template) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5350 | سجل مكالمة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5352 | بيانات المكالمة غير متاحة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5356 | المدة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5363 | إعادة الاتصال، مكالمة ${…} | messages | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5384 | إعادة الاتصال | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5427 | الموقع | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5465 | أرسل لك قصة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5474 | تفاعلات الرسالة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5480 | ${…}، ${…} تفاعل | messages | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5480 | }، ${ | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5480 | } تفاعل` | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5504 | جارٍ رفع الصور | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5504 | تم رفع الصور | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5510 | صورة مرسلة ${…} | messages | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5520 | جارٍ رفع الصور | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5540 | جاري الكتابة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5549 | إجراء طلب المراسلة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5552 | تم رفض طلب المراسلة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5573 | يرغب في مراسلتك | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5580 | حذف المحادثة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5585 | قبول | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5588 | رفض | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5597 | طلب المراسلة بانتظار القبول. لا يمكنك إرسال رسائل أخرى الآن. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5598 | تم رفض طلب المراسلة؛ لا يمكنك إرسال رسائل في هذه المحادثة. | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5627 | تعذر تجهيز الرسالة الصوتية | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5628 | التسجيل محفوظ. أعد المحاولة أو احذفه. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5637 | جارٍ التحويل... | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5637 | إعادة المحاولة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5645 | حذف | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5653 | تعديل الرسالة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5654 | سيتم حفظ التغييرات على رسالتك | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5658 | إلغاء التعديل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5675 | الرد على | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5692 | إلغاء الرد | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5698 | تسجيل رسالة صوتية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5703 | إلغاء التسجيل الصوتي | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5704 | إلغاء التسجيل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5712 | الميكروفون | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5712 | جارٍ التسجيل | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5721 | التسجيل نشط | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5728 | المرفقات | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5759 | عدّل رسالتك... | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5759 | اكتب رسالة... | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5760 | تعديل الرسالة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5760 | اكتب رسالة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5770 | إيموجي وملصقات | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5782 | اضغط مطولاً لتسجيل رسالة صوتية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5783 | اضغط مطولاً لتسجيل رسالة صوتية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5789 | اختيار صورة أو التقاط صورة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5797 | حفظ التعديل | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5797 | إرسال الرسالة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5798 | حفظ التعديل | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5888 | خيارات المحادثة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5909 | إجراءات المحادثة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5916 | البحث | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5919 | مؤقت (محادثة مؤقتة) | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5922 | عرض الوسائط | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5925 | عرض المشاركات | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5931 | الحظر | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5937 | الإبلاغ | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5943 | الحذف | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5949 | العودة إلى خيارات المحادثة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5950 | محادثة مؤقتة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5954 | اختر مدة اختفاء الرسائل الجديدة في هذه المحادثة. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5967 | يسري المؤقت على الرسائل التي تُرسل بعد تفعيل المدة. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5981 | معاينة عنصر مشترك | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5981 | عرض الوسائط | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5981 | عرض المشاركات | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5988 | العودة إلى المعرض | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5988 | إغلاق المعرض | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 5995 | إعادة إرسال العنصر | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6001 | الانتقال إلى الرسالة الأصلية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6007 | معاينة الوسائط | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6007 | معاينة المشاركة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6007 | عرض الوسائط | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6007 | عرض المشاركات | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6014 | معاينة فيديو مشترك | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6016 | معاينة صورة مشتركة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6036 | معاينة فيديو مشترك | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6036 | معاينة صورة مشتركة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6045 | صورة مشتركة في المحادثة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6089 | إعادة إرسال العنصر | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6090 | إغلاق | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6138 | جارٍ الإرسال... | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6138 | إرسال | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6173 | تفاعلات سريعة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6181 | تفاعل ${…} | messages | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6192 | فتح منتقي الإيموجي الكامل | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6205 | خيارات حذف الرسالة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6205 | إجراءات الرسالة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6222 | تعديل | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6236 | رد | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6240 | نسخ | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6242 | يمكن الإبلاغ عن رسائل الطرف الآخر فقط | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6244 | إبلاغ | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6248 | حذف | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6253 | حذف الرسالة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6256 | الحذف لدي | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6263 | يمكن لمرسل الرسالة فقط حذفها لدى الجميع | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6267 | الحذف لدى الجميع | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6270 | رجوع | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6321 | إجراءات محادثة ${…} | messages | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6327 | إلغاء التثبيت | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6327 | تثبيت | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6331 | إلغاء الأرشفة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6331 | أرشفة | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6335 | إلغاء الكتم | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6335 | كتم | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6339 | حظر | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6343 | إبلاغ | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6347 | حذف | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6364 | حذف المحادثة؟ | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6366 | اختر طريقة حذف محادثتك مع | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6387 | حذف لدي | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6388 | حذف لدى الجميع | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6389 | الحذف لدى الجميع يزيل كل رسائل هذه المحادثة للطرفين. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6390 | إلغاء | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6400 | رسالة جديدة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6401 | إغلاق | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6404 | إلى: | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6409 | ابحث عن حساب | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6455 | خيارات الرسائل | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6456 | إغلاق | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6461 | رسالة جماعية | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6466 | مؤقت المحادثات | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6471 | المحادثات المؤرشفة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6496 | رسالة جماعية | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6497 | إغلاق | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6509 | تحديد الكل | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6511 | محدد | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6550 | اكتب رسالتك... | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6551 | نص الرسالة الجماعية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6558 | إرسال الرسالة الجماعية | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6561 | جارٍ الإرسال... | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6561 | إرسال | messages | literal عربي | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6580 | مؤقت المحادثات | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6581 | إغلاق | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6584 | اختر مدة حذف الرسائل الجديدة تلقائياً في جميع محادثاتك. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6597 | يسري الاختيار على الرسائل الجديدة في جميع المحادثات. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6615 | المحادثات المؤرشفة | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6616 | إغلاق | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6618 | تبقى المحادثات هنا بهدوء حتى عند وصول رسائل جديدة. | messages | JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6657 | إلغاء أرشفة ${…} | messages | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6658 | إلغاء الأرشفة | messages | سمة JSX | الملف غير محوَّل |
-| pages/MessagesPage.tsx | 6661 | تم إلغاء أرشفة المحادثة | messages | toast/alert | الملف غير محوَّل |
 | pages/MfaChallengePage.tsx | 71 | التحقق بخطوتين | common | JSX | الملف غير محوَّل |
 | pages/MfaChallengePage.tsx | 73 | أدخل الرمز المكوّن من ستة أرقام من تطبيق المصادقة (Google Authenticator أو Apple Passwords أو ما يعادلهما). | common | JSX | الملف غير محوَّل |
 | pages/MfaChallengePage.tsx | 77 | رمز التحقق | common | JSX | الملف غير محوَّل |
