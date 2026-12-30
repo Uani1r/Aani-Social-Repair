@@ -40,6 +40,7 @@ import FounderNumbersSection from './FounderNumbersSection';
 import AdsSection from './AdsSection';
 import SoundLibrarySection from './SoundLibrarySection';
 import UsernamesSection from './UsernamesSection';
+import HideFollowListsSection from './HideFollowListsSection';
 import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
@@ -237,6 +238,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'broadcast' ? <AdminBroadcastSection /> : null}
               {openId === 'sounds' ? <SoundLibrarySection panel={panel} /> : null}
               {openId === 'usernames' ? <UsernamesSection /> : null}
+              {openId === 'hide-follow-lists' ? <HideFollowListsSection /> : null}
             </>
           ) : (
             <Notice tone="strong">
