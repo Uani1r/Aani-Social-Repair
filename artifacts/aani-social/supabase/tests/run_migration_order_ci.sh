@@ -206,6 +206,8 @@ if [ "$push_status" -ne 0 ]; then
   echo "===== FAILED: supabase db push (exit $push_status) ====="
   echo "Last migration(s) reported by the CLI:"
   grep 'Applying migration' "$PROJECT_DIR/push.log" | tail -n 5 || true
+  echo "Error reported by the CLI:"
+  grep -E '^ERROR:|^At statement:|^DETAIL:|^HINT:|^CONTEXT:' "$PROJECT_DIR/push.log" | tail -n 10 || true
   exit 1
 fi
 echo "===== OK: supabase db push ====="
