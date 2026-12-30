@@ -14,6 +14,7 @@ import { formatDate } from '@/lib/types';
 import { supabase, supabaseConfigured, storageBucket } from '@/lib/supabase';
 import { isImageStoryMediaType, sendStoryReplyMessage } from '@/lib/storyReplyMessages';
 import { uploadMedia } from '@/lib/storyUpload';
+import { useTranslation } from '@/i18n';
 
 type HighlightMediaType = 'image' | 'video' | 'text';
 
@@ -108,6 +109,7 @@ function HighlightMediaPreview({
   controls?: boolean;
   durationSeconds?: number;
 }) {
+  const { t } = useTranslation();
   const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0
     ? Math.min(durationSeconds, 120)
     : DEFAULT_ARCHIVE_STORY_DURATION_SECONDS;
@@ -130,12 +132,12 @@ function HighlightMediaPreview({
       <SignedImage
         src={mediaUrl}
         className={className}
-        alt="معاينة القصة"
+        alt={t('profileHighlights.previewImageAlt')}
         data-duration={safeDuration}
       />
     );
   }
-  return <div className={`${className} flex items-center justify-center whitespace-pre-wrap break-words bg-gradient-to-br from-[#30303a] to-[#111116] p-6 text-center text-lg font-bold text-white`}>{caption || 'قصة نصية'}</div>;
+  return <div className={`${className} flex items-center justify-center whitespace-pre-wrap break-words bg-gradient-to-br from-[#30303a] to-[#111116] p-6 text-center text-lg font-bold text-white`}>{caption || t('profileHighlights.textStoryFallback')}</div>;
 }
 
 /** غلاف رقيق حول المكوّن أعلاه كي تبقى كل مواضع الاستدعاء كما هي. */
@@ -187,6 +189,7 @@ export default function ProfileHighlightsManager({
   existingSourceStoryIds: Set<string>;
   onHighlightAdded: (collection: ProfileHighlightCollectionSummary, highlight: ProfileHighlight) => void;
 }) {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const storyProgressRef = useRef<HTMLDivElement>(null);
   const storyVideoRef = useRef<HTMLVideoElement>(null);
@@ -380,7 +383,7 @@ export default function ProfileHighlightsManager({
 
     void (async () => {
       try {
-        if (!supabaseConfigured) throw new Error('اتصال قاعدة البيانات غير متاح.');
+        if (!supabaseConfigured) throw new Error(t('profileHighlights.dbUnavailable'));
         const stories: ArchiveStory[] = [];
         let offset = 0;
         const pageSize = 100;
@@ -399,7 +402,7 @@ export default function ProfileHighlightsManager({
         if (active) setArchiveStories(stories);
       } catch (error) {
         if (!active) return;
-        const message = error instanceof Error ? error.message : 'تعذر تحميل أرشيف القصص.';
+        const message = error instanceof Error ? error.message : t('profileHighlights.archiveLoadFailed');
         setArchiveError(message);
         setArchiveStories([]);
       } finally {
@@ -463,7 +466,7 @@ export default function ProfileHighlightsManager({
     input.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
-      toast.error('اختر صورة أو مقطع فيديو صالحاً.');
+      toast.error(t('profileHighlights.invalidMediaFile'));
       return;
     }
     setStudioFile(file);
@@ -511,7 +514,7 @@ export default function ProfileHighlightsManager({
   const saveHighlight = async (targetCollection: ProfileHighlightCollection | null) => {
     if (saving) return;
     if (!supabaseConfigured || !userId) {
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profileHighlights.dbUnavailable'));
       return;
     }
     if (!selectedArchiveStory && !studioFile) return;
@@ -538,7 +541,7 @@ export default function ProfileHighlightsManager({
 
       const { data, error } = await supabase.rpc('aani_add_profile_highlight', {
         p_collection_id: targetCollection?.id ?? null,
-        p_collection_title: targetCollection ? null : collectionTitleDraft.trim() || captionDraft.trim() || 'أبرز القصص',
+        p_collection_title: targetCollection ? null : collectionTitleDraft.trim() || captionDraft.trim() || t('profileHighlights.defaultTitle'),
         p_media_url: mediaUrl,
         p_media_type: mediaType,
         p_caption: captionDraft.trim() || null,
@@ -550,11 +553,11 @@ export default function ProfileHighlightsManager({
         collection?: ProfileHighlightCollectionSummary;
         highlight?: ProfileHighlight;
       } | null;
-      if (!result?.collection?.id || !result.highlight?.id) throw new Error('لم تُرجع قاعدة البيانات القصة المحفوظة.');
+      if (!result?.collection?.id || !result.highlight?.id) throw new Error(t('profileHighlights.savedStoryMissing'));
 
       onHighlightAdded(result.collection, result.highlight);
       uploadedPath = null;
-      toast.success(targetCollection ? `أُضيفت القصة إلى ${targetCollection.title}.` : 'أُنشئت المجموعة وأُضيفت إليها القصة.');
+      toast.success(targetCollection ? t('profileHighlights.storyAddedToCollection', { title: targetCollection.title }) : t('profileHighlights.collectionCreatedWithStory'));
       setStudioFile(null);
       setSelectedArchiveStory(null);
       setCaptionDraft('');
@@ -568,8 +571,8 @@ export default function ProfileHighlightsManager({
       }
       console.error('[profile highlights] تعذر حفظ أبرز القصص:', error);
       const message = error && typeof error === 'object' && 'code' in error && error.code === '23505'
-        ? 'هذه القصة موجودة بالفعل في أبرز القصص.'
-        : 'تعذر حفظ القصة في أبرز القصص. حاول مرة أخرى.';
+        ? t('profileHighlights.storyAlreadyHighlighted')
+        : t('profileHighlights.storySaveFailed');
       toast.error(message);
     } finally {
       setSaving(false);
@@ -580,11 +583,11 @@ export default function ProfileHighlightsManager({
     const story = previewingArchiveStory;
     if (saving || !story) return;
     if (!supabaseConfigured || !userId) {
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profileHighlights.dbUnavailable'));
       return;
     }
     if (existingSourceStoryIds.has(story.id)) {
-      toast.error('هذه القصة موجودة بالفعل في أبرز القصص.');
+      toast.error(t('profileHighlights.storyAlreadyHighlighted'));
       return;
     }
 
@@ -592,7 +595,7 @@ export default function ProfileHighlightsManager({
     try {
       const { data, error } = await supabase.rpc('aani_add_profile_highlight', {
         p_collection_id: targetCollection?.id ?? null,
-        p_collection_title: targetCollection ? null : titleDraft.trim() || 'أبرز القصص',
+        p_collection_title: targetCollection ? null : titleDraft.trim() || t('profileHighlights.defaultTitle'),
         p_media_url: story.media_url,
         p_media_type: normalizeMediaType(story.media_type),
         p_caption: story.caption,
@@ -604,10 +607,10 @@ export default function ProfileHighlightsManager({
         collection?: ProfileHighlightCollectionSummary;
         highlight?: ProfileHighlight;
       } | null;
-      if (!result?.collection?.id || !result.highlight?.id) throw new Error('لم تُرجع قاعدة البيانات القصة المحفوظة.');
+      if (!result?.collection?.id || !result.highlight?.id) throw new Error(t('profileHighlights.savedStoryMissing'));
 
       onHighlightAdded(result.collection, result.highlight);
-      toast.success(targetCollection ? `أُضيفت القصة إلى ${targetCollection.title}.` : 'أُنشئت المجموعة وأُضيفت إليها القصة.');
+      toast.success(targetCollection ? t('profileHighlights.storyAddedToCollection', { title: targetCollection.title }) : t('profileHighlights.collectionCreatedWithStory'));
       setHighlightsSelectionOpen(false);
       setCreateCollectionOpen(false);
       setNewCollectionTitle('');
@@ -615,8 +618,8 @@ export default function ProfileHighlightsManager({
     } catch (error) {
       console.error('[profile highlights] تعذر حفظ قصة الأرشيف:', error);
       const message = error && typeof error === 'object' && 'code' in error && error.code === '23505'
-        ? 'هذه القصة موجودة بالفعل في أبرز القصص.'
-        : 'تعذر حفظ القصة في أبرز القصص. حاول مرة أخرى.';
+        ? t('profileHighlights.storyAlreadyHighlighted')
+        : t('profileHighlights.storySaveFailed');
       toast.error(message);
     } finally {
       setSaving(false);
@@ -631,15 +634,15 @@ export default function ProfileHighlightsManager({
   const selectedMediaCaption = selectedArchiveStory ? captionDraft : studioFile?.name || captionDraft;
 
   return createPortal(
-    <div id="highlightCreationModal" className={`highlight-creation-modal fixed inset-0 z-[10000] flex h-[100dvh] w-full flex-col overflow-hidden bg-black text-white ${isActive ? 'active' : ''}`} dir="rtl" role="dialog" aria-modal="true" aria-hidden={!isRendered} aria-label="إنشاء أبرز القصص">
+    <div id="highlightCreationModal" className={`highlight-creation-modal fixed inset-0 z-[10000] flex h-[100dvh] w-full flex-col overflow-hidden bg-black text-white ${isActive ? 'active' : ''}`} dir="rtl" role="dialog" aria-modal="true" aria-hidden={!isRendered} aria-label={t('profileHighlights.createAria')}>
       <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-white/10 px-4 pb-3 pt-[env(safe-area-inset-top,44px)]">
-        <button id="closeModalBtn" type="button" onClick={close} className="justify-self-start px-2 py-2 text-base font-bold text-white transition-opacity hover:opacity-70 disabled:opacity-50" disabled={saving}>إلغاء</button>
-        <div className="flex items-center gap-1 rounded-full bg-neutral-900 p-1" role="tablist" aria-label="مصدر أبرز القصص">
+        <button id="closeModalBtn" type="button" onClick={close} className="justify-self-start px-2 py-2 text-base font-bold text-white transition-opacity hover:opacity-70 disabled:opacity-50" disabled={saving}>{t('profileHighlights.cancel')}</button>
+        <div className="flex items-center gap-1 rounded-full bg-neutral-900 p-1" role="tablist" aria-label={t('profileHighlights.sourceAria')}>
           <button id="tabArchive" type="button" role="tab" aria-selected={tab === 'archive'} aria-pressed={tab === 'archive'} onClick={() => { setTab('archive'); setStep('media'); }} className={`min-w-[112px] rounded-full px-5 py-2 text-sm font-bold transition-colors ${tab === 'archive' ? 'bg-white text-black' : 'text-neutral-400'}`}>
-            الأرشيف
+            {t('profileHighlights.tabArchive')}
           </button>
           <button id="tabStudio" type="button" role="tab" aria-selected={tab === 'studio'} aria-pressed={tab === 'studio'} onClick={() => { setTab('studio'); setStep('media'); }} className={`min-w-[112px] rounded-full px-5 py-2 text-sm font-bold transition-colors ${tab === 'studio' ? 'bg-white text-black' : 'text-neutral-400'}`}>
-            الاستوديو
+            {t('profileHighlights.tabStudio')}
           </button>
         </div>
         <span aria-hidden="true" />
@@ -653,22 +656,22 @@ export default function ProfileHighlightsManager({
                 {mediaPreview(selectedArchiveStory.media_url, selectedArchiveStory.media_type, captionDraft, 'h-full w-full object-contain')}
               </div>
               <div className="flex min-w-0 flex-col justify-center gap-3">
-                <p className="text-sm font-bold">معاينة القصة المختارة</p>
-                {selectedArchiveStory.is_close_friends && <p className="rounded-lg bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200">ستظل هذه القصة مقتصرة على الأصدقاء المقرّبين.</p>}
-                <label className="text-xs font-semibold text-zinc-300" htmlFor="archive-highlight-caption">وصف القصة</label>
-                <textarea id="archive-highlight-caption" value={captionDraft} onChange={event => setCaptionDraft(event.currentTarget.value)} maxLength={500} rows={3} className="w-full resize-none rounded-xl border border-white/10 bg-black/40 p-3 text-sm text-white outline-none focus:border-[#1D9BF0]" placeholder="أضف وصفاً اختيارياً..." />
+                <p className="text-sm font-bold">{t('profileHighlights.selectedStoryPreview')}</p>
+                {selectedArchiveStory.is_close_friends && <p className="rounded-lg bg-emerald-950/60 px-3 py-2 text-xs text-emerald-200">{t('profileHighlights.closeFriendsNote')}</p>}
+                <label className="text-xs font-semibold text-zinc-300" htmlFor="archive-highlight-caption">{t('profileHighlights.storyCaptionLabel')}</label>
+                <textarea id="archive-highlight-caption" value={captionDraft} onChange={event => setCaptionDraft(event.currentTarget.value)} maxLength={500} rows={3} className="w-full resize-none rounded-xl border border-white/10 bg-black/40 p-3 text-sm text-white outline-none focus:border-[#1D9BF0]" placeholder={t('profileHighlights.addOptionalCaption')} />
               </div>
             </div>
           )}
           {archiveLoading ? (
             <GridSkeleton count={9} className="px-2 py-6" />
           ) : archiveError ? (
-            <div role="alert" className="rounded-2xl border border-red-900/70 bg-red-950/30 p-4 text-sm text-red-200">تعذر تحميل الأرشيف: {archiveError}</div>
+            <div role="alert" className="rounded-2xl border border-red-900/70 bg-red-950/30 p-4 text-sm text-red-200">{t('profileHighlights.archiveLoadErrorPrefix')} {archiveError}</div>
           ) : archiveStories.length === 0 ? (
             <EmptyState className="min-h-56 rounded-2xl border border-dashed border-white/15 bg-white/[0.03] p-6" />
           ) : (
             <>
-              <p className="mb-3 text-xs text-zinc-400">اختر قصة منتهية لمعاينتها ثم أضفها إلى مجموعة.</p>
+              <p className="mb-3 text-xs text-zinc-400">{t('profileHighlights.archiveHint')}</p>
               <div className="grid grid-cols-3 gap-1">
                 {archiveStories.map(story => {
                   const alreadyAdded = existingSourceStoryIds.has(story.id);
@@ -678,9 +681,9 @@ export default function ProfileHighlightsManager({
                       const mediaDuration = event.currentTarget.querySelector<HTMLElement>('[data-duration]')?.dataset.duration;
                       const durationFromTile = Number(mediaDuration ?? event.currentTarget.dataset.duration);
                       openArchiveStoryPreview(story, Number.isFinite(durationFromTile) && durationFromTile > 0 ? durationFromTile : DEFAULT_ARCHIVE_STORY_DURATION_SECONDS);
-                    }} aria-label={`معاينة القصة ${story.caption?.trim() || 'المحفوظة'}`} className="group relative aspect-[9/16] overflow-hidden rounded-md border border-white/10 bg-zinc-900 text-left transition hover:border-white/40">
+                    }} aria-label={t('profileHighlights.archivePreviewAria', { title: story.caption?.trim() || t('profileHighlights.archivedStoryFallback') })} className="group relative aspect-[9/16] overflow-hidden rounded-md border border-white/10 bg-zinc-900 text-left transition hover:border-white/40">
                       {mediaPreview(story.media_url, story.media_type, story.caption, 'h-full w-full object-cover', false, archiveDurationSeconds)}
-                      <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-7 text-right text-[10px] text-white">{alreadyAdded ? 'مضافة' : story.caption?.trim() || 'قصة محفوظة'}</span>
+                      <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-7 text-right text-[10px] text-white">{alreadyAdded ? t('profileHighlights.addedBadge') : story.caption?.trim() || t('profileHighlights.savedStory')}</span>
                     </button>
                   );
                 })}
@@ -695,33 +698,33 @@ export default function ProfileHighlightsManager({
               {!studioFile ? (
                 <button type="button" onClick={() => fileInputRef.current?.click()} className="flex aspect-[9/16] flex-col items-center justify-center gap-3 overflow-hidden rounded-md border border-dashed border-white/20 bg-neutral-900 px-2 text-center transition hover:border-[#1D9BF0] hover:bg-[#1D9BF0]/5">
                   <span className="grid h-12 w-12 place-items-center rounded-full bg-[#1D9BF0]/15 text-[#56B4F5]"><ImagePlus size={25} /></span>
-                  <span className="text-xs font-bold">اختيار صورة أو فيديو</span>
+                  <span className="text-xs font-bold">{t('profileHighlights.chooseMedia')}</span>
                 </button>
               ) : (
                 <div className="relative aspect-[9/16] overflow-hidden rounded-md bg-neutral-900">
                   {studioFile.type.startsWith('video/') ? (
                     <video src={studioPreviewUrl || undefined} className="h-full w-full object-cover" controls muted playsInline preload="metadata" />
                   ) : (
-                    <img src={studioPreviewUrl || ''} className="h-full w-full object-cover" alt="معاينة الوسيط المختار" />
+                    <img src={studioPreviewUrl || ''} className="h-full w-full object-cover" alt={t('profileHighlights.selectedMediaPreviewAlt')} />
                   )}
-                  <button type="button" onClick={() => { setStudioFile(null); setCaptionDraft(''); }} aria-label="إزالة الوسيط المختار" className="absolute left-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/75 text-white"><X size={17} /></button>
+                  <button type="button" onClick={() => { setStudioFile(null); setCaptionDraft(''); }} aria-label={t('profileHighlights.removeSelectedMedia')} className="absolute left-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/75 text-white"><X size={17} /></button>
                 </div>
               )}
               {studioFile && (
                 <button type="button" onClick={() => fileInputRef.current?.click()} className="flex aspect-[9/16] flex-col items-center justify-center gap-3 overflow-hidden rounded-md border border-dashed border-white/20 bg-neutral-900 px-2 text-center text-neutral-300 transition hover:border-[#1D9BF0]">
                   <span className="grid h-12 w-12 place-items-center rounded-full bg-white/10"><Upload size={22} /></span>
-                  <span className="text-xs font-bold">اختيار ملف آخر</span>
+                  <span className="text-xs font-bold">{t('profileHighlights.chooseAnotherFile')}</span>
                 </button>
               )}
             </div>
             {studioFile && (
               <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-3">
                 <p className="truncate text-xs text-zinc-400">{studioFile.name}</p>
-                <label className="mt-3 block text-xs font-semibold text-zinc-300" htmlFor="studio-highlight-caption">وصف القصة (اختياري)</label>
-                <textarea id="studio-highlight-caption" value={captionDraft} onChange={event => setCaptionDraft(event.currentTarget.value)} maxLength={500} rows={2} className="mt-2 w-full resize-none rounded-lg border border-white/10 bg-black/40 p-3 text-sm text-white outline-none focus:border-[#1D9BF0]" placeholder="اكتب وصفاً قصيراً..." />
+                <label className="mt-3 block text-xs font-semibold text-zinc-300" htmlFor="studio-highlight-caption">{t('profileHighlights.captionOptionalLabel')}</label>
+                <textarea id="studio-highlight-caption" value={captionDraft} onChange={event => setCaptionDraft(event.currentTarget.value)} maxLength={500} rows={2} className="mt-2 w-full resize-none rounded-lg border border-white/10 bg-black/40 p-3 text-sm text-white outline-none focus:border-[#1D9BF0]" placeholder={t('profileHighlights.captionShortPlaceholder')} />
               </div>
             )}
-            <input ref={fileInputRef} type="file" accept="image/*,video/*" className="hidden" aria-label="اختيار صورة أو فيديو لإضافته إلى أبرز القصص" onChange={selectStudioFile} />
+            <input ref={fileInputRef} type="file" accept="image/*,video/*" className="hidden" aria-label={t('profileHighlights.chooseMediaAria')} onChange={selectStudioFile} />
           </div>
         </section>
       </main>
@@ -729,7 +732,7 @@ export default function ProfileHighlightsManager({
       {canContinue && (
         <footer className="shrink-0 border-t border-white/10 bg-black px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3">
           <button type="button" onClick={continueToCollections} className="mx-auto flex min-h-12 w-full max-w-xl items-center justify-center gap-2 rounded-full bg-[#1D9BF0] px-5 text-sm font-black text-white transition hover:bg-[#1686d4]">
-            <Check size={18} /> تم
+            <Check size={18} /> {t('profileHighlights.done')}
           </button>
         </footer>
       )}
@@ -739,10 +742,10 @@ export default function ProfileHighlightsManager({
           <section className="max-h-[82dvh] w-full max-w-2xl overflow-y-auto rounded-t-3xl border border-white/10 bg-[#111114] px-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="highlight-collection-title">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <h3 id="highlight-collection-title" className="text-lg font-black">اختر مجموعة للقصة</h3>
-                <p className="mt-1 text-sm text-zinc-400">أضفها إلى مجموعة حالية أو أنشئ مجموعة جديدة.</p>
+                <h3 id="highlight-collection-title" className="text-lg font-black">{t('profileHighlights.chooseCollectionTitle')}</h3>
+                <p className="mt-1 text-sm text-zinc-400">{t('profileHighlights.chooseCollectionDescription')}</p>
               </div>
-              <button type="button" onClick={() => setStep('media')} aria-label="العودة لاختيار القصة" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10" disabled={saving}><X size={18} /></button>
+              <button type="button" onClick={() => setStep('media')} aria-label={t('profileHighlights.backToStoryAria')} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10" disabled={saving}><X size={18} /></button>
             </div>
 
             <div className="mb-5 flex items-center gap-3 rounded-xl border border-white/10 bg-black/25 p-3">
@@ -750,21 +753,21 @@ export default function ProfileHighlightsManager({
                 {mediaPreview(selectedMediaUrl, selectedMediaType, selectedMediaCaption, 'h-full w-full object-cover', false)}
               </div>
               <div className="min-w-0 flex-1">
-                <label htmlFor="highlight-collection-name" className="text-xs font-bold text-zinc-300">اسم المجموعة الجديدة</label>
-                <input id="highlight-collection-name" value={collectionTitleDraft} onChange={event => setCollectionTitleDraft(event.currentTarget.value)} maxLength={500} className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm text-white outline-none focus:border-[#1D9BF0]" placeholder="اكتب عنواناً يظهر أسفل الدائرة" />
-                <p className="mt-1 text-[10px] text-zinc-500">وصف القصة هو العنوان الافتراضي للمجموعة الجديدة.</p>
+                <label htmlFor="highlight-collection-name" className="text-xs font-bold text-zinc-300">{t('profileHighlights.newCollectionNameLabel')}</label>
+                <input id="highlight-collection-name" value={collectionTitleDraft} onChange={event => setCollectionTitleDraft(event.currentTarget.value)} maxLength={500} className="mt-1 w-full rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm text-white outline-none focus:border-[#1D9BF0]" placeholder={t('profileHighlights.collectionTitlePlaceholder')} />
+                <p className="mt-1 text-[10px] text-zinc-500">{t('profileHighlights.captionDefaultTitleNote')}</p>
               </div>
             </div>
 
             <div className="no-scrollbar flex gap-5 overflow-x-auto pb-2">
               <button type="button" onClick={() => void saveHighlight(null)} disabled={saving} className="flex w-[92px] shrink-0 flex-col items-center gap-2 text-center disabled:opacity-50">
                 <span className="grid h-[68px] w-[68px] place-items-center rounded-full border-2 border-dashed border-[#1D9BF0] bg-[#1D9BF0]/10 text-[#56B4F5]"><Plus size={27} /></span>
-                <span className="line-clamp-2 text-[11px] font-semibold text-white">إنشاء مجموعة جديدة</span>
+                <span className="line-clamp-2 text-[11px] font-semibold text-white">{t('profileHighlights.createNewCollection')}</span>
               </button>
               {collections.map(collection => {
                 const cover = collection.stories[0];
                 return (
-                  <button key={collection.id} type="button" onClick={() => void saveHighlight(collection)} disabled={saving} className="flex w-[92px] shrink-0 flex-col items-center gap-2 text-center disabled:opacity-50" aria-label={`إضافة إلى مجموعة ${collection.title}`}>
+                  <button key={collection.id} type="button" onClick={() => void saveHighlight(collection)} disabled={saving} className="flex w-[92px] shrink-0 flex-col items-center gap-2 text-center disabled:opacity-50" aria-label={t('profileHighlights.addToCollectionAria', { title: collection.title })}>
                     <span className="flex h-[68px] w-[68px] overflow-hidden rounded-full border border-[#4B4B50] p-[3px]">
                       <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-neutral-800">
                         {collection.cover_url ? mediaPreview(collection.cover_url, 'image', null, 'h-full w-full object-cover', false) : cover ? mediaPreview(cover.media_url, cover.media_type, cover.caption, 'h-full w-full object-cover', false) : <span className="px-1 text-center text-[9px] text-white">{collection.title}</span>}
@@ -775,12 +778,12 @@ export default function ProfileHighlightsManager({
                 );
               })}
             </div>
-            {saving && <p className="mt-4 text-center text-xs text-zinc-400">جارٍ حفظ القصة في المجموعة...</p>}
+            {saving && <p className="mt-4 text-center text-xs text-zinc-400">{t('profileHighlights.savingStoryToCollection')}</p>}
           </section>
         </div>
       )}
 
-      <div id="storyViewer" className={`archive-story-viewer fixed inset-0 z-[10005] flex flex-col bg-black text-white opacity-0 pointer-events-none transition-opacity duration-200 ${previewingArchiveStory ? 'active' : ''}`} dir="rtl" role="dialog" aria-modal="true" aria-hidden={!previewingArchiveStory} aria-label="معاينة القصة">
+      <div id="storyViewer" className={`archive-story-viewer fixed inset-0 z-[10005] flex flex-col bg-black text-white opacity-0 pointer-events-none transition-opacity duration-200 ${previewingArchiveStory ? 'active' : ''}`} dir="rtl" role="dialog" aria-modal="true" aria-hidden={!previewingArchiveStory} aria-label={t('profileHighlights.storyPreviewAria')}>
         {previewingArchiveStory && (
           <>
             <div className="pointer-events-none absolute inset-x-3 top-[calc(env(safe-area-inset-top,44px)+8px)] z-30 h-[2.5px] overflow-hidden rounded-full bg-white/35">
@@ -813,13 +816,13 @@ export default function ProfileHighlightsManager({
                 src={previewingArchiveStory.media_url}
                 className="absolute inset-0 z-0 h-full w-full object-cover"
                 data-duration={getArchiveStoryDurationSeconds(previewingArchiveStory)}
-                alt={previewingArchiveStory.caption || 'قصة محفوظة'}
+                alt={previewingArchiveStory.caption || t('profileHighlights.savedStory')}
                 loading="eager"
                 decoding="async"
               />
             ) : (
               <div id="storyImage" className="absolute inset-0 z-0 flex h-full w-full items-center justify-center bg-gradient-to-br from-[#30303a] to-[#111116] px-8 text-center">
-                <p className="whitespace-pre-wrap text-2xl font-bold">{previewingArchiveStory.caption || 'قصة نصية'}</p>
+                <p className="whitespace-pre-wrap text-2xl font-bold">{previewingArchiveStory.caption || t('profileHighlights.textStoryFallback')}</p>
               </div>
             )}
             <header className="absolute inset-x-0 z-20 flex items-center justify-between px-4" style={{ top: 'calc(env(safe-area-inset-top, 44px) + 18px)' }}>
@@ -831,12 +834,12 @@ export default function ProfileHighlightsManager({
                     data-name-row="true"
                   >
                     <FitSingleLineName
-                      text={ownerName || 'محمد'}
+                      text={ownerName || t('profileHighlights.fallbackOwnerName')}
                       className={`min-w-0 max-w-full${ownerVerified ? ' user-identity-name' : ''}`}
                       contentClassName="text-sm font-bold text-white"
                       keepBadgeInline={ownerVerified}
                     >
-                      {ownerName || 'محمد'}
+                      {ownerName || t('profileHighlights.fallbackOwnerName')}
                     </FitSingleLineName>
                     {ownerVerified ? (
                       <span className="user-identity-badge">
@@ -845,11 +848,11 @@ export default function ProfileHighlightsManager({
                     ) : null}
                   </div>
                   <time dateTime={previewingArchiveStory.created_at} className="mt-0.5 block text-[10px] text-white/75">
-                    {formatDate(previewingArchiveStory.created_at) || 'قصة محفوظة'}
+                    {formatDate(previewingArchiveStory.created_at) || t('profileHighlights.savedStory')}
                   </time>
                 </div>
               </div>
-              <button id="closeStoryBtn" type="button" onClick={closeStoryPreview} aria-label="إغلاق الستوري" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-black/30 text-white backdrop-blur-sm transition hover:bg-black/50">
+              <button id="closeStoryBtn" type="button" onClick={closeStoryPreview} aria-label={t('profileHighlights.closeStoryAria')} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-black/30 text-white backdrop-blur-sm transition hover:bg-black/50">
                 <X size={22} />
               </button>
             </header>
@@ -858,11 +861,11 @@ export default function ProfileHighlightsManager({
               type="button"
               onClick={openHighlightsSelection}
               disabled={saving || existingSourceStoryIds.has(previewingArchiveStory.id)}
-              aria-label={existingSourceStoryIds.has(previewingArchiveStory.id) ? 'مضافة بالفعل إلى أبرز القصص' : 'إضافة إلى أبرز القصص'}
+              aria-label={existingSourceStoryIds.has(previewingArchiveStory.id) ? t('profileHighlights.alreadyInHighlightsAria') : t('profileHighlights.addToHighlightsAria')}
               className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/30 bg-white/20 px-3 py-1 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-white/30 disabled:cursor-default disabled:opacity-75"
             >
               <Heart size={13} className="shrink-0" />
-              <span>أبرز القصص</span>
+              <span>{t('profileHighlights.defaultTitle')}</span>
             </button>
           </>
         )}
@@ -873,24 +876,24 @@ export default function ProfileHighlightsManager({
           role="presentation"
           onMouseDown={event => { if (event.target === event.currentTarget && !saving) closeHighlightsSelection(); }}
         >
-          <section className="highlights-selection-sheet max-h-[52dvh] min-h-[230px] w-full max-w-[600px] rounded-t-3xl border border-white/10 bg-[#17171b] px-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-3 text-white shadow-[0_-16px_60px_rgba(0,0,0,0.45)]" role="dialog" aria-modal="true" aria-label="اختيار مجموعة لأبرز القصص">
+          <section className="highlights-selection-sheet max-h-[52dvh] min-h-[230px] w-full max-w-[600px] rounded-t-3xl border border-white/10 bg-[#17171b] px-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-3 text-white shadow-[0_-16px_60px_rgba(0,0,0,0.45)]" role="dialog" aria-modal="true" aria-label={t('profileHighlights.chooseCollectionForHighlightsAria')}>
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/25" />
             <header className="mb-5 flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-black">أبرز القصص</h2>
-                <p className="mt-1 text-xs text-zinc-400">أضف القصة إلى مجموعة أو أنشئ مجموعة جديدة</p>
+                <h2 className="text-base font-black">{t('profileHighlights.defaultTitle')}</h2>
+                <p className="mt-1 text-xs text-zinc-400">{t('profileHighlights.highlightsSheetDescription')}</p>
               </div>
-              <button type="button" onClick={closeHighlightsSelection} disabled={saving} aria-label="إغلاق اختيار المجموعة" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-white disabled:opacity-50"><X size={19} /></button>
+              <button type="button" onClick={closeHighlightsSelection} disabled={saving} aria-label={t('profileHighlights.closeCollectionPickerAria')} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-white disabled:opacity-50"><X size={19} /></button>
             </header>
             <div className="no-scrollbar -mx-5 flex gap-4 overflow-x-auto px-5 pb-2">
               <button type="button" onClick={openCreateCollection} disabled={saving} className="flex w-[82px] shrink-0 flex-col items-center gap-2 text-center disabled:opacity-50">
                 <span className="grid h-[72px] w-[72px] place-items-center rounded-full border-2 border-dashed border-white/60 bg-white/[0.04] text-white"><Plus size={27} /></span>
-                <span className="line-clamp-2 w-full text-[11px] font-semibold leading-4">إنشاء مجموعة جديدة</span>
+                <span className="line-clamp-2 w-full text-[11px] font-semibold leading-4">{t('profileHighlights.createNewCollection')}</span>
               </button>
               {collections.map(collection => {
                 const cover = collection.stories[0];
                 return (
-                  <button key={collection.id} type="button" onClick={() => void savePreviewedArchiveStory(collection)} disabled={saving} aria-label={`إضافة القصة إلى مجموعة ${collection.title}`} className="flex w-[82px] shrink-0 flex-col items-center gap-2 text-center disabled:opacity-50">
+                  <button key={collection.id} type="button" onClick={() => void savePreviewedArchiveStory(collection)} disabled={saving} aria-label={t('profileHighlights.addStoryToCollectionAria', { title: collection.title })} className="flex w-[82px] shrink-0 flex-col items-center gap-2 text-center disabled:opacity-50">
                     <span className="flex h-[72px] w-[72px] overflow-hidden rounded-full border-2 border-white/50 p-[3px]">
                       <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-neutral-800">
                         {collection.cover_url ? mediaPreview(collection.cover_url, 'image', null, 'h-full w-full object-cover', false) : cover ? mediaPreview(cover.media_url, cover.media_type, cover.caption, 'h-full w-full object-cover', false) : <span className="px-1 text-center text-[9px] text-white">{collection.title}</span>}
@@ -901,7 +904,7 @@ export default function ProfileHighlightsManager({
                 );
               })}
             </div>
-            {saving && <p className="mt-3 text-center text-xs text-zinc-400">جارٍ إضافة القصة إلى المجموعة...</p>}
+            {saving && <p className="mt-3 text-center text-xs text-zinc-400">{t('profileHighlights.addingStoryToCollection')}</p>}
           </section>
         </div>
       )}
@@ -909,14 +912,14 @@ export default function ProfileHighlightsManager({
         <div className="highlights-create-modal fixed inset-0 z-[10007] flex h-[100dvh] justify-center bg-black text-white" dir="rtl">
           <section className="flex h-full w-full max-w-[600px] flex-col bg-black" role="dialog" aria-modal="true" aria-labelledby="create-highlight-title">
             <header className="grid grid-cols-[1fr_auto_1fr] items-center border-b border-white/10 px-4 pb-3 pt-[env(safe-area-inset-top,44px)]">
-              <button type="button" onClick={cancelCreateCollection} disabled={saving} className="justify-self-start px-2 py-2 text-sm font-bold text-zinc-200 disabled:opacity-50">إلغاء</button>
-              <h2 id="create-highlight-title" className="text-sm font-bold">مجموعة جديدة</h2>
-              <button type="button" onClick={() => void savePreviewedArchiveStory(null, newCollectionTitle)} disabled={saving} className="justify-self-end px-2 py-2 text-sm font-black text-[#56B4F5] disabled:opacity-50">حفظ</button>
+              <button type="button" onClick={cancelCreateCollection} disabled={saving} className="justify-self-start px-2 py-2 text-sm font-bold text-zinc-200 disabled:opacity-50">{t('profileHighlights.cancel')}</button>
+              <h2 id="create-highlight-title" className="text-sm font-bold">{t('profileHighlights.newCollectionTitle')}</h2>
+              <button type="button" onClick={() => void savePreviewedArchiveStory(null, newCollectionTitle)} disabled={saving} className="justify-self-end px-2 py-2 text-sm font-black text-[#56B4F5] disabled:opacity-50">{t('profileHighlights.save')}</button>
             </header>
             <main className="px-5 pt-7">
-              <label className="sr-only" htmlFor="new-highlight-title">العنوان</label>
-              <input id="new-highlight-title" autoFocus value={newCollectionTitle} onChange={event => setNewCollectionTitle(event.currentTarget.value)} maxLength={500} placeholder="العنوان" className="w-full border-b border-white/20 bg-transparent px-1 py-3 text-lg text-white outline-none placeholder:text-zinc-500 focus:border-white/70" />
-              {saving && <p className="mt-5 text-center text-xs text-zinc-400">جارٍ حفظ المجموعة...</p>}
+              <label className="sr-only" htmlFor="new-highlight-title">{t('profileHighlights.titleLabel')}</label>
+              <input id="new-highlight-title" autoFocus value={newCollectionTitle} onChange={event => setNewCollectionTitle(event.currentTarget.value)} maxLength={500} placeholder={t('profileHighlights.titleLabel')} className="w-full border-b border-white/20 bg-transparent px-1 py-3 text-lg text-white outline-none placeholder:text-zinc-500 focus:border-white/70" />
+              {saving && <p className="mt-5 text-center text-xs text-zinc-400">{t('profileHighlights.savingCollection')}</p>}
             </main>
           </section>
         </div>
@@ -949,6 +952,7 @@ export function ProfileHighlightViewer({
   ownerAvatarUrl: string | null;
   ownerVerified?: boolean;
 }) {
+  const { t } = useTranslation();
   const [activeIndex, setActiveIndex] = useState(0);
   const [activeCollectionId, setActiveCollectionId] = useState(collection.id);
   const [storyDurations, setStoryDurations] = useState<Record<string, number>>({});
@@ -1169,7 +1173,7 @@ export function ProfileHighlightViewer({
     input.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      toast.error('اختر ملف صورة صالحاً.');
+      toast.error(t('profileHighlights.invalidImageFile'));
       return;
     }
     setCropperFile(file);
@@ -1179,11 +1183,11 @@ export function ProfileHighlightViewer({
     if (isSavingCollection || !isStoryOwner) return;
     const title = editTitleDraft.trim();
     if (!title) {
-      toast.error('اكتب عنواناً للمجموعة أولاً.');
+      toast.error(t('profileHighlights.collectionTitleRequired'));
       return;
     }
     if (!supabaseConfigured || !currentUserId) {
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profileHighlights.dbUnavailable'));
       return;
     }
 
@@ -1213,7 +1217,7 @@ export function ProfileHighlightViewer({
       setEditModalOpen(false);
       setEditCoverFile(null);
       resumeManagementPause();
-      toast.success('تم تحديث المجموعة.');
+      toast.success(t('profileHighlights.collectionUpdated'));
       if (editCoverFile && previousCoverPath && previousCoverPath !== newCoverPath) {
         try {
           const { error: cleanupError } = await supabase.storage.from(storageBucket).remove([previousCoverPath]);
@@ -1232,7 +1236,7 @@ export function ProfileHighlightViewer({
         }
       }
       console.error('[profile highlights] تعذر تحديث المجموعة:', error);
-      toast.error('تعذر حفظ تغييرات المجموعة. حاول مرة أخرى.');
+      toast.error(t('profileHighlights.collectionUpdateFailed'));
     } finally {
       setIsSavingCollection(false);
     }
@@ -1241,7 +1245,7 @@ export function ProfileHighlightViewer({
   const deleteCollection = async () => {
     if (isDeletingItem || !isStoryOwner) return;
     if (!supabaseConfigured || !currentUserId) {
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profileHighlights.dbUnavailable'));
       return;
     }
 
@@ -1257,7 +1261,7 @@ export function ProfileHighlightViewer({
       setDeleteTarget(null);
       onCollectionDeleted(activeCollection.id);
       closeViewer();
-      toast.success('تم حذف مجموعة أبرز القصص.');
+      toast.success(t('profileHighlights.collectionDeleted'));
       if (removedCoverPath) {
         void supabase.storage.from(storageBucket).remove([removedCoverPath]).then(({ error: cleanupError }) => {
           if (cleanupError) console.warn('[profile highlights] تعذر حذف غلاف المجموعة:', cleanupError);
@@ -1265,7 +1269,7 @@ export function ProfileHighlightViewer({
       }
     } catch (error) {
       console.error('[profile highlights] تعذر حذف المجموعة:', error);
-      toast.error('تعذر حذف المجموعة. حاول مرة أخرى.');
+      toast.error(t('profileHighlights.collectionDeleteFailed'));
     } finally {
       setIsDeletingItem(false);
     }
@@ -1274,7 +1278,7 @@ export function ProfileHighlightViewer({
   const deleteStory = async () => {
     if (isDeletingItem || !isStoryOwner || !story) return;
     if (!supabaseConfigured || !currentUserId) {
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profileHighlights.dbUnavailable'));
       return;
     }
 
@@ -1291,7 +1295,7 @@ export function ProfileHighlightViewer({
         const removedCoverPath = getHighlightStoragePath(activeCollection.cover_url, currentUserId);
         onCollectionDeleted(activeCollection.id);
         closeViewer();
-        toast.success('تم حذف القصة والمجموعة لأنها كانت تحتوي على القصة فقط.');
+        toast.success(t('profileHighlights.storyAndCollectionDeleted'));
         if (removedCoverPath) {
           void supabase.storage.from(storageBucket).remove([removedCoverPath]).then(({ error: cleanupError }) => {
             if (cleanupError) console.warn('[profile highlights] تعذر حذف غلاف المجموعة:', cleanupError);
@@ -1304,10 +1308,10 @@ export function ProfileHighlightViewer({
       preservePauseOnStoryChangeRef.current = true;
       setActiveIndex(Math.min(activeIndex, activeCollection.stories.length - 2));
       setIsPaused(managementPauseBeforeRef.current);
-      toast.success('تم حذف القصة من المجموعة.');
+      toast.success(t('profileHighlights.storyDeletedFromCollection'));
     } catch (error) {
       console.error('[profile highlights] تعذر حذف القصة:', error);
-      toast.error('تعذر حذف القصة. حاول مرة أخرى.');
+      toast.error(t('profileHighlights.storyDeleteFailed'));
     } finally {
       setIsDeletingItem(false);
     }
@@ -1531,14 +1535,14 @@ export function ProfileHighlightViewer({
           user_id: activeCollection.user_id,
           actor_id: currentUserId,
           type: 'like',
-          content: 'أعجب بأبرز قصصك',
+          content: t('profileHighlights.likedNotification'),
           reference_id: story.id,
         });
         if (notificationError) console.warn('[profile highlights] تعذر إرسال إشعار الإعجاب:', notificationError);
       }
     } catch (error) {
       console.error('[profile highlights] تعذر حفظ الإعجاب:', error);
-      toast.error('تعذر حفظ الإعجاب. حاول مرة أخرى.');
+      toast.error(t('profileHighlights.likeSaveFailed'));
     } finally {
       setIsLikeSaving(false);
     }
@@ -1566,20 +1570,20 @@ export function ProfileHighlightViewer({
       });
       if (result.uncertain) {
         console.warn('[profile highlights] stage=send uncertain');
-        toast.warning('لم نتأكد من إرسال الرد. تحقق من المحادثة قبل إعادة المحاولة.', { duration: 8000 });
+        toast.warning(t('profileHighlights.replyUncertain'), { duration: 8000 });
         return;
       }
       if (result.error) throw result.error;
 
       setReplyText('');
       if (result.warning === 'preview-not-saved') {
-        toast.warning('تم إرسال الرد، لكن تعذر حفظ معاينة الستوري معه.');
+        toast.warning(t('profileHighlights.replySentPreviewFailed'));
       } else {
-        toast.success('تم إرسال الرد في الرسائل الخاصة');
+        toast.success(t('profileHighlights.replySent'));
       }
     } catch (error) {
       console.error('[profile highlights] تعذر إرسال الرد في الرسائل الخاصة:', error);
-      toast.error('تعذر إرسال الرد. تحقق من الاتصال وحاول مرة أخرى.');
+      toast.error(t('profileHighlights.replySendFailed'));
     } finally {
       setIsSendingReply(false);
     }
@@ -1592,7 +1596,7 @@ export function ProfileHighlightViewer({
   if (!story) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[2100] h-[100dvh] w-screen overflow-hidden bg-black text-white" dir="rtl" role="dialog" aria-modal="true" aria-label={`أبرز القصص: ${activeCollection.title}`}
+    <div className="fixed inset-0 z-[2100] h-[100dvh] w-screen overflow-hidden bg-black text-white" dir="rtl" role="dialog" aria-modal="true" aria-label={t('profileHighlights.viewerAria', { title: activeCollection.title })}
       onTouchStartCapture={event => {
         cleanScreenIgnoreMouseUntilRef.current = Date.now() + 800;
         const touch = event.touches[0];
@@ -1734,7 +1738,7 @@ export function ProfileHighlightViewer({
         />
       ) : (
         <div className="absolute inset-0 z-0 flex items-center justify-center bg-gradient-to-br from-[#30303a] to-[#111116] px-8 text-center">
-          <p className="whitespace-pre-wrap text-2xl font-bold">{story.caption || 'قصة نصية'}</p>
+          <p className="whitespace-pre-wrap text-2xl font-bold">{story.caption || t('profileHighlights.textStoryFallback')}</p>
         </div>
       )}
 
@@ -1747,12 +1751,12 @@ export function ProfileHighlightViewer({
               data-name-row="true"
             >
               <FitSingleLineName
-                text={ownerName || 'محمد'}
+                text={ownerName || t('profileHighlights.fallbackOwnerName')}
                 className={`min-w-0 max-w-full${ownerVerified ? ' user-identity-name' : ''}`}
                 contentClassName="text-sm font-bold text-white"
                 keepBadgeInline={ownerVerified}
               >
-                {ownerName || 'محمد'}
+                {ownerName || t('profileHighlights.fallbackOwnerName')}
               </FitSingleLineName>
               {ownerVerified ? (
                 <span className="user-identity-badge">
@@ -1760,16 +1764,16 @@ export function ProfileHighlightViewer({
                 </span>
               ) : null}
             </div>
-            <time dateTime={story.created_at} className="mt-0.5 block text-[10px] text-white/75">{formatDate(story.created_at) || 'قصة محفوظة'}</time>
+            <time dateTime={story.created_at} className="mt-0.5 block text-[10px] text-white/75">{formatDate(story.created_at) || t('profileHighlights.savedStory')}</time>
           </div>
         </div>
         <div className="mr-1 flex shrink-0 items-center gap-2">
           {isStoryOwner && (
-            <button type="button" onClick={openOptionsSheet} aria-label="خيارات المجموعة" className="grid h-10 w-10 place-items-center rounded-full bg-black/35 text-white backdrop-blur-sm transition hover:bg-black/55">
+            <button type="button" onClick={openOptionsSheet} aria-label={t('profileHighlights.collectionOptionsAria')} className="grid h-10 w-10 place-items-center rounded-full bg-black/35 text-white backdrop-blur-sm transition hover:bg-black/55">
               <MoreVertical size={21} />
             </button>
           )}
-          <button type="button" onClick={closeViewer} aria-label="إغلاق أبرز القصص" className="grid h-10 w-10 place-items-center rounded-full bg-black/35 p-1 text-white backdrop-blur-sm transition hover:bg-black/55"><X size={22} /></button>
+          <button type="button" onClick={closeViewer} aria-label={t('profileHighlights.closeHighlightsAria')} className="grid h-10 w-10 place-items-center rounded-full bg-black/35 p-1 text-white backdrop-blur-sm transition hover:bg-black/55"><X size={22} /></button>
         </div>
       </header>
 
@@ -1777,8 +1781,8 @@ export function ProfileHighlightViewer({
         {activeCollection.title || ownerName}
       </div>
 
-      <button type="button" data-story-nav="true" aria-label="القصة التالية" onClick={() => goToStory(activeIndex + 1)} className="absolute inset-y-0 left-0 z-20 w-1/2 bg-transparent" style={{ bottom: isStoryOwner ? undefined : '5.5rem' }} />
-      <button type="button" data-story-nav="true" aria-label="القصة السابقة" onClick={() => goToStory(activeIndex - 1)} className="absolute inset-y-0 right-0 z-20 w-1/2 bg-transparent" style={{ bottom: isStoryOwner ? undefined : '5.5rem' }} />
+      <button type="button" data-story-nav="true" aria-label={t('profileHighlights.nextStoryAria')} onClick={() => goToStory(activeIndex + 1)} className="absolute inset-y-0 left-0 z-20 w-1/2 bg-transparent" style={{ bottom: isStoryOwner ? undefined : '5.5rem' }} />
+      <button type="button" data-story-nav="true" aria-label={t('profileHighlights.previousStoryAria')} onClick={() => goToStory(activeIndex - 1)} className="absolute inset-y-0 right-0 z-20 w-1/2 bg-transparent" style={{ bottom: isStoryOwner ? undefined : '5.5rem' }} />
 
       {!isCleanScreen && story.caption?.trim() && story.media_url && <p className="pointer-events-none absolute inset-x-4 z-30 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] rounded-xl bg-black/55 p-3 text-center text-sm text-white">{story.caption}</p>}
 
@@ -1788,8 +1792,8 @@ export function ProfileHighlightViewer({
             <input
               key={story.id}
               type="text"
-              placeholder={currentUserId ? 'رد على أبرز القصص...' : 'سجّل الدخول لإرسال رد'}
-              aria-label="اكتب رداً على أبرز القصص"
+              placeholder={currentUserId ? t('profileHighlights.replyPlaceholder') : t('profileHighlights.replyLoginPlaceholder')}
+              aria-label={t('profileHighlights.replyInputAria')}
               maxLength={3900}
               value={replyText}
               disabled={!currentUserId || isSendingReply}
@@ -1805,12 +1809,12 @@ export function ProfileHighlightViewer({
               className="w-full min-w-0 bg-transparent text-xs text-white outline-none placeholder-zinc-400 disabled:opacity-60"
             />
             {replyText.trim() && (
-              <button type="button" onClick={() => void handleSendReply()} disabled={!currentUserId || isSendingReply} aria-label="إرسال الرد" className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-pink-400 transition hover:bg-white/10 disabled:opacity-50">
+              <button type="button" onClick={() => void handleSendReply()} disabled={!currentUserId || isSendingReply} aria-label={t('profileHighlights.sendReplyAria')} className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-pink-400 transition hover:bg-white/10 disabled:opacity-50">
                 {isSendingReply ? <Loader2 size={16} className="animate-spin" /> : <SendHorizontal size={16} />}
               </button>
             )}
           </div>
-          <button type="button" onClick={() => void handleToggleLike()} disabled={!currentUserId || isLikeLoading || isLikeSaving} aria-label={isLiked ? 'إلغاء الإعجاب بأبرز القصص' : 'الإعجاب بأبرز القصص'} aria-pressed={isLiked} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-700/70 bg-zinc-900/90 transition disabled:opacity-50 ${isLiked ? 'text-pink-500' : 'text-white'}`}>
+          <button type="button" onClick={() => void handleToggleLike()} disabled={!currentUserId || isLikeLoading || isLikeSaving} aria-label={isLiked ? t('profileHighlights.unlikeAria') : t('profileHighlights.likeAria')} aria-pressed={isLiked} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-700/70 bg-zinc-900/90 transition disabled:opacity-50 ${isLiked ? 'text-pink-500' : 'text-white'}`}>
             {isLikeLoading || isLikeSaving ? <Loader2 size={17} className="animate-spin" /> : <Heart size={19} fill={isLiked ? 'currentColor' : 'none'} />}
           </button>
         </div>
@@ -1823,20 +1827,20 @@ export function ProfileHighlightViewer({
           role="presentation"
           onClick={event => { if (event.target === event.currentTarget) closeOptionsSheet(); }}
         >
-          <section className={`highlight-options-sheet w-full max-w-[600px] rounded-t-3xl bg-[#121212] px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 text-white ${optionsSheetOpen ? 'active' : ''}`} role="dialog" aria-modal="true" aria-label="خيارات إدارة أبرز القصص">
+          <section className={`highlight-options-sheet w-full max-w-[600px] rounded-t-3xl bg-[#121212] px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 text-white ${optionsSheetOpen ? 'active' : ''}`} role="dialog" aria-modal="true" aria-label={t('profileHighlights.manageOptionsAria')}>
             <div className="mx-auto mb-5 h-1 w-10 rounded-full bg-neutral-600" />
             <div className="space-y-2">
               <button type="button" onClick={openEditModal} className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-right transition hover:bg-white/[0.06]">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-neutral-800 text-neutral-100"><Pencil size={18} /></span>
-                <span className="flex-1 text-sm font-semibold">تعديل</span>
+                <span className="flex-1 text-sm font-semibold">{t('profileHighlights.edit')}</span>
                 <ChevronLeft size={19} className="text-neutral-500" />
               </button>
               <button type="button" onClick={openDeleteChoices} className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-right transition hover:bg-[#FF3B30]/[0.08]">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FF3B30]/10 text-[#FF3B30]"><Trash2 size={18} /></span>
-                <span className="flex-1 text-sm font-semibold text-[#FF3B30]">حذف</span>
+                <span className="flex-1 text-sm font-semibold text-[#FF3B30]">{t('profileHighlights.delete')}</span>
               </button>
             </div>
-            <button type="button" onClick={closeOptionsSheet} className="mt-4 min-h-12 w-full rounded-2xl bg-neutral-800/80 text-sm font-bold text-white transition hover:bg-neutral-700">إلغاء</button>
+            <button type="button" onClick={closeOptionsSheet} className="mt-4 min-h-12 w-full rounded-2xl bg-neutral-800/80 text-sm font-bold text-white transition hover:bg-neutral-700">{t('profileHighlights.cancel')}</button>
           </section>
         </div>
       )}
@@ -1844,31 +1848,31 @@ export function ProfileHighlightViewer({
       {editModalOpen && (
         <div id="editHighlightModal" className="highlight-edit-modal active fixed inset-0 z-[2120] flex h-[100dvh] w-screen flex-col bg-[#0B0B0B] text-white" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="edit-highlight-heading">
           <header className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b border-white/10 px-4 pb-3 pt-[env(safe-area-inset-top,44px)]">
-            <button type="button" onClick={closeEditModal} disabled={isSavingCollection} className="justify-self-start px-2 py-2 text-sm font-semibold text-neutral-400 disabled:opacity-50">إلغاء</button>
-            <h2 id="edit-highlight-heading" className="text-sm font-bold">تعديل المجموعة</h2>
-            <button type="button" onClick={() => void saveCollectionSettings()} disabled={isSavingCollection} className="justify-self-end px-2 py-2 text-sm font-black text-[#1D9BF0] disabled:opacity-50">{isSavingCollection ? 'جارٍ الحفظ...' : 'حفظ'}</button>
+            <button type="button" onClick={closeEditModal} disabled={isSavingCollection} className="justify-self-start px-2 py-2 text-sm font-semibold text-neutral-400 disabled:opacity-50">{t('profileHighlights.cancel')}</button>
+            <h2 id="edit-highlight-heading" className="text-sm font-bold">{t('profileHighlights.editCollection')}</h2>
+            <button type="button" onClick={() => void saveCollectionSettings()} disabled={isSavingCollection} className="justify-self-end px-2 py-2 text-sm font-black text-[#1D9BF0] disabled:opacity-50">{isSavingCollection ? t('profileHighlights.savingDots') : t('profileHighlights.save')}</button>
           </header>
           <main className="min-h-0 flex-1 overflow-y-auto px-5 pb-[calc(env(safe-area-inset-bottom)+2rem)] pt-10">
             <div className="flex flex-col items-center gap-7">
               <div className="flex flex-col items-center gap-3">
-                <button type="button" onClick={() => editCoverInputRef.current?.click()} disabled={isSavingCollection} aria-label="اختيار صورة غلاف للمجموعة" className="relative h-[100px] w-[100px] overflow-visible rounded-full border-2 border-dashed border-neutral-600 bg-[#1A1A1A] transition hover:border-[#1D9BF0] disabled:opacity-60">
+                <button type="button" onClick={() => editCoverInputRef.current?.click()} disabled={isSavingCollection} aria-label={t('profileHighlights.chooseCoverAria')} className="relative h-[100px] w-[100px] overflow-visible rounded-full border-2 border-dashed border-neutral-600 bg-[#1A1A1A] transition hover:border-[#1D9BF0] disabled:opacity-60">
                   <span className="absolute inset-0 overflow-hidden rounded-full">
                     {editCoverFile && editCoverPreviewUrl ? (
-                      <img src={editCoverPreviewUrl} alt="معاينة غلاف المجموعة" className="h-full w-full object-cover" />
+                      <img src={editCoverPreviewUrl} alt={t('profileHighlights.coverPreviewAlt')} className="h-full w-full object-cover" />
                     ) : activeCollection.cover_url ? (
-                      <SignedImage src={activeCollection.cover_url} alt="غلاف المجموعة الحالي" className="h-full w-full object-cover" />
+                      <SignedImage src={activeCollection.cover_url} alt={t('profileHighlights.currentCoverAlt')} className="h-full w-full object-cover" />
                     ) : (
                       <span className="grid h-full w-full place-items-center text-neutral-400"><ImagePlus size={27} /></span>
                     )}
                   </span>
                   <span className="absolute bottom-0 right-0 grid h-8 w-8 place-items-center rounded-full border-2 border-[#0B0B0B] bg-[#1D9BF0] text-white"><Plus size={17} /></span>
                 </button>
-                <span className="text-xs text-neutral-400">صورة غلاف المجموعة</span>
-                <input ref={editCoverInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار صورة غلاف للمجموعة" onChange={handleEditCoverSelection} disabled={isSavingCollection} />
+                <span className="text-xs text-neutral-400">{t('profileHighlights.collectionCoverLabel')}</span>
+                <input ref={editCoverInputRef} type="file" accept="image/*" className="hidden" aria-label={t('profileHighlights.chooseCoverAria')} onChange={handleEditCoverSelection} disabled={isSavingCollection} />
               </div>
               <div className="w-full max-w-md">
-                <label htmlFor="edit-highlight-title" className="mb-2 block text-sm font-semibold text-neutral-300">عنوان المجموعة</label>
-                <input id="edit-highlight-title" type="text" value={editTitleDraft} onChange={event => setEditTitleDraft(event.currentTarget.value)} maxLength={100} disabled={isSavingCollection} className="w-full rounded-2xl border border-transparent bg-[#1A1A1A] px-4 py-3.5 text-sm text-white outline-none transition focus:border-[#1D9BF0] focus:ring-1 focus:ring-[#1D9BF0]" placeholder="اكتب عنوان المجموعة" />
+                <label htmlFor="edit-highlight-title" className="mb-2 block text-sm font-semibold text-neutral-300">{t('profileHighlights.collectionTitleLabel')}</label>
+                <input id="edit-highlight-title" type="text" value={editTitleDraft} onChange={event => setEditTitleDraft(event.currentTarget.value)} maxLength={100} disabled={isSavingCollection} className="w-full rounded-2xl border border-transparent bg-[#1A1A1A] px-4 py-3.5 text-sm text-white outline-none transition focus:border-[#1D9BF0] focus:ring-1 focus:ring-[#1D9BF0]" placeholder={t('profileHighlights.collectionTitleInputPlaceholder')} />
               </div>
             </div>
           </main>
@@ -1888,22 +1892,22 @@ export function ProfileHighlightViewer({
 
       {deleteChoiceOpen && (
         <div className="highlight-options-backdrop fixed inset-0 z-[2125] flex items-end justify-center bg-black/60 backdrop-blur-md" role="presentation" onClick={event => { if (event.target === event.currentTarget) closeDeleteChoices(); }}>
-          <section className="highlight-options-sheet w-full max-w-[600px] rounded-t-3xl bg-[#121212] px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 text-white" role="dialog" aria-modal="true" aria-label="اختيار ما تريد حذفه">
+          <section className="highlight-options-sheet w-full max-w-[600px] rounded-t-3xl bg-[#121212] px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 text-white" role="dialog" aria-modal="true" aria-label={t('profileHighlights.deleteChoicesAria')}>
             <div className="mx-auto mb-5 h-1 w-10 rounded-full bg-neutral-600" />
-            <h2 className="mb-3 px-2 text-base font-black">ما الذي تريد حذفه؟</h2>
+            <h2 className="mb-3 px-2 text-base font-black">{t('profileHighlights.deleteChoicesTitle')}</h2>
             <div className="space-y-2">
               <button type="button" onClick={() => chooseDeleteTarget('collection')} className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-right transition hover:bg-[#FF3B30]/[0.08]">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FF3B30]/10 text-[#FF3B30]"><Trash2 size={18} /></span>
-                <span className="flex-1 text-sm font-semibold text-[#FF3B30]">حذف المجموعة كاملة</span>
+                <span className="flex-1 text-sm font-semibold text-[#FF3B30]">{t('profileHighlights.deleteWholeCollection')}</span>
                 <ChevronLeft size={19} className="text-neutral-500" />
               </button>
               <button type="button" onClick={() => chooseDeleteTarget('story')} className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-right transition hover:bg-[#FF3B30]/[0.08]">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FF3B30]/10 text-[#FF3B30]"><Trash2 size={18} /></span>
-                <span className="flex-1 text-sm font-semibold text-[#FF3B30]">حذف القصة الحالية فقط</span>
+                <span className="flex-1 text-sm font-semibold text-[#FF3B30]">{t('profileHighlights.deleteCurrentStoryOnly')}</span>
                 <ChevronLeft size={19} className="text-neutral-500" />
               </button>
             </div>
-            <button type="button" onClick={closeDeleteChoices} className="mt-4 min-h-12 w-full rounded-2xl bg-neutral-800/80 text-sm font-bold text-white transition hover:bg-neutral-700">إلغاء</button>
+            <button type="button" onClick={closeDeleteChoices} className="mt-4 min-h-12 w-full rounded-2xl bg-neutral-800/80 text-sm font-bold text-white transition hover:bg-neutral-700">{t('profileHighlights.cancel')}</button>
           </section>
         </div>
       )}
@@ -1911,17 +1915,17 @@ export function ProfileHighlightViewer({
       {deleteConfirmOpen && (
         <div className="fixed inset-0 z-[2130] flex items-center justify-center bg-black/60 px-5 backdrop-blur-md" role="presentation" onClick={event => { if (event.target === event.currentTarget) closeDeleteConfirmation(); }}>
           <section className="highlight-delete-dialog w-full max-w-sm rounded-3xl border border-white/10 bg-[#121212] p-5 text-white shadow-2xl" role="alertdialog" aria-modal="true" aria-labelledby="delete-highlight-heading" aria-describedby="delete-highlight-description">
-            <h2 id="delete-highlight-heading" className="text-base font-black">{deleteTarget === 'story' ? 'حذف القصة؟' : 'حذف المجموعة؟'}</h2>
+            <h2 id="delete-highlight-heading" className="text-base font-black">{deleteTarget === 'story' ? t('profileHighlights.deleteStoryConfirmTitle') : t('profileHighlights.deleteCollectionConfirmTitle')}</h2>
             <p id="delete-highlight-description" className="mt-2 text-sm leading-6 text-neutral-400">
               {deleteTarget === 'story'
                 ? activeCollection.stories.length === 1
-                  ? `سيتم حذف القصة الحالية. لأنها آخر قصة، ستُحذف مجموعة «${activeCollection.title}» الفارغة أيضاً.`
-                  : `سيتم حذف القصة الحالية فقط من مجموعة «${activeCollection.title}»، وستبقى بقية القصص.`
-                : `سيتم حذف مجموعة «${activeCollection.title}» وجميع قصصها نهائياً من ملفك الشخصي.`}
+                  ? t('profileHighlights.deleteLastStoryDescription', { title: activeCollection.title })
+                  : t('profileHighlights.deleteStoryDescription', { title: activeCollection.title })
+                : t('profileHighlights.deleteCollectionDescription', { title: activeCollection.title })}
             </p>
             <div className="mt-5 flex gap-3">
-              <button type="button" onClick={closeDeleteConfirmation} disabled={isDeletingItem} className="min-h-11 flex-1 rounded-xl bg-neutral-800 text-sm font-bold text-white disabled:opacity-50">إلغاء</button>
-              <button type="button" onClick={confirmDelete} disabled={isDeletingItem} className="min-h-11 flex-1 rounded-xl bg-[#FF3B30] text-sm font-bold text-white disabled:opacity-50">{isDeletingItem ? 'جارٍ الحذف...' : deleteTarget === 'story' ? 'حذف القصة' : 'حذف المجموعة'}</button>
+              <button type="button" onClick={closeDeleteConfirmation} disabled={isDeletingItem} className="min-h-11 flex-1 rounded-xl bg-neutral-800 text-sm font-bold text-white disabled:opacity-50">{t('profileHighlights.cancel')}</button>
+              <button type="button" onClick={confirmDelete} disabled={isDeletingItem} className="min-h-11 flex-1 rounded-xl bg-[#FF3B30] text-sm font-bold text-white disabled:opacity-50">{isDeletingItem ? t('profileHighlights.deletingDots') : deleteTarget === 'story' ? t('profileHighlights.deleteStory') : t('profileHighlights.deleteCollection')}</button>
             </div>
           </section>
         </div>

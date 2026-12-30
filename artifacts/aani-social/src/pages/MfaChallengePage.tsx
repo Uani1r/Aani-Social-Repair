@@ -8,6 +8,7 @@
  */
 import { useState, type CSSProperties, type FormEvent } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { MFA_CODE_INVALID_MESSAGE, MFA_LOST_DEVICE_MESSAGE, MFA_UNAVAILABLE_MESSAGE } from '@/lib/accountMfa';
 import { supabase } from '@/lib/supabase';
 
@@ -22,6 +23,7 @@ export default function MfaChallengePage({ factorId, onVerified, onSignOut }: Pr
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [showLostDevice, setShowLostDevice] = useState(false);
+  const { t } = useTranslation();
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -68,13 +70,13 @@ export default function MfaChallengePage({ factorId, onVerified, onSignOut }: Pr
   return (
     <div style={styles.page}>
       <main style={styles.card}>
-        <h1 style={styles.title}>التحقق بخطوتين</h1>
+        <h1 style={styles.title}>{t('auth.mfaTitle')}</h1>
         <p style={styles.note}>
-          أدخل الرمز المكوّن من ستة أرقام من تطبيق المصادقة (Google Authenticator أو Apple Passwords أو ما يعادلهما).
+          {t('auth.mfaNote')}
         </p>
 
         <form onSubmit={submit} style={styles.form}>
-          <label style={styles.label} htmlFor="mfa-code">رمز التحقق</label>
+          <label style={styles.label} htmlFor="mfa-code">{t('auth.mfaCodeLabel')}</label>
           <input
             id="mfa-code"
             type="text"
@@ -91,17 +93,17 @@ export default function MfaChallengePage({ factorId, onVerified, onSignOut }: Pr
           {error && <div style={styles.error} role="alert">{error}</div>}
 
           <button type="submit" disabled={busy || code.length !== 6} style={{ ...styles.primary, ...(busy ? styles.disabled : {}) }}>
-            {busy ? 'جارٍ التحقق...' : 'تحقق'}
+            {busy ? t('auth.mfaVerifying') : t('auth.mfaVerify')}
           </button>
         </form>
 
         <button type="button" style={styles.secondary} onClick={() => setShowLostDevice(prev => !prev)}>
-          فقدت جهاز المصادقة؟
+          {t('auth.mfaLostDevice')}
         </button>
         {showLostDevice && <p style={styles.note} role="status">{MFA_LOST_DEVICE_MESSAGE}</p>}
 
         <button type="button" style={styles.linkButton} onClick={onSignOut} disabled={busy}>
-          تسجيل الخروج
+          {t('auth.mfaSignOut')}
         </button>
       </main>
     </div>

@@ -2,6 +2,7 @@ import type { ChangeEventHandler, FormEventHandler } from 'react';
 import { X } from 'lucide-react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 
+import { useTranslation } from '@/i18n';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 
 type EditPostSheetProps = {
@@ -27,6 +28,7 @@ export default function EditPostSheet({
   busy,
   onReplacementFileChange,
 }: EditPostSheetProps) {
+  const { t } = useTranslation();
   const { dragOffset, dragging, ...dismissHandlers } = useBottomSheetDismiss(open, () => onOpenChange(false));
 
   return (
@@ -47,13 +49,13 @@ export default function EditPostSheet({
           <div className="edit-post-drag-handle" aria-hidden="true" />
           <header className="edit-post-header">
             <DialogPrimitive.Title id={`edit-post-${postId}`} className="edit-post-title">
-              تعديل المنشور
+              {t('posts.editPostTitle')}
             </DialogPrimitive.Title>
             <button
               type="button"
               onClick={() => onOpenChange(false)}
               className="edit-post-close"
-              aria-label="إغلاق"
+              aria-label={t('common.close')}
             >
               <X size={20} />
             </button>
@@ -66,14 +68,14 @@ export default function EditPostSheet({
                 onChange={event => onContentChange(event.target.value)}
                 maxLength={2000}
                 className="edit-post-textarea"
-                placeholder="ماذا يدور في ذهنك؟ قم بتعديل منشورك هنا..."
-                aria-label="نص المنشور"
+                placeholder={t('posts.editPostPlaceholder')}
+                aria-label={t('posts.editPostTextAria')}
               />
             </div>
 
             {postType !== 'text' && (
               <label className="edit-post-media-field">
-                استبدال {postType === 'photo' ? 'الصورة' : 'الفيديو'} بملف من النوع نفسه
+                {postType === 'photo' ? t('posts.editPostReplacePhoto') : t('posts.editPostReplaceVideo')}
                 <input
                   className="edit-post-file-input"
                   type="file"
@@ -85,10 +87,10 @@ export default function EditPostSheet({
 
             <div className="edit-post-actions">
               <button type="button" className="edit-post-button edit-post-cancel" onClick={() => onOpenChange(false)}>
-                إلغاء
+                {t('common.cancel')}
               </button>
               <button type="submit" className="edit-post-button edit-post-save" disabled={busy}>
-                {busy ? 'جارٍ الحفظ...' : 'حفظ التعديلات'}
+                {busy ? t('posts.editPostSaving') : t('posts.editPostSave')}
               </button>
             </div>
           </form>

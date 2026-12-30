@@ -49,11 +49,11 @@ const suggestion = (id: string): UserSuggestion => ({
 
 test('التبويب الخامس «الاقتراحات» يأتي بعد المتابعات، والشريط قابل للتمرير الأفقي', () => {
   assert.match(MODAL, /type NotificationFilter = 'all' \| 'likes' \| 'comments' \| 'follows' \| 'suggestions' \| 'none';/);
-  const follows = MODAL.indexOf("{ id: 'follows', label: 'المتابعات' }");
-  const suggestions = MODAL.indexOf("{ id: 'suggestions', label: 'الاقتراحات' }");
+  const follows = MODAL.indexOf("{ id: 'follows', labelKey: 'notifications.tabs.follows' }");
+  const suggestions = MODAL.indexOf("{ id: 'suggestions', labelKey: 'notifications.tabs.suggestions' }");
   assert.ok(follows > 0, 'تبويب المتابعات موجود');
   assert.ok(suggestions > follows, 'تبويب الاقتراحات بعد المتابعات');
-  assert.equal(MODAL.includes("{ id: 'suggestions', label: 'الاقتراحات' },"), true);
+  assert.equal(MODAL.includes("{ id: 'suggestions', labelKey: 'notifications.tabs.suggestions' },"), true);
 
   const tablist = MODAL.slice(MODAL.indexOf('role="tablist"'), MODAL.indexOf('FILTER_TABS.map'));
   assert.match(tablist, /flex shrink-0 flex-nowrap gap-1/);
@@ -97,8 +97,8 @@ test('تبويب الاقتراحات يعرض بطاقاته وحالاته و�
     MODAL.indexOf('          ) : (', MODAL.indexOf("activeFilter === 'suggestions' ? (")),
   );
   assert.match(branch, /<ListSkeleton count=\{5\}/, 'هيكل تحميل المطابق للبطاقات');
-  assert.match(branch, /لا توجد اقتراحات حالياً/, 'حالة الفراغ');
-  assert.match(branch, /تعذر تحميل الاقتراحات:/, 'حالة الخطأ');
+  assert.match(branch, /t\('notifications\.suggestionsEmpty'\)/, 'حالة الفراغ');
+  assert.match(branch, /t\('notifications\.suggestionsLoadError', \{ error: suggestionsError \}\)/, 'حالة الخطأ');
   assert.match(branch, /loadSuggestionsPage\(0, true\)/, 'إعادة المحاولة');
   assert.match(branch, /<UserSuggestionCard/, 'بطاقة الاقتراح');
   assert.match(branch, /suggestionsLoadingMore && <ListSkeleton count=\{2\}/, 'هيكل تحميل المزيد');

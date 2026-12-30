@@ -116,8 +116,18 @@ test('الواجهة تقرأ المفتاح العام وحده ولا تدّع
     true,
     'the client must refuse to start the protected paths without a site key',
   );
+  // الرسالة صارت مفتاح ترجمة: العقد أن تنصّ العربية على أن CAPTCHA غير مضبوطة،
+  // وأن تعرض الصفحة ذلك المفتاح عند غياب المفتاح العام.
   assert.equal(
-    authPage.includes('غير مضبوطة'),
+    authPage.includes("t('auth.captchaNotConfigured')"),
+    true,
+    'the client must show the CAPTCHA-not-configured message when the site key is missing',
+  );
+  const arabicBundle = JSON.parse(read(APP_DIR, 'src', 'i18n', 'locales', 'ar.json')) as {
+    auth?: { captchaNotConfigured?: string };
+  };
+  assert.equal(
+    arabicBundle.auth?.captchaNotConfigured?.includes('غير مضبوطة'),
     true,
     'the client must say that CAPTCHA is not configured',
   );

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { PRIVACY_PATH, TERMS_PATH } from '@/lib/onboarding';
 import { USERNAME_HINT, USERNAME_MAX_LENGTH } from '@/lib/usernameRules';
 import type { ProfileDraft, ProfileGender } from '@/lib/profileCompletion';
+import { languageDirection, useTranslation } from '@/i18n';
 
 /**
  * حقول الملف الشخصي في التسجيل وإكمال التسجيل — مكوّن واحد يُعاد استخدامه.
@@ -72,6 +73,7 @@ export function ProfileFormFields({
   showUsernameHint = true,
   afterUsername,
 }: ProfileFormFieldsProps) {
+  const { t, language } = useTranslation();
   const [birthDateParts, setBirthDateParts] = useState<BirthDateParts>(
     () => parseBirthDateParts(draft.birthDate),
   );
@@ -120,7 +122,7 @@ export function ProfileFormFields({
       {heading && <p style={styles.heading}>{heading}</p>}
 
       <div style={styles.formGroup}>
-        <label style={styles.label} htmlFor="auth-full-name">الاسم الكامل</label>
+        <label style={styles.label} htmlFor="auth-full-name">{t('onboarding.fullName')}</label>
         <input
           id="auth-full-name"
           type="text"
@@ -135,7 +137,7 @@ export function ProfileFormFields({
       </div>
 
       <div style={styles.formGroup}>
-        <label style={styles.label} htmlFor="auth-username">اسم المستخدم</label>
+        <label style={styles.label} htmlFor="auth-username">{t('onboarding.username')}</label>
         <div
           style={{
             ...styles.usernameRow,
@@ -179,10 +181,10 @@ export function ProfileFormFields({
 
       <div style={styles.formGroup}>
         <label id="auth-birth-date-label" style={styles.label}>
-          تاريخ الميلاد
+          {t('auth.birthDateLabel')}
         </label>
         <div
-          dir="rtl"
+          dir={languageDirection(language)}
           style={styles.birthDateGroup}
           role="group"
           aria-labelledby="auth-birth-date-label"
@@ -192,7 +194,7 @@ export function ProfileFormFields({
               htmlFor="auth-birth-day"
               style={styles.birthDateFloatingLabel}
             >
-              اليوم
+              {t('auth.birthDay')}
             </label>
             <select
               id="auth-birth-day"
@@ -204,7 +206,7 @@ export function ProfileFormFields({
               }
               style={styles.birthDateSelect}
               disabled={disabled}
-              aria-label="يوم الميلاد"
+              aria-label={t('auth.birthDayAriaLabel')}
             >
               <option value="" disabled>—</option>
               {Array.from({ length: 31 }, (_, index) => {
@@ -222,7 +224,7 @@ export function ProfileFormFields({
               htmlFor="auth-birth-month"
               style={styles.birthDateFloatingLabel}
             >
-              الشهر
+              {t('auth.birthMonth')}
             </label>
             <select
               id="auth-birth-month"
@@ -234,7 +236,7 @@ export function ProfileFormFields({
               }
               style={styles.birthDateSelect}
               disabled={disabled}
-              aria-label="شهر الميلاد"
+              aria-label={t('auth.birthMonthAriaLabel')}
             >
               <option value="" disabled>—</option>
               {Array.from({ length: 12 }, (_, index) => {
@@ -252,7 +254,7 @@ export function ProfileFormFields({
               htmlFor="auth-birth-year"
               style={styles.birthDateFloatingLabel}
             >
-              السنة
+              {t('auth.birthYear')}
             </label>
             <select
               id="auth-birth-year"
@@ -264,7 +266,7 @@ export function ProfileFormFields({
               }
               style={styles.birthDateSelect}
               disabled={disabled}
-              aria-label="سنة الميلاد"
+              aria-label={t('auth.birthYearAriaLabel')}
             >
               <option value="" disabled>—</option>
               {birthYears.map(year => (
@@ -282,7 +284,7 @@ export function ProfileFormFields({
           style={styles.label}
           htmlFor="auth-gender"
         >
-          الجنس
+          {t('auth.genderLabel')}
         </label>
         <div style={styles.genderSelectWrap}>
           <select
@@ -300,11 +302,11 @@ export function ProfileFormFields({
             }}
             style={styles.genderSelect}
             disabled={disabled}
-            aria-label="اختر الجنس"
+            aria-label={t('auth.genderAriaLabel')}
           >
-            <option value="">اختر الجنس...</option>
-            <option value="male">ذكر</option>
-            <option value="female">أنثى</option>
+            <option value="">{t('auth.genderPlaceholder')}</option>
+            <option value="male">{t('auth.genderMale')}</option>
+            <option value="female">{t('auth.genderFemale')}</option>
           </select>
         </div>
       </div>
@@ -320,10 +322,10 @@ export function ProfileFormFields({
             disabled={disabled}
           />
           <span style={styles.consentText}>
-            أوافق على{' '}
-            <a href={TERMS_PATH} target="_blank" rel="noreferrer" style={styles.consentLink}>الشروط والأحكام</a>
-            {' '}و{' '}
-            <a href={PRIVACY_PATH} target="_blank" rel="noreferrer" style={styles.consentLink}>سياسة الخصوصية</a>.
+            {t('auth.termsAgreePrefix')}{' '}
+            <a href={TERMS_PATH} target="_blank" rel="noreferrer" style={styles.consentLink}>{t('auth.termsLink')}</a>
+            {' '}{t('auth.termsAgreeAnd')}{' '}
+            <a href={PRIVACY_PATH} target="_blank" rel="noreferrer" style={styles.consentLink}>{t('auth.privacyLink')}</a>.
           </span>
         </label>
       </div>

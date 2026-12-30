@@ -12,6 +12,7 @@ import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
 import { getPostDestination } from '@/lib/types';
 import { AdminBroadcastBanner } from '@/modules/admin-broadcast';
+import { useTranslation } from '@/i18n';
 
 const savedFeedScrollPositions = new Map<string, number>();
 const feedScrollResetVersions = new Map<string, number>();
@@ -73,6 +74,7 @@ export default function FeedPage({
   userId,
   onOpenComments,
 }: FeedPageProps) {
+  const { t } = useTranslation();
   const { posts, loading, refresh, error } = usePosts('feed', undefined, userId);
   // التحديث اليدوي الصريح (زر التحديث أو السحب للتحديث أو الضغط المزدوج) يمرّ
   // عبر requestContentRefresh، فيُطلق aani:content-refresh الصريح ويطبّق الدفعة
@@ -243,10 +245,10 @@ export default function FeedPage({
 
       {!loading && error && (
         <div role="alert" data-video-test-visible="true" className="empty-state card border border-rose-500/30 rounded-2xl bg-zinc-900/70 p-6 text-center">
-          <h2 className="text-white font-bold text-base mb-2">تعذر تحميل المنشورات</h2>
+          <h2 className="text-white font-bold text-base mb-2">{t('feed.loadFailed')}</h2>
           <p className="text-zinc-400 text-xs mb-4">{error}</p>
           <button type="button" onClick={() => refreshFeed()} className="rounded-full bg-pink-600 px-4 py-2 text-xs font-semibold text-white">
-            إعادة المحاولة
+            {t('common.retry')}
           </button>
         </div>
       )}

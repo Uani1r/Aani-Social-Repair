@@ -85,7 +85,7 @@ test('خدمة اللوحة تستدعي RPCs خادمية وروابط موقّ
 });
 
 test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mailto وبزر واحد', () => {
-  assert.ok(PROFILE_SOURCE.includes('وصف المشكلة'));
+  assert.ok(PROFILE_SOURCE.includes("t('profile.problemDescriptionLabel')"));
   assert.ok(PROFILE_SOURCE.includes('submitProblemReport'));
   assert.ok(PROFILE_SOURCE.includes("supabase.rpc('aani_problem_report_submit'"));
   assert.ok(PROFILE_SOURCE.includes(".from('problem-reports')"));
@@ -96,7 +96,7 @@ test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mai
     PROFILE_SOURCE.indexOf("settingsScreen === 'report'"),
     PROFILE_SOURCE.indexOf("settingsScreen === 'faq'"),
   );
-  assert.equal((form.match(/'إرسال'/g) ?? []).length, 1, 'زر إرسال واحد فقط');
+  assert.equal((form.match(/t\('common\.send'\)/g) ?? []).length, 1, 'زر إرسال واحد فقط');
   const textarea = form.indexOf('support-report-description');
   const image = form.indexOf('support-report-image');
   assert.ok(textarea >= 0 && image > textarea, 'اختيار الصورة يجب أن يكون أسفل الوصف');
@@ -107,7 +107,7 @@ test('نموذج الإبلاغ يرسل من داخل التطبيق بلا mai
   assert.ok(PROFILE_SOURCE.includes("'image/webp'"));
   assert.ok(PROFILE_SOURCE.includes('supportReportBusy'));
   assert.ok(PROFILE_SOURCE.includes('supportReportSent'));
-  assert.ok(PROFILE_SOURCE.includes('أُرسل البلاغ'));
+  assert.ok(PROFILE_SOURCE.includes("t('profile.reportSentNewStatus')"));
 });
 
 test('الترحيل: جدول مستقل، RLS، صلاحية جديدة، ورفض غير المصرح', () => {

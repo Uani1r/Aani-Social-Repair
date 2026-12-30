@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { FileText, LoaderCircle, MapPin, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@/i18n';
 import { storageBucket, supabase, supabaseConfigured, supabaseUrl } from '@/lib/supabase';
 import { uploadMedia } from '@/lib/storyUpload';
 
@@ -82,6 +83,7 @@ export default function MessageAttachmentSheet({
   onClose,
   onSent,
 }: MessageAttachmentSheetProps) {
+  const { t } = useTranslation();
   const documentInputRef = useRef<HTMLInputElement>(null);
   const locationModalRef = useRef<HTMLElement>(null);
   const dragStartYRef = useRef<number | null>(null);
@@ -146,7 +148,7 @@ export default function MessageAttachmentSheet({
     event.currentTarget.value = '';
     if (!file) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('errors.supabaseNotConfigured'));
       return;
     }
 
@@ -169,10 +171,10 @@ export default function MessageAttachmentSheet({
       });
       if (error) throw error;
       await onSent();
-      toast.success('تم إرسال المستند');
+      toast.success(t('messages.documentSent'));
     } catch (error) {
       console.error('[messages] تعذر إرسال المستند:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر إرسال المستند. تحقق من الاتصال وحاول مرة أخرى.');
+      toast.error(error instanceof Error ? error.message : t('messages.documentSendFailed'));
     } finally {
       setSending(false);
     }
@@ -180,7 +182,7 @@ export default function MessageAttachmentSheet({
 
   const sendLocation = async () => {
     if (!coordinates || sending || !supabaseConfigured) {
-      if (!supabaseConfigured) toast.error('قاعدة البيانات غير مهيأة.');
+      if (!supabaseConfigured) toast.error(t('errors.supabaseNotConfigured'));
       return;
     }
     setSending(true);
@@ -201,10 +203,10 @@ export default function MessageAttachmentSheet({
       setLocationNote('');
       onClose();
       await onSent();
-      toast.success('تم إرسال الموقع');
+      toast.success(t('messages.locationSent'));
     } catch (error) {
       console.error('[messages] تعذر إرسال الموقع:', error);
-      toast.error('تعذر إرسال الموقع. تحقق من الاتصال وحاول مرة أخرى.');
+      toast.error(t('messages.locationSendFailed'));
     } finally {
       setSending(false);
     }
@@ -227,7 +229,7 @@ export default function MessageAttachmentSheet({
         type="file"
         accept=".pdf,.doc,.docx,.txt,.rtf,.odt,.xls,.xlsx,.ppt,.pptx,.csv,.zip,.pages,.numbers,.key,text/*,application/*"
         onChange={event => { void sendDocument(event); }}
-        aria-label="اختيار مستند لإرساله"
+        aria-label={t('messages.chooseDocumentAria')}
       />
       <div
         className={`aani-attachment-backdrop${open && !locationOpen ? ' is-open' : ''}`}
@@ -238,7 +240,7 @@ export default function MessageAttachmentSheet({
           className={`aani-attachment-sheet${open && !locationOpen ? ' is-open' : ''}`}
           role="dialog"
           aria-modal={open && !locationOpen}
-          aria-label="المرفقات"
+          aria-label={t('messages.attachmentsAria')}
           dir="rtl"
           onClick={event => event.stopPropagation()}
         >
@@ -257,7 +259,7 @@ export default function MessageAttachmentSheet({
           >
             <span className="aani-attachment-handle" aria-hidden="true" />
           </div>
-          <button type="button" className="aani-attachment-close" aria-label="إغلاق المرفقات" onClick={onClose}>
+          <button type="button" className="aani-attachment-close" aria-label={t('messages.closeAttachmentsAria')} onClick={onClose}>
             <X size={16} />
           </button>
           <div className="aani-attachment-options">
@@ -267,29 +269,29 @@ export default function MessageAttachmentSheet({
               setLocationNote('');
             }}>
               <span className="aani-attachment-option-icon"><MapPin size={24} strokeWidth={1.8} /></span>
-              <span>الموقع</span>
+              <span>{t('messages.locationOption')}</span>
             </button>
             <button type="button" className="aani-attachment-option" disabled={sending} onClick={() => documentInputRef.current?.click()}>
               <span className="aani-attachment-option-icon"><FileText size={24} strokeWidth={1.8} /></span>
-              <span>مستند</span>
+              <span>{t('messages.documentOption')}</span>
             </button>
           </div>
         </section>
       </div>
 
       {locationOpen && (
-        <section ref={locationModalRef} className="aani-location-modal" role="dialog" aria-modal="true" aria-label="إرسال الموقع" dir="rtl">
+        <section ref={locationModalRef} className="aani-location-modal" role="dialog" aria-modal="true" aria-label={t('messages.sendLocationAria')} dir="rtl">
           <header className="aani-location-header">
-            <button type="button" aria-label="العودة إلى المرفقات" onClick={() => setLocationOpen(false)}><X size={21} /></button>
-            <h2>إرسال الموقع</h2>
+            <button type="button" aria-label={t('messages.backToAttachmentsAria')} onClick={() => setLocationOpen(false)}><X size={21} /></button>
+            <h2>{t('messages.sendLocationTitle')}</h2>
             <span aria-hidden="true" />
           </header>
           <div className="aani-location-map">
             {coordinates ? (
-              <iframe title="خريطة موقعك الحالي" src={mapUrl} loading="lazy" referrerPolicy="no-referrer" />
+              <iframe title={t('messages.currentLocationMapAlt')} src={mapUrl} loading="lazy" referrerPolicy="no-referrer" />
             ) : (
               <div className="aani-location-map-status" role="status">
-                {locationStatus === 'loading' ? <><LoaderCircle className="is-spinning" size={27} /><span>جارٍ تحديد موقعك الحالي…</span></> : <><MapPin size={27} /><span>تعذر تحديد موقعك. تحقق من إذن الموقع ثم اضغط إعادة المحاولة.</span></>}
+                {locationStatus === 'loading' ? <><LoaderCircle className="is-spinning" size={27} /><span>{t('messages.locatingCurrentLocation')}</span></> : <><MapPin size={27} /><span>{t('messages.locationPermissionFailed')}</span></>}
               </div>
             )}
           </div>
@@ -306,16 +308,16 @@ export default function MessageAttachmentSheet({
                   setCoordinates({ latitude: position.coords.latitude, longitude: position.coords.longitude });
                   setLocationStatus('ready');
                 }, () => setLocationStatus('error'), { enableHighAccuracy: true, timeout: 20_000, maximumAge: 60_000 });
-              }}>إعادة المحاولة</button>
+              }}>{t('common.retry')}</button>
             )}
-            <label htmlFor="aani-location-note">توضيح / ملاحظة (اختياري)</label>
-            <textarea id="aani-location-note" value={locationNote} maxLength={1000} onChange={event => setLocationNote(event.target.value)} placeholder="أضف ملاحظة للموقع…" rows={2} />
+            <label htmlFor="aani-location-note">{t('messages.locationNoteLabel')}</label>
+            <textarea id="aani-location-note" value={locationNote} maxLength={1000} onChange={event => setLocationNote(event.target.value)} placeholder={t('messages.locationNotePlaceholder')} rows={2} />
             {coordinates && (
-              <a className="aani-location-map-link" href={mapLink} target="_blank" rel="noreferrer">عرض الخريطة عبر OpenStreetMap</a>
+              <a className="aani-location-map-link" href={mapLink} target="_blank" rel="noreferrer">{t('messages.viewMapOnOpenStreetMap')}</a>
             )}
             <button type="button" className="aani-location-send" onClick={() => { void sendLocation(); }} disabled={!coordinates || sending}>
               {sending ? <LoaderCircle className="is-spinning" size={20} /> : <Send size={20} />}
-              <span>إرسال الموقع</span>
+              <span>{t('messages.sendLocationTitle')}</span>
             </button>
           </div>
         </section>

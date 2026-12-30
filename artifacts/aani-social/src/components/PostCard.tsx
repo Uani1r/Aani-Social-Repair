@@ -5,6 +5,7 @@ import { usePostInteractions } from '../lib/interactions';
 import { displayName, getPostCoverUrl, type Post } from '../lib/types';
 import PostHeaderIdentity from './PostHeaderIdentity';
 import RepostIcon from './RepostIcon';
+import { useTranslation } from '@/i18n';
 import PostMetadataChips from './PostMetadataChips';
 import PostAudioBadge from './PostAudioBadge';
 import ExpandablePostText from './ExpandablePostText';
@@ -28,6 +29,7 @@ export default function PostCard({
   onOpenComments,
 }: PostCardProps) {
   const [showLikesSheet, setShowLikesSheet] = React.useState(false);
+  const { t } = useTranslation();
 
   // 1. حماية من انهيار الشاشة إذا كانت بيانات المنشور فارغة
   if (!post || !post.id) {
@@ -115,7 +117,7 @@ export default function PostCard({
               ) : (
                 <PostImagePreview
                   src={url}
-                  alt={`صورة المنشور ${index + 1}`}
+                  alt={t('posts.postImageAlt', { index: index + 1 })}
                   className="block h-full w-full object-cover"
                 />
               )}
@@ -127,7 +129,7 @@ export default function PostCard({
       {/* شريط الصوت الموحد بعد الوسيط مباشرة */}
       <PostAudioBadge
         soundId={post.sound_id || null}
-        title={post.audio_title || (post.sound_id ? `الصوت الأصلي - ${displayName(post.author) || 'المستخدم'}` : '')}
+        title={post.audio_title || (post.sound_id ? t('posts.originalSoundBy', { name: displayName(post.author) || t('posts.userFallback') }) : '')}
         creatorName={displayName(post.author)}
         sourceVideoUrl={post.audio_url || null}
         previewUrl={post.sound?.preview_url || null}
@@ -150,7 +152,7 @@ export default function PostCard({
               onClick={toggleLike}
               disabled={pending}
               aria-pressed={liked}
-              aria-label={liked ? 'إلغاء الإعجاب' : 'إعجاب'}
+              aria-label={liked ? t('posts.unlike') : t('posts.like')}
               className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-inherit disabled:opacity-50"
             >
               <Heart
@@ -166,7 +168,7 @@ export default function PostCard({
                 type="button"
                 onClick={() => setShowLikesSheet(true)}
                 className="border-0 bg-transparent p-0 text-[11px] text-inherit"
-                aria-label="عرض قائمة الإعجابات"
+                aria-label={t('posts.viewLikesList')}
               >
                 {likes}
               </button>

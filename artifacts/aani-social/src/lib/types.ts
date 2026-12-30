@@ -40,7 +40,7 @@ export type Profile = {
   is_nearby_visible?: boolean | null;
   notification_settings?: ProfileNotificationSettings | null;
   appearance_preference?: 'dark' | 'light' | 'system' | null;
-  language_preference?: 'ar' | 'en' | null;
+  language_preference?: 'ar' | 'ckb' | 'en' | null;
   hd_uploads?: boolean | null;
   data_saver?: boolean | null;
   font_preference?: 'alexandria' | 'ibm-plex-sans-arabic' | 'tajawal' | 'cairo' | 'noto-sans-arabic' | null;

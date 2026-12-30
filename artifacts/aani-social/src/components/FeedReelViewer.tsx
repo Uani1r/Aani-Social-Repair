@@ -4,6 +4,7 @@ import ReelSlide from '@/components/ReelSlide';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
 import type { Post } from '@/lib/types';
+import { useTranslation } from '@/i18n';
 
 type FeedReelViewerProps = {
   posts: Post[];
@@ -32,6 +33,7 @@ const DISMISS_TRANSITION_MS = 230;
 const DISMISS_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 export default function FeedReelViewer({ posts, initialIndex, initialPostId, initialPlaybackTime, currentUserId, onOpenComments, onRefresh, onClose, onPlaybackTimeChange }: FeedReelViewerProps) {
+  const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const matchingInitialIndex = posts.findIndex(post => post.id === initialPostId);
   const initialIndexRef = useRef(matchingInitialIndex >= 0 ? matchingInitialIndex : initialIndex);
@@ -198,7 +200,7 @@ export default function FeedReelViewer({ posts, initialIndex, initialPostId, ini
       className="reels-container feed-reel-viewer"
       role="dialog"
       aria-modal="true"
-      aria-label="استعراض فيديوهات التغذية"
+      aria-label={t('ui.feedViewerAria')}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={event => settleSwipe(event, true)}

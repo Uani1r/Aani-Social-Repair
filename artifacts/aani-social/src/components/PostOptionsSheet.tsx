@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useEffect, useState } from 'react';
 import { hasPermissionServer } from '@/features/admin-panel/services/rpc';
+import { useTranslation } from '@/i18n';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import {
   EyeOff, Flag, LockKeyhole, MoreVertical, Pencil, Star, ThumbsUp, Trash2,
@@ -35,6 +36,7 @@ export default function PostOptionsSheet({
   triggerClassName = '',
   reelOverlay = false,
 }: PostOptionsSheetProps) {
+  const { t } = useTranslation();
   const { dragOffset, dragging, ...dismissHandlers } = useBottomSheetDismiss(open, () => onOpenChange(false));
   const [canModeratePosts, setCanModeratePosts] = useState(false);
 
@@ -75,7 +77,7 @@ export default function PostOptionsSheet({
             if (reelOverlay) onOpenChange(true);
           }}
           className={`shrink-0 rounded-full p-1 text-zinc-500 transition hover:text-white ${triggerClassName}`}
-          aria-label="خيارات المنشور"
+          aria-label={t('postOptions.optionsAria')}
         >
           <MoreVertical size={18} />
         </button>
@@ -95,7 +97,7 @@ export default function PostOptionsSheet({
           aria-describedby={undefined}
           {...dismissHandlers}
         >
-          <DialogPrimitive.Title className="sr-only">خيارات المنشور</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="sr-only">{t('postOptions.optionsAria')}</DialogPrimitive.Title>
           <div className="flex w-full justify-center py-2" aria-hidden="true">
             <span className="h-1 w-10 rounded-full bg-zinc-600" />
           </div>
@@ -112,7 +114,7 @@ export default function PostOptionsSheet({
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#38383a] text-zinc-100">
                     <Pencil size={19} />
                   </span>
-                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">تعديل المنشور</span>
+                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">{t('postOptions.editPost')}</span>
                 </button>
 
                 <button
@@ -124,7 +126,7 @@ export default function PostOptionsSheet({
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#38383a] text-zinc-100">
                     <LockKeyhole size={19} />
                   </span>
-                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">تعديل الخصوصية</span>
+                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">{t('postOptions.editPrivacy')}</span>
                 </button>
 
                 <button
@@ -138,10 +140,10 @@ export default function PostOptionsSheet({
                     <Star size={22} fill="white" className="text-white" />
                   </span>
                   <span dir="rtl" className="min-w-0 flex-1 text-right">
-                    <span className="block whitespace-nowrap text-sm font-bold text-white">تعزيز المنشور</span>
-                    <span className="mt-1 block truncate whitespace-nowrap text-xs leading-5 text-white/85">اجعل إبداعك يتصدر واجهة الجميع الآن</span>
+                    <span className="block whitespace-nowrap text-sm font-bold text-white">{t('postOptions.promotePost')}</span>
+                    <span className="mt-1 block truncate whitespace-nowrap text-xs leading-5 text-white/85">{t('postOptions.promoteDescription')}</span>
                   </span>
-                  <span dir="rtl" className="shrink-0 whitespace-nowrap rounded-full bg-white/20 px-2 py-1 text-[10px] font-bold text-white">ترويج</span>
+                  <span dir="rtl" className="shrink-0 whitespace-nowrap rounded-full bg-white/20 px-2 py-1 text-[10px] font-bold text-white">{t('postOptions.promoteBadge')}</span>
                 </button>
 
                 <div className="border-t border-white/10 pt-2">
@@ -155,7 +157,7 @@ export default function PostOptionsSheet({
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[rgba(255,69,58,0.18)]">
                       <Trash2 size={19} />
                     </span>
-                    <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold">حذف المنشور</span>
+                    <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold">{t('postOptions.deletePost')}</span>
                   </button>
                 </div>
               </>
@@ -170,7 +172,7 @@ export default function PostOptionsSheet({
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#38383a] text-red-400">
                     <Flag size={18} />
                   </span>
-                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-red-400">إبلاغ عن المنشور</span>
+                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-red-400">{t('postOptions.reportPost')}</span>
                 </button>
                 <button
                   type="button"
@@ -181,7 +183,7 @@ export default function PostOptionsSheet({
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#38383a] text-zinc-100">
                     <ThumbsUp size={18} />
                   </span>
-                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">{feedback === 'interested' ? 'إلغاء مهتم' : 'مهتم'}</span>
+                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">{feedback === 'interested' ? t('postOptions.interestedOff') : t('postOptions.interested')}</span>
                 </button>
                 <button
                   type="button"
@@ -192,7 +194,7 @@ export default function PostOptionsSheet({
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#38383a] text-zinc-100">
                     <EyeOff size={18} />
                   </span>
-                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">{feedback === 'not_interested' ? 'إلغاء غير مهتم' : 'غير مهتم'}</span>
+                  <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-semibold text-white">{feedback === 'not_interested' ? t('postOptions.notInterestedOff') : t('postOptions.notInterested')}</span>
                 </button>
                 {canModeratePosts && !isOwner && (
                   <button
@@ -205,7 +207,7 @@ export default function PostOptionsSheet({
                       <Trash2 size={19} />
                     </span>
                     <span dir="rtl" className="flex-1 whitespace-nowrap text-right text-sm font-bold text-black">
-                      حذف*
+                      {t('postOptions.deleteModeration')}
                     </span>
                   </button>
                 )}

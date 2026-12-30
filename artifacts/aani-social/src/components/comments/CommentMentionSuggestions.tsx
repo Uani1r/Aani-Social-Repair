@@ -4,6 +4,7 @@ import UserIdentity from '../UserIdentity';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import type { MentionCandidate } from './types';
 import { displayName } from '../../lib/types';
+import { useTranslation } from '@/i18n';
 
 interface CommentMentionSuggestionsProps {
   suggestions: MentionCandidate[];
@@ -16,13 +17,14 @@ const CommentMentionSuggestions: React.FC<CommentMentionSuggestionsProps> = ({
   selectedIndex,
   onSelect,
 }) => {
+  const { t } = useTranslation();
   if (suggestions.length === 0) return null;
 
   return (
     <div
       className="absolute bottom-full right-0 z-30 mb-3 max-h-64 w-64 max-w-[82vw] overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-900 p-1 shadow-xl"
       role="listbox"
-      aria-label="اقتراحات المنشن"
+      aria-label={t('ui.mentionSuggestionsAria')}
     >
       {suggestions.map((person, index) => (
         <button

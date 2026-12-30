@@ -13,7 +13,10 @@ type GoldCoinProps = {
   className?: string;
 };
 
+import { useTranslation } from '@/i18n';
+
 export default function GoldCoin({ size = 16, className = '' }: GoldCoinProps) {
+  const { t } = useTranslation();
   return (
     <svg
       width={size}
@@ -21,7 +24,7 @@ export default function GoldCoin({ size = 16, className = '' }: GoldCoinProps) {
       viewBox="0 0 24 24"
       className={`inline-block shrink-0 align-middle ${className}`.trim()}
       role="img"
-      aria-label="عملة ذهبية"
+      aria-label={t('ui.goldCoinAria')}
       data-testid="gold-coin"
       data-font-scale="off"
       focusable="false"

@@ -7,6 +7,7 @@ import { hydratePostInteractions } from '@/hooks/usePosts';
 import { decoratePost, useInteractionsVersion } from '@/lib/interactions';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { normalizePostMetadata, type Post } from '@/lib/types';
+import { useTranslation } from '@/i18n';
 
 /**
  * أعمدة posts التي يقرأها هذا الصفحة. القائمة الطويلة تتجاوز حدود محلّل
@@ -32,6 +33,7 @@ type PostDetailRow = {
 };
 
 export default function PostDetailPage({ postId, currentUserId, onOpenComments }: { postId: string; currentUserId: string; onOpenComments: (postId: string, commentId?: string) => void }) {
+  const { t } = useTranslation();
   const [location] = useLocation();
   const [post, setPost] = useState<Post | null>(null);
   const [loading, setLoading] = useState(true);
@@ -121,7 +123,7 @@ export default function PostDetailPage({ postId, currentUserId, onOpenComments }
   return (
     <section className="new-view mx-auto w-full max-w-lg">
       {loading && <FeedSkeleton count={1} />}
-      {!loading && !post && <p className="py-8 text-center text-sm text-zinc-400">هذا المنشور غير متاح.</p>}
+      {!loading && !post && <p className="py-8 text-center text-sm text-zinc-400">{t('ui.postUnavailable')}</p>}
       {visiblePost && <FeedPostCard post={visiblePost} currentUserId={currentUserId} onRefresh={() => void refresh()} onOpenComments={onOpenComments} />}
     </section>
   );

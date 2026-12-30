@@ -3,6 +3,7 @@ import { Link } from 'wouter';
 import { MoreHorizontal, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
+import { useTranslation } from '@/i18n';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -41,6 +42,7 @@ export default function PostHeaderIdentity({
   trailingClassName,
 }: PostHeaderIdentityProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
+  const { t } = useTranslation();
   const mentions = post.type !== 'text' ? getPostMentions(post) : [];
   const primary = mentions[0] || null;
   const hasMore = mentions.length > 1;
@@ -48,12 +50,12 @@ export default function PostHeaderIdentity({
   const publisherName = displayName(post.author);
   const primaryName = primary ? taggedMentionDisplayName(primary) : '';
   // نص الاسم الخام لاتجاه السطر وقياس الحجم: اسم الناشر واسم المشار إليه معاً.
-  const nameText = primaryName ? `${publisherName} و ${primaryName}` : publisherName;
+  const nameText = primaryName ? `${publisherName} ${t('posts.mentionAnd')} ${primaryName}` : publisherName;
 
   const moreButton = (size: number) => (
     <button
       type="button"
-      aria-label="عرض جميع الأشخاص المشار إليهم"
+      aria-label={t('posts.viewAllTaggedAria')}
       onClick={() => setSheetOpen(true)}
       className={moreTriggerClass}
     >
@@ -68,7 +70,7 @@ export default function PostHeaderIdentity({
       </Link>
       {primary?.profileId && (
         <>
-          <span className="mx-1 font-normal">و</span>
+          <span className="mx-1 font-normal">{t('posts.mentionAnd')}</span>
           <Link href={`/profile/${encodeURIComponent(primary.profileId)}`} className={taggedNameLinkClass}>
             {taggedMentionDisplayName(primary)}
           </Link>
@@ -108,6 +110,7 @@ type TaggedUsersSheetProps = {
 };
 
 function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
+  const { t } = useTranslation();
   const [profiles, setProfiles] = useState<Map<string, Profile>>(new Map());
 
   // اجلب بيانات الملفات الحقيقية (الصورة والاسم الكامل) للمشار إليهم
@@ -138,17 +141,17 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="الأشخاص المشار إليهم في المنشور"
+        aria-label={t('posts.taggedPeopleAria')}
         dir="rtl"
         onClick={event => event.stopPropagation()}
         className="fixed inset-x-0 bottom-0 z-[96] max-h-[70dvh] overflow-y-auto rounded-t-[24px] border border-white/10 bg-[#18181b] px-5 pt-3 text-white shadow-[0_-12px_50px_rgba(0,0,0,0.45)]"
         style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
       >
         <div className="mb-3 flex items-center justify-between">
-          <span className="text-sm font-bold">الأشخاص المشار إليهم</span>
+          <span className="text-sm font-bold">{t('posts.taggedPeopleTitle')}</span>
           <button
             type="button"
-            aria-label="إغلاق"
+            aria-label={t('common.close')}
             onClick={onClose}
             className="rounded-full p-1 text-white/70 transition hover:bg-white/10 hover:text-white"
           >

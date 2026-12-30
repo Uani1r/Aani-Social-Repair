@@ -27,6 +27,14 @@ type Control = {
 const control = (window as unknown as { __aaniTestAuthControl?: Control }).__aaniTestAuthControl;
 const coldOfflineGate = typeof window !== 'undefined'
   && (window as unknown as { __aaniColdOfflineGate?: unknown }).__aaniColdOfflineGate === true;
+/*
+ * الشريط مثبّت فوق التطبيق في الزاوية العليا ليكون متاحاً أثناء شاشة الترحيب،
+ * فهو يعلو أي زر في الزاوية نفسها (مثل زر إغلاق الإعدادات). الاختبار الذي لا
+ * يبدّل الجلسة ولا يحتاج الشريط يطلبه مخفياً فلا تعترض أدوات الاختبار نقره:
+ * السلوك الافتراضي للتطبيق والاختبارات الأخرى كما هو.
+ */
+const sessionControlsHidden = typeof window !== 'undefined'
+  && (window as unknown as { __aaniHideSessionControls?: unknown }).__aaniHideSessionControls === true;
 
 /**
  * في اختبار التشغيل البارد فقط: تُحمَّل الوحدات كاملة قبل تركيب App، ثم يفتح
@@ -66,7 +74,7 @@ createRoot(document.getElementById('root')!).render(
     <ThemeProvider attribute="class" defaultTheme="dark" forcedTheme="dark" storageKey="aani-theme">
       <ColdOfflineGate>
         <App />
-        <SessionControls />
+        {sessionControlsHidden ? null : <SessionControls />}
       </ColdOfflineGate>
     </ThemeProvider>
   </ErrorBoundary>,

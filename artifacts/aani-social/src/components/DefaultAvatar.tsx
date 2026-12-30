@@ -11,7 +11,10 @@ type DefaultAvatarProps = {
  * كل نسخة تمتلك معرفات clipPath مستقلة (useId) لتجنب تعارض المعرفات
  * عند ظهور عشرات النسخ في صفحة واحدة.
  */
+import { useTranslation } from '@/i18n';
+
 export function StandardUserAvatar({ className = '' }: { className?: string }) {
+  const { t } = useTranslation();
   const instanceId = useId().replace(/:/g, '');
   const outerClipId = `${instanceId}-da-outer-clip`;
   const headClipId = `${instanceId}-da-head-clip`;
@@ -22,7 +25,7 @@ export function StandardUserAvatar({ className = '' }: { className?: string }) {
       viewBox="0 0 100 100"
       xmlns="http://www.w3.org/2000/svg"
       role="img"
-      aria-label="الصورة الافتراضية للملف الشخصي"
+      aria-label={t('ui.defaultAvatarAria')}
       className={className}
       preserveAspectRatio="xMidYMid meet"
     >

@@ -22,6 +22,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 
 import AaniWordmark from '@/components/AaniWordmark';
 import { AANI_WELCOME_TIMELINE } from '@/components/branding/aaniWelcomeTimeline';
+import { useTranslation } from '@/i18n';
 
 /** نهاية رسم i (النقطة) من تسلسل الترحيب نفسه — مصدر واحد للأزمنة. */
 const DRAW_MS = AANI_WELCOME_TIMELINE.iDot.start + AANI_WELCOME_TIMELINE.iDot.duration;
@@ -98,6 +99,7 @@ export default function AaniRefreshIndicator({
   belowHeader,
   anchor: anchorMode = 'header',
 }: AaniRefreshIndicatorProps) {
+  const { t } = useTranslation();
   // إعادة تركيب AaniWordmark (key) تعيد تشغيل رسم الشعار تلقائياً بالتسلسل نفسه.
   const [cycle, setCycle] = useState(0);
   const [placement, setPlacement] = useState<IndicatorPlacement | null>(null);
@@ -160,7 +162,7 @@ export default function AaniRefreshIndicator({
       data-aani-refresh-anchor={anchor}
       role="status"
       aria-live="polite"
-      aria-label="جارٍ تحديث المحتوى"
+      aria-label={t('ui.contentRefreshing')}
     >
       <AaniWordmark key={cycle} className="aani-refresh-wordmark" animation="welcome" decorative />
     </div>

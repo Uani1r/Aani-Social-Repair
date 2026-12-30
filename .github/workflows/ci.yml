@@ -528,12 +528,19 @@ jobs:
       # إشعار الرسالة والصفحة مفتوحة: يُبنى من حقول data نفسها، بوجهة داخلية
       # فقط، وبلا تكرار (نافذة دقيقة/20 بصمة + حجز ذرّي دائم)، ولا عرض بلا
       # إذن أو والصفحة مخفية، وفشل العرض يُعلن فشلاً لا نجاحاً ويحرّر الحجز.
-      # وبطاقة داخل التطبيق: تجميع بمعرّف الفاعل، وأفعال مطابقة لـPush، ومسح
-      # بطاقات الحساب السابق عند تبديل الحساب.
+      # وبطاقة داخل التطبيق أُزيلت نهائياً: لا عرض منبثق من Realtime، وتبقى
+      # أفعال Copy ووجهات Targets ومسارات Push.
       # ووجهات الإشعار داخل التطبيق: دالة نقية لكل الأنواع الـ18 (القصة
       # تُفتح قصةً لا منشوراً، والإشارة في القصة تُفتح قصة من أشار).
-      - name: Unit tests @workspace/aani-social (push foreground, dedupe, banner, copy and targets)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts ./src/lib/notificationDedupe.test.ts ./src/lib/notificationBanner.test.ts ./src/lib/notificationCopy.test.ts ./src/lib/notificationTargets.test.ts
+      - name: Unit tests @workspace/aani-social (push foreground, dedupe, copy and targets)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/pushForeground.test.ts ./src/lib/notificationDedupe.test.ts ./src/lib/notificationCopy.test.ts ./src/lib/notificationTargets.test.ts
+
+      # إضافة الكردية السورانية (ckb) وإزالة بطاقة الإشعار الداخلية:
+      # تطابق المفاتيح، لا قيم فارغة/مكررة، العربية افتراضية، ckb/en تضبطان
+      # lang وdir، الحفظ والاستعادة، عدم تأثر بقية التفضيلات، ولا مسار عرض
+      # للبطاقة الداخلية مع بقاء Realtime والعدادات.
+      - name: Unit tests @workspace/aani-social (i18n ar/ckb/en and notification banner removal)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/i18n/i18n.test.ts ./src/lib/notificationBannerRemoval.test.ts
 
       # تثبيت التطبيق: manifest مربوط من index.html، وبيانات Apple Web App،
       # وأيقونات موجودة فعلاً بمساراتها (لا مسار مخترع ولا حجم مزعوم).
@@ -1785,9 +1792,8 @@ jobs:
       - name: Run the profile show post views SQL tests
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_show_post_views.test.sql
 
-  # زوار الملف الشخصي (20280207000000) على PostgreSQL مؤقت: بيئة مصغّرة
-  # (auth + profiles + follows/follow_requests/user_blocks + بدائل الحظر والرؤية)،
-  # ثم ترحيلات RBAC وإدارة الصلاحيات الفعلية، ثم الترحيل مرتين (idempotency)،
+  # زوار الملف الشخصي: الترحيل 20280207000000 يُطبَّق فعلياً على PostgreSQL
+  # مؤقت مع ترحيلات RBAC التي يعتمد عليها، ثم يُعاد تطبيقه (idempotency)،
   # ثم الاختبار: RLS ومنع قراءة زوار الآخرين، منع الانتحال والزيارة الذاتية،
   # upsert بلا تكرار وتحديث آخر وقت، احترام الحظر في الاتجاهين، المنح والسحب عبر
   # نظام الصلاحيات القائم، وأن profile.visitors.read وحدها لا تفتح لوحة الإدارة.
@@ -2797,10 +2803,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium webkit
 
       # زوار الملف وروابط الملفات الشخصية: ظهور الزر فوق «تعديل الملف الشخصي»
-      # عند منح الصلاحية واختفاؤه دونها، الشاشة الكاملة (تاريخ محلي عربي وترتيب
-      # وتحميل بالصفحات بلا تكرار)، فتح الملف من الصورة/الاسم في التعليقات
-      # والردود والإعجابات، وزر المتابعة المستقل الذي لا يفتح الملف. يُشغَّل أولاً
-      # حتى لا يحجبه فشل مجموعة أخرى في المهمة نفسها.
+      # عند منح الصلاحية واختفاؤه دونها، الشاشة الكاملة، فتح الملف من الصورة/الاسم
+      # في التعليقات والردود والإعجابات، وزر المتابعة المستقل.
       - name: Run the profile visitors and social profile links browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/profile-visitors-and-social.spec.ts --project=chromium --project=webkit
@@ -4069,6 +4073,104 @@ jobs:
 
       - name: Lock-order concurrency for claim, REST, grant, rename and account deletion
         run: bash artifacts/aani-social/supabase/tests/username_lock_order_concurrency.sh
+
+  # قيد profiles.language_preference (20280206000100): يقبل ar وckb وen فقط،
+  # الافتراضي ar، وبقية التفضيلات لا تتغير. الترحيل يُكتشف ويُطبَّق مرتين
+  # (idempotency) على PostgreSQL مؤقت، ولا يمسّ الإنتاج.
+  language-preference-ckb-sql:
+    name: Language preference ckb SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_language_ckb_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_language_ckb_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Build the temporary profiles preference schema
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/profiles_language_preference_schema.sql
+
+      - name: Apply the language preference ckb migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000100_profiles_language_preference_ckb.sql
+
+      - name: Re-apply the language preference ckb migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000100_profiles_language_preference_ckb.sql
+
+      - name: Assert ar/ckb/en, default ar and unchanged other preferences
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/profiles_language_preference_ckb.test.sql
+
+  # اختبار المتصفح للغة (Chromium): العربية افتراضية، اختيار کوردی فوري RTL
+  # ويبقى بعد إعادة التحميل، الإنجليزية LTR، والنصوص الطويلة بلا خروج.
+  i18n-language-browser:
+    name: i18n language browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run the i18n browser tests (harness page and the real app)
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/i18n-ckb.spec.ts tests/browser/i18n-ckb-app.spec.ts --project=chromium
 
   # لوحة الإدارة: يطبّق الترحيلات الثلاثة (RBAC + actions + توحيد RBAC) على
   # PostgreSQL اختباري معزول، ثم يشغّل اختبار SQL/RLS للوحة الإدارة ويختبر

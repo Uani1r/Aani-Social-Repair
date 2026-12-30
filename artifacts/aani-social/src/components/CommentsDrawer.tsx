@@ -31,6 +31,7 @@ import {
 import { supabase, supabaseConfigured, storageBucket } from '../lib/supabase';
 import { loadBlockedUserIds, notifyBlockChanged } from '../lib/blockState';
 import { cleanUsername, displayName } from '../lib/types';
+import { t as translate, useTranslation } from '@/i18n';
 import { extractMentions, findActiveMention, type MentionQuery } from '../lib/mentions';
 import { useBottomSheetDismiss } from '../hooks/useBottomSheetDismiss';
 import { useOverlayBack } from '../hooks/useOverlayBack';
@@ -94,16 +95,16 @@ const getErrorDetails = (error: unknown): SupabaseErrorDetails => {
   }
 
   return {
-    message: typeof error === 'string' ? error : 'حدث خطأ غير معروف',
+    message: typeof error === 'string' ? error : translate('comments.unknownError'),
   };
 };
 
 const formatCommentsTitle = (count: number): string => {
-  if (count === 0) return 'التعليقات';
-  if (count === 1) return 'تعليق واحد';
-  if (count === 2) return 'تعليقان';
-  if (count <= 10) return `${count} تعليقات`;
-  return `${count} تعليقاً`;
+  if (count === 0) return translate('comments.title');
+  if (count === 1) return translate('comments.oneComment');
+  if (count === 2) return translate('comments.twoComments');
+  if (count <= 10) return translate('comments.commentsCountMany', { count });
+  return translate('comments.commentsCountFew', { count });
 };
 
 const buildSavedComment = (
@@ -175,6 +176,8 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   initialCommentsCount = 0,
   initialCommentId,
 }) => {
+  const { t, language } = useTranslation();
+  const direction = language === 'en' ? 'ltr' : 'rtl';
   // زر الرجوع (الهاتف/المتصفح) يغلق نافذة التعليقات دون مغادرة الصفحة
   useOverlayBack(isOpen, onClose);
   const [, navigateTo] = useLocation();
@@ -292,7 +295,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       syncCommentCount(postId, currentUserId, countComments(data));
     } catch (error: unknown) {
       console.error('Error fetching comments:', getErrorDetails(error));
-      setCommentsError('تعذر تحميل التعليقات من قاعدة البيانات');
+      setCommentsError(t('comments.loadFailed'));
     } finally {
       setLoading(false);
     }
@@ -552,7 +555,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         // إخفاء خطأ CHANNEL_ERROR: إعادة الاشتراك تتم تلقائياً وبصمت عبر
         // realtimeReconnect عند العودة للتطبيق أو عودة الشبكة.
         if (error || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.warn(`[comments] Realtime channel ${status} — ستتم إعادة الاشتراك تلقائياً.`);
+          console.warn(`[comments] Realtime channel ${status} — will resubscribe automatically.`);
         }
       });
 
@@ -815,22 +818,22 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
     if (!nextContent && !selectedImage) return;
 
     if (!postId?.trim()) {
-      toast.error('تعذر تحديد المنشور الذي تريد التعليق عليه');
+      toast.error(t('comments.postMissing'));
       return;
     }
 
     if (!currentUserId?.trim()) {
-      toast.error('تعذر تحديد حسابك. سجّل الدخول ثم حاول مرة أخرى.');
+      toast.error(t('comments.accountMissing'));
       return;
     }
 
     if (commentAccess.checking || !commentAccess.canComment) {
-      toast.error('لا تملك صلاحية التعليق على هذا المنشور.');
+      toast.error(t('comments.noPermission'));
       return;
     }
 
     if (nextContent.length > 2000) {
-      toast.error('التعليق طويل جدًا؛ الحد الأقصى 2000 حرف');
+      toast.error(t('comments.tooLong'));
       return;
     }
 
@@ -890,7 +893,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         );
 
         if (!uploadedImage?.publicUrl) {
-          throw new Error('لم يتم الحصول على رابط الصورة بعد رفعها');
+          throw new Error(t('comments.imageUploadNoUrl'));
         }
       }
 
@@ -937,7 +940,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
               user_id: person.id,
               actor_id: currentUserId,
               type: 'mention',
-              content: `${displayName(currentUser)} ذكرك في تعليق`,
+              content: t('comments.mentionNotification', { name: displayName(currentUser) }),
               comment_id: realComment.id,
             });
         });
@@ -952,7 +955,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         void supabase.storage.from(storageBucket).remove([uploadedImage.path]);
       }
 
-      toast.error(`تعذر حفظ التعليق${error.message ? `: ${error.message}` : ''}`);
+      toast.error(error.message ? t('comments.saveFailedWithReason', { reason: error.message }) : t('comments.saveFailed'));
 
       await loadComments(false);
     } finally {
@@ -977,7 +980,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       return true;
     } catch (error: unknown) {
       console.error('Comment reaction failed:', getErrorDetails(error));
-      toast.error('تعذر تحديث التفاعل');
+      toast.error(t('comments.reactionFailed'));
       return false;
     } finally {
       setPendingReactionIds((prev) => {
@@ -1070,7 +1073,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
     const normalized = nextContent.trim();
     if (comment.user_id !== currentUserId || pendingEditIds[comment.id]) return false;
     if (normalized.length > 2000 || (!normalized && !comment.image_url)) {
-      toast.error('أدخل نصاً صالحاً للتعليق');
+      toast.error(t('comments.invalidEditContent'));
       return false;
     }
 
@@ -1084,7 +1087,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         p_content: normalized,
       });
       if (error) throw error;
-      toast.success('تم تعديل التعليق');
+      toast.success(t('comments.editSaved'));
       // تحقق خلفي من تطابق ما حفظته قاعدة البيانات
       void loadComments(false);
       return true;
@@ -1095,8 +1098,8 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       console.error('[comments] تعذر تعديل التعليق:', error);
       setComments(previousComments);
       toast.error(isMissingCommentFunctionError(error)
-        ? 'تعذر حفظ التعديل: طبّق ترحيل إدارة التعليقات (20261201000000_comment_management.sql) على قاعدة البيانات ثم أعد المحاولة.'
-        : 'تعذر حفظ التعديل. حاول مرة أخرى.');
+        ? t('comments.editMigrationMissing')
+        : t('comments.editFailed'));
       return false;
     } finally {
       setPendingEditIds((prev) => {
@@ -1109,7 +1112,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
 
   const handleDeleteComment = async (comment: CommentWithDetails) => {
     const canDelete = comment.user_id === currentUserId || postOwnerId === currentUserId;
-    if (!canDelete || pendingDeleteIds[comment.id] || !window.confirm('هل تريد حذف هذا التعليق؟')) return;
+    if (!canDelete || pendingDeleteIds[comment.id] || !window.confirm(t('comments.deleteConfirm'))) return;
 
     const previousComments = comments;
     setPendingDeleteIds((prev) => ({ ...prev, [comment.id]: true }));
@@ -1120,14 +1123,14 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         p_comment_id: comment.id,
       });
       if (error) throw error;
-      toast.success('تم حذف التعليق');
+      toast.success(t('comments.deleted'));
       void loadComments(false);
     } catch (error: unknown) {
       console.error('[comments] تعذر حذف التعليق:', error);
       setComments(previousComments);
       toast.error(isMissingCommentFunctionError(error)
-        ? 'تعذر حذف التعليق: طبّق ترحيل إدارة التعليقات (20261201000000_comment_management.sql) على قاعدة البيانات ثم أعد المحاولة.'
-        : 'تعذر حذف التعليق. تحقق من صلاحياتك ثم حاول مرة أخرى.');
+        ? t('comments.deleteMigrationMissing')
+        : t('comments.deleteFailed'));
     } finally {
       setPendingDeleteIds((prev) => {
         const next = { ...prev };
@@ -1140,29 +1143,29 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   const handleCopyComment = async (comment: CommentWithDetails) => {
     const text = comment.content.trim() || comment.image_url || '';
     if (!text) {
-      toast.error('لا يوجد محتوى لنسخه');
+      toast.error(t('comments.nothingToCopy'));
       return;
     }
     try {
       await copyText(text);
-      toast.success('تم نسخ التعليق');
+      toast.success(t('comments.copied'));
     } catch (error) {
       console.warn('[comments] تعذر نسخ التعليق:', error);
-      toast.error('تعذر النسخ؛ تحقق من أذونات الحافظة');
+      toast.error(t('comments.copyFailed'));
     }
   };
 
   const handleReportComment = async (comment: CommentWithDetails) => {
     if (!currentUserId || comment.user_id === currentUserId) return;
-    const details = window.prompt('ما سبب الإبلاغ عن هذا التعليق؟');
+    const details = window.prompt(t('comments.reportPrompt'));
     if (details === null) return;
     const normalizedDetails = details.trim();
     if (!normalizedDetails) {
-      toast.error('اكتب سبباً للإبلاغ عن التعليق');
+      toast.error(t('comments.reportReasonRequired'));
       return;
     }
     if (normalizedDetails.length > 1000) {
-      toast.error('يجب ألا يتجاوز سبب البلاغ 1000 حرف');
+      toast.error(t('comments.reportReasonTooLong'));
       return;
     }
 
@@ -1176,14 +1179,14 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         details: normalizedDetails,
       });
       if (error?.code === '23505') {
-        toast.info('سبق أن أبلغت عن هذا التعليق');
+        toast.info(t('comments.alreadyReported'));
         return;
       }
       if (error) throw error;
-      toast.success('تم إرسال البلاغ لمراجعته');
+      toast.success(t('comments.reportSent'));
     } catch (error) {
       console.error('[comments] تعذر إرسال البلاغ:', error);
-      toast.error('تعذر إرسال البلاغ. تحقق من تطبيق تحديث إدارة التعليقات.');
+      toast.error(t('comments.reportFailed'));
     }
   };
 
@@ -1212,8 +1215,8 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       }
       toast.success(
         isOptionalModerationRelationUnavailable('comment_hides')
-          ? 'تم إخفاء التعليق على هذا الجهاز'
-          : 'تم إخفاء التعليق من قائمتك',
+          ? t('comments.hiddenOnDevice')
+          : t('comments.hiddenFromList'),
       );
     } catch (error) {
       if (isMissingOptionalModerationRelation('comment_hides', error)) {
@@ -1221,7 +1224,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       } else {
         console.warn('[comments] تم حفظ الإخفاء محلياً فقط:', error);
       }
-      toast.success('تم إخفاء التعليق على هذا الجهاز');
+      toast.success(t('comments.hiddenOnDevice'));
     } finally {
       setPendingActionIds((prev) => {
         const next = { ...prev };
@@ -1240,11 +1243,11 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
         p_is_pinned: !comment.is_pinned,
       });
       if (error) throw error;
-      toast.success(comment.is_pinned ? 'تم إلغاء تثبيت التعليق' : 'تم تثبيت التعليق');
+      toast.success(comment.is_pinned ? t('comments.unpinned') : t('comments.pinnedToast'));
       await loadComments(false);
     } catch (error) {
       console.error('[comments] تعذر تحديث تثبيت التعليق:', error);
-      toast.error('تعذر تثبيت التعليق. تحقق من تطبيق تحديث إدارة التعليقات.');
+      toast.error(t('comments.pinFailed'));
     } finally {
       setPendingActionIds((prev) => {
         const next = { ...prev };
@@ -1257,7 +1260,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   const handleBlockCommentAuthor = async (comment: CommentWithDetails) => {
     if (postOwnerId !== currentUserId || comment.user_id === currentUserId || pendingActionIds[comment.id]) return;
     const name = displayName(comment.profiles);
-    if (!window.confirm(`هل تريد حظر ${name}؟ سيُمنع من التواصل معك.`)) return;
+    if (!window.confirm(t('comments.blockConfirm', { name }))) return;
 
     setPendingActionIds((prev) => ({ ...prev, [comment.id]: true }));
 
@@ -1267,7 +1270,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       writeLocalBlockedUserIds(currentUserId, localBlockedUserIds);
       setBlockedUserIds(localBlockedUserIds);
       notifyBlockChanged({ actorId: currentUserId, targetId: comment.user_id, blocked: true });
-      toast.success(localOnly ? 'تم حظر الحساب على هذا الجهاز' : 'تم حظر الحساب');
+      toast.success(localOnly ? t('comments.blockedOnDevice') : t('comments.blocked'));
     };
 
     try {
@@ -1286,7 +1289,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       await loadComments(false);
     } catch (error) {
       console.warn('[comments] تعذر حظر الحساب:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر حظر الحساب. حاول مرة أخرى.');
+      toast.error(error instanceof Error ? error.message : t('comments.blockFailed'));
     } finally {
       setPendingActionIds((prev) => {
         const next = { ...prev };
@@ -1315,9 +1318,9 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
           p_restricted: restricted,
         });
         if (error) throw error;
-        toast.success(restricted ? 'تم تقييد الحساب' : 'تم إلغاء تقييد الحساب');
+        toast.success(restricted ? t('comments.restricted') : t('comments.unrestricted'));
       } else {
-        toast.success(restricted ? 'تم تقييد الحساب على هذا الجهاز' : 'تم إلغاء التقييد على هذا الجهاز');
+        toast.success(restricted ? t('comments.restrictedOnDevice') : t('comments.unrestrictedOnDevice'));
       }
     } catch (error) {
       if (isMissingOptionalModerationAction('aani_set_user_restricted', error)) {
@@ -1325,7 +1328,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
       } else {
         console.warn('[comments] تم حفظ التقييد محلياً فقط:', error);
       }
-      toast.success(restricted ? 'تم تقييد الحساب على هذا الجهاز' : 'تم إلغاء التقييد على هذا الجهاز');
+      toast.success(restricted ? t('comments.restrictedOnDevice') : t('comments.unrestrictedOnDevice'));
     } finally {
       setPendingActionIds((prev) => {
         const next = { ...prev };
@@ -1384,15 +1387,15 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   return createPortal(
     <div
       className="comments-sheet-overlay fixed inset-0 z-[2000] flex items-end justify-center"
-      dir="rtl"
+      dir={direction}
       role="dialog"
       aria-modal="true"
-      aria-label="التعليقات"
+      aria-label={t('comments.title')}
     >
       <div className="absolute inset-0" onClick={onClose} />
 
       <section
-        aria-label="التعليقات"
+        aria-label={t('comments.title')}
         className="comments-sheet-panel relative z-10 flex w-full flex-col text-white"
         style={{
           transform: dragOffset > 0 ? `translate3d(0, ${dragOffset}px, 0)` : undefined,
@@ -1431,7 +1434,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
             type="button"
             onClick={onClose}
             className="rounded-full p-1.5 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
-            aria-label="إغلاق التعليقات"
+            aria-label={t('comments.close')}
           >
             <X size={20} />
           </button>
@@ -1485,7 +1488,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
           />
         ) : (
           <div className="flex flex-1 items-center justify-center px-8 text-center text-xs leading-6 text-zinc-400">
-            {commentAccess.failed ? 'تعذر التحقق من صلاحية عرض التعليقات.' : 'أخفى صاحب المنشور التعليقات عن الآخرين.'}
+            {commentAccess.failed ? t('comments.accessCheckFailed') : t('comments.hiddenByOwner')}
           </div>
         )}
 
@@ -1518,7 +1521,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
           />
         ) : !commentAccess.checking ? (
           <div className="border-t border-zinc-800 px-4 py-4 text-center text-[11px] text-zinc-500">
-            {commentAccess.failed ? 'تعذر التحقق من صلاحية التعليق.' : commentAccess.canRead ? 'التعليق على هذا المنشور متاح لجمهور محدد فقط.' : 'لا يمكن إضافة تعليقات لأن التعليقات مخفية.'}
+            {commentAccess.failed ? t('comments.commentAccessCheckFailed') : commentAccess.canRead ? t('comments.limitedAudienceOnly') : t('comments.commentsHidden')}
           </div>
         ) : null}
       </section>

@@ -10,6 +10,7 @@ import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { releaseVideoPreloadCandidate, setVideoPreloadCandidate } from '@/lib/mediaPreload';
 import { normalizePostMetadata, type Post, type Profile } from '@/lib/types';
 import { resolvePostMediaUrls } from '@/lib/postMedia';
+import { useTranslation } from '@/i18n';
 
 // مشغل الريلز الكامل لملف شخصي واحد: يفتح من الريل المختار مباشرة
 // ويقتصر التنقل (السحب) على ريلز هذا الملف الشخصي فقط بنفس ترتيبها.
@@ -25,6 +26,7 @@ export default function ProfileReelsPlayer({ reels, profileUserId, initialReelId
   onClose: () => void;
   trailingAccountControl?: ReactNode;
 }) {
+  const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const savedProfileScrollTopRef = useRef(0);
   const [fetchedReels, setFetchedReels] = useState<Post[] | null>(null);
@@ -196,7 +198,7 @@ export default function ProfileReelsPlayer({ reels, profileUserId, initialReelId
       ref={scrollRef}
       role="dialog"
       aria-modal="true"
-      aria-label="مشغل ريلز الملف الشخصي"
+      aria-label={t('ui.profilePlayerAria')}
       className="reels-container feed-reel-viewer profile-reels-player"
       onWheel={event => event.stopPropagation()}
       onScroll={event => {
@@ -219,7 +221,7 @@ export default function ProfileReelsPlayer({ reels, profileUserId, initialReelId
             onClick={onClose}
             className="rounded-full border border-white/30 px-5 py-2 text-xs font-bold text-white transition hover:bg-white/10"
           >
-            إغلاق
+            {t('common.close')}
           </button>
         </div>
       ) : (

@@ -133,6 +133,7 @@ import {
   threadCacheKey,
 } from '@/lib/messagesHidden';
 import { displayName, type Profile } from '@/lib/types';
+import { currentLanguage, t, useTranslation } from '@/i18n';
 
 import {
   captureRenderError,
@@ -290,14 +291,14 @@ function callLogMessageContent(payload: CallLogMessagePayload): string {
 }
 
 function callLogModeLabel(mode: CallMode): string {
-  return mode === 'video' ? 'فيديو' : 'صوتية';
+  return mode === 'video' ? t('messages.callLogModeVideo') : t('messages.callLogModeAudio');
 }
 
 function callLogOutcomeLabel(outcome: CallLogOutcome): string {
-  if (outcome === 'completed') return 'مكالمة مكتملة';
-  if (outcome === 'declined') return 'تم رفض المكالمة';
-  if (outcome === 'busy') return 'خط مشغول';
-  return 'مكالمة فائتة';
+  if (outcome === 'completed') return t('messages.callLogCompleted');
+  if (outcome === 'declined') return t('messages.callLogDeclined');
+  if (outcome === 'busy') return t('messages.callLogBusy');
+  return t('messages.callLogMissed');
 }
 
 function formatVoiceDuration(durationMs: number): string {
@@ -329,7 +330,7 @@ function isMicrophonePermissionDenied(error: unknown): boolean {
  * إفشال التسجيل، أما رفض الإذن فلا يُعاد طلبه.
  */
 async function openVoiceInputStream(): Promise<MediaStream> {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error('تسجيل الصوت غير مدعوم في هذا المتصفح.');
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('voice-unsupported');
   try {
     return await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -346,6 +347,7 @@ async function openVoiceInputStream(): Promise<MediaStream> {
 }
 
 function VoiceMessagePlayer({ url, durationMs }: VoiceMessagePayload) {
+  const { t } = useTranslation();
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [isResolvingSource, setIsResolvingSource] = useState(true);
@@ -531,7 +533,7 @@ function VoiceMessagePlayer({ url, durationMs }: VoiceMessagePayload) {
         type="button"
         className={`messages-voice-play${hasError ? ' is-error' : ''}`}
         disabled={isResolvingSource}
-        aria-label={hasError ? 'تعذر تشغيل الرسالة الصوتية، اضغط لإعادة المحاولة' : isPlaying ? 'إيقاف الرسالة الصوتية' : 'تشغيل الرسالة الصوتية'}
+        aria-label={hasError ? t('messages.voicePlaybackFailedAria') : isPlaying ? t('messages.voiceStopAria') : t('messages.voicePlayAria')}
         onClick={() => { void togglePlayback(); }}
       >
         {isLoading || isResolvingSource ? <span className="messages-voice-spinner" aria-hidden="true" /> : isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
@@ -545,8 +547,8 @@ function VoiceMessagePlayer({ url, durationMs }: VoiceMessagePayload) {
           step={100}
           value={Math.min(currentTimeMs, totalDurationMs)}
           disabled={!mediaDurationMs || hasError}
-          aria-label="موضع الرسالة الصوتية"
-          aria-valuetext={`${formatVoiceDuration(currentTimeMs)} من ${formatVoiceDuration(totalDurationMs)}`}
+          aria-label={t('messages.voiceSeekAria')}
+          aria-valuetext={t('messages.voiceSeekValue', { current: formatVoiceDuration(currentTimeMs), total: formatVoiceDuration(totalDurationMs) })}
           onChange={event => seekPlayback(event.target.value)}
         />
         <time className="messages-voice-duration" dir="ltr">{formatVoiceDuration(totalDurationMs)}</time>
@@ -641,19 +643,19 @@ type ConversationGalleryPreview =
   | { kind: 'media'; messageId: string; url: string; caption: string }
   | { kind: 'post'; messageId: string; postId: string; content: string };
 
-const MESSAGE_EXPIRATION_OPTIONS: Array<{ seconds: number | null; label: string }> = [
-  { seconds: 3600, label: '1 ساعة' },
-  { seconds: 5 * 3600, label: '5 ساعات' },
-  { seconds: 10 * 3600, label: '10 ساعات' },
-  { seconds: 24 * 3600, label: '24 ساعة' },
-  { seconds: 7 * 24 * 3600, label: '7 أيام' },
-  { seconds: null, label: 'إيقاف المؤقت' },
+const MESSAGE_EXPIRATION_OPTIONS: Array<{ seconds: number | null; labelKey: string }> = [
+  { seconds: 3600, labelKey: 'messages.expire1Hour' },
+  { seconds: 5 * 3600, labelKey: 'messages.expire5Hours' },
+  { seconds: 10 * 3600, labelKey: 'messages.expire10Hours' },
+  { seconds: 24 * 3600, labelKey: 'messages.expire24Hours' },
+  { seconds: 7 * 24 * 3600, labelKey: 'messages.expire7Days' },
+  { seconds: null, labelKey: 'messages.turnOffTimer' },
 ];
-const GLOBAL_MESSAGE_EXPIRATION_OPTIONS: Array<{ seconds: number | null; label: string }> = [
-  { seconds: null, label: 'إيقاف التشغيل' },
-  { seconds: 24 * 3600, label: '24 ساعة' },
-  { seconds: 7 * 24 * 3600, label: '7 أيام' },
-  { seconds: 90 * 24 * 3600, label: '90 يوماً' },
+const GLOBAL_MESSAGE_EXPIRATION_OPTIONS: Array<{ seconds: number | null; labelKey: string }> = [
+  { seconds: null, labelKey: 'messages.turnOffGlobalTimer' },
+  { seconds: 24 * 3600, labelKey: 'messages.expire24Hours' },
+  { seconds: 7 * 24 * 3600, labelKey: 'messages.expire7Days' },
+  { seconds: 90 * 24 * 3600, labelKey: 'messages.expire90Days' },
 ];
 
 const PROFILE_FIELDS = 'id, username, full_name, display_name, avatar_url, is_verified';
@@ -726,7 +728,7 @@ async function retrySupabaseQuery<T>(query: () => Promise<T>, maxAttempts = 3): 
     }
     await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
   }
-  throw new Error('تعذر الاتصال بالخادم.');
+  throw new Error(t('messages.connectionFailed'));
 }
 
 async function loadHiddenMessageIds(userId: string): Promise<Set<string>> {
@@ -934,7 +936,7 @@ async function queryMessageRows(
     return { data: null, error: result.error };
   }
 
-  return { data: null, error: new Error('تعذر تحميل الرسائل.') };
+  return { data: null, error: new Error(t('messages.messagesLoadFailed')) };
 }
 
 async function queryAllMessageRows(
@@ -955,7 +957,7 @@ async function queryAllMessageRows(
 
     const lastMessage = normalizeMessageRows([pageRows[pageRows.length - 1]])[0];
     if (!lastMessage || (before && before.createdAt === lastMessage.created_at && before.id === lastMessage.id)) {
-      return { data: [], error: new Error('تعذر متابعة صفحات الرسائل القديمة.') };
+      return { data: [], error: new Error(t('messages.olderPagesFailed')) };
     }
     before = { createdAt: lastMessage.created_at, id: lastMessage.id };
   }
@@ -994,19 +996,20 @@ function isEditableTextMessage(message: MessageRow): boolean {
 }
 
 function MessageDeliveryStatus({ message }: { message: MessageRow }) {
+  const { t } = useTranslation();
   if (message.sendState === 'pending') {
-    return <span className="messages-delivery-status is-pending" role="img" aria-label="قيد الإرسال" title="قيد الإرسال"><Clock /></span>;
+    return <span className="messages-delivery-status is-pending" role="img" aria-label={t('messages.statusPending')} title={t('messages.statusPending')}><Clock /></span>;
   }
   if (message.sendState === 'failed') {
-    return <span className="messages-delivery-status is-failed" role="img" aria-label="تعذر الإرسال" title="تعذر الإرسال"><X /></span>;
+    return <span className="messages-delivery-status is-failed" role="img" aria-label={t('messages.statusFailed')} title={t('messages.statusFailed')}><X /></span>;
   }
   if (message.read_at) {
-    return <span className="messages-delivery-status is-read" role="img" aria-label="تمت القراءة" title="تمت القراءة"><CheckCheck /></span>;
+    return <span className="messages-delivery-status is-read" role="img" aria-label={t('messages.statusRead')} title={t('messages.statusRead')}><CheckCheck /></span>;
   }
   if (message.delivered_at) {
-    return <span className="messages-delivery-status" role="img" aria-label="تم التوصيل" title="تم التوصيل"><CheckCheck /></span>;
+    return <span className="messages-delivery-status" role="img" aria-label={t('messages.statusDelivered')} title={t('messages.statusDelivered')}><CheckCheck /></span>;
   }
-  return <span className="messages-delivery-status" role="img" aria-label="تم الإرسال" title="تم الإرسال"><Check /></span>;
+  return <span className="messages-delivery-status" role="img" aria-label={t('messages.statusSent')} title={t('messages.statusSent')}><Check /></span>;
 }
 
 function readConversationReadTimes(userId: string): Record<string, string> {
@@ -1030,7 +1033,7 @@ function readRequestTabReadAt(userId: string): string | null {
 }
 
 function messagePreview(message: MessageRow | null, currentUserId: string): string {
-  if (!message) return 'ابدأ محادثة جديدة';
+  if (!message) return t('messages.startNewConversation');
   const content = message.content.trim();
   const mediaMessage = parseChatMediaMessage(content);
   const stickerMessage = parseChatStickerMessage(content);
@@ -1042,25 +1045,25 @@ function messagePreview(message: MessageRow | null, currentUserId: string): stri
   let preview = content;
   // رسالة الفيديو أولاً: لا يظهر الوسم التقني ولا JSON في المعاينة.
   if (chatVideoMessage) return chatVideoPreviewText(message.sender_id === currentUserId);
-  if (stickerMessage) preview = 'ملصق';
-  else if (voiceMessage) preview = 'رسالة صوتية';
+  if (stickerMessage) preview = t('messages.sticker');
+  else if (voiceMessage) preview = t('messages.voiceMessage');
   else if (callLog) preview = callLog.outcome === 'completed'
-    ? `مكالمة ${callLogModeLabel(callLog.mode)} · ${formatVoiceDuration(callLog.durationSeconds * 1000)}`
+    ? t('messages.callLogCompletedWithDuration', { mode: callLogModeLabel(callLog.mode), duration: formatVoiceDuration(callLog.durationSeconds * 1000) })
     : `${callLogOutcomeLabel(callLog.outcome)} · ${callLogModeLabel(callLog.mode)}`;
-  else if (content.startsWith(CHAT_CALL_MESSAGE_PREFIX)) preview = 'سجل مكالمة';
-  else if (documentMessage) preview = `مستند: ${documentMessage.name}`;
-  else if (locationMessage) preview = locationMessage.note ? `موقع: ${locationMessage.note}` : 'موقع';
+  else if (content.startsWith(CHAT_CALL_MESSAGE_PREFIX)) preview = t('messages.callLogHistory');
+  else if (documentMessage) preview = t('messages.documentPrefix', { name: documentMessage.name });
+  else if (locationMessage) preview = locationMessage.note ? t('messages.locationPrefix', { name: locationMessage.note }) : t('messages.locationLabel');
   else if (mediaMessage) {
     const hasOpened = mediaMessage.opened || hasViewedOnce(currentUserId, message.id);
     preview = mediaMessage.viewOnce
-      ? (hasOpened ? 'صورة مؤقتة · تم الفتح' : 'صورة مؤقتة')
-      : mediaMessage.caption || (mediaMessage.urls.length > 1 ? 'صور' : 'صورة');
-  } else if (message.post_id || content.startsWith('[post:')) preview = 'مشاركة منشور';
-  else if (isStoryReplyMessage(message)) preview = storyReplyText(message) || 'رد على قصة';
-  else if (isStoryMentionMessage(content)) preview = 'أشار إليك في قصة';
-  else if (content.startsWith('[story:')) preview = 'أرسل قصة';
-  else if (!preview) preview = 'رسالة';
-  return message.sender_id === currentUserId ? `أنت: ${preview}` : preview;
+      ? (hasOpened ? t('messages.viewOnceOpened') : t('messages.viewOncePhoto'))
+      : mediaMessage.caption || (mediaMessage.urls.length > 1 ? t('messages.photos') : t('messages.photo'));
+  } else if (message.post_id || content.startsWith('[post:')) preview = t('messages.sharedPost');
+  else if (isStoryReplyMessage(message)) preview = storyReplyText(message) || t('messages.storyReplyPreview');
+  else if (isStoryMentionMessage(content)) preview = t('messages.storyMentionPreview');
+  else if (content.startsWith('[story:')) preview = t('messages.sharedStoryPreview');
+  else if (!preview) preview = t('messages.message');
+  return message.sender_id === currentUserId ? t('messages.youPrefix', { preview }) : preview;
 }
 
 function replyMessagePreview(message: MessageRow): string {
@@ -1075,23 +1078,23 @@ function replyMessagePreview(message: MessageRow): string {
   let preview = content;
   // رد على رسالة فيديو: نص مفهوم بدل الوسم التقني أو JSON.
   if (chatVideoMessage) return chatVideoReplyPreviewText();
-  if (stickerMessage) preview = 'ملصق';
-  else if (voiceMessage) preview = 'رسالة صوتية';
+  if (stickerMessage) preview = t('messages.sticker');
+  else if (voiceMessage) preview = t('messages.voiceMessage');
   else if (callLog) preview = callLog.outcome === 'completed'
-    ? `مكالمة ${callLogModeLabel(callLog.mode)} · ${formatVoiceDuration(callLog.durationSeconds * 1000)}`
+    ? t('messages.callLogCompletedWithDuration', { mode: callLogModeLabel(callLog.mode), duration: formatVoiceDuration(callLog.durationSeconds * 1000) })
     : `${callLogOutcomeLabel(callLog.outcome)} · ${callLogModeLabel(callLog.mode)}`;
-  else if (content.startsWith(CHAT_CALL_MESSAGE_PREFIX)) preview = 'سجل مكالمة';
-  else if (documentMessage) preview = `مستند: ${documentMessage.name}`;
-  else if (locationMessage) preview = locationMessage.note ? `موقع: ${locationMessage.note}` : 'موقع';
+  else if (content.startsWith(CHAT_CALL_MESSAGE_PREFIX)) preview = t('messages.callLogHistory');
+  else if (documentMessage) preview = t('messages.documentPrefix', { name: documentMessage.name });
+  else if (locationMessage) preview = locationMessage.note ? t('messages.locationPrefix', { name: locationMessage.note }) : t('messages.locationLabel');
   else if (mediaMessage) {
     preview = mediaMessage.viewOnce
-      ? 'صورة مؤقتة'
-      : mediaMessage.caption || (mediaMessage.urls.length > 1 ? 'صور' : 'صورة');
-  } else if (message.post_id || content.startsWith('[post:')) preview = 'مشاركة منشور';
-  else if (isStoryReplyMessage(message)) preview = storyReplyText(message) || 'رد على قصة';
-  else if (isStoryMentionMessage(content)) preview = 'أشار إليك في قصة';
-  else if (content.startsWith('[story:')) preview = 'أرسل قصة';
-  else if (!preview) preview = 'رسالة';
+      ? t('messages.viewOncePhoto')
+      : mediaMessage.caption || (mediaMessage.urls.length > 1 ? t('messages.photos') : t('messages.photo'));
+  } else if (message.post_id || content.startsWith('[post:')) preview = t('messages.sharedPost');
+  else if (isStoryReplyMessage(message)) preview = storyReplyText(message) || t('messages.storyReplyPreview');
+  else if (isStoryMentionMessage(content)) preview = t('messages.storyMentionPreview');
+  else if (content.startsWith('[story:')) preview = t('messages.sharedStoryPreview');
+  else if (!preview) preview = t('messages.message');
   return preview.length > 140 ? `${preview.slice(0, 140)}…` : preview;
 }
 
@@ -1118,25 +1121,25 @@ function formatConversationTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   const elapsedMinutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60_000));
-  if (elapsedMinutes < 1) return 'الآن';
-  if (elapsedMinutes < 60) return `${elapsedMinutes}د`;
+  if (elapsedMinutes < 1) return t('messages.timeNow');
+  if (elapsedMinutes < 60) return t('messages.minutesShort', { count: elapsedMinutes });
   const elapsedHours = Math.floor(elapsedMinutes / 60);
-  if (elapsedHours < 24) return `${elapsedHours}س`;
+  if (elapsedHours < 24) return t('messages.hoursShort', { count: elapsedHours });
   const elapsedDays = Math.floor(elapsedHours / 24);
-  if (elapsedDays < 7) return `${elapsedDays}ي`;
-  return new Intl.DateTimeFormat('ar', { month: 'numeric', day: 'numeric' }).format(date);
+  if (elapsedDays < 7) return t('messages.daysShort', { count: elapsedDays });
+  return new Intl.DateTimeFormat(currentLanguage(), { month: 'numeric', day: 'numeric' }).format(date);
 }
 
 function formatMessageTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('ar', { hour: 'numeric', minute: '2-digit' }).format(date);
+  return new Intl.DateTimeFormat(currentLanguage(), { hour: 'numeric', minute: '2-digit' }).format(date);
 }
 
 function formatAttachmentSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} بايت`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} كيلوبايت`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} ميغابايت`;
+  if (bytes < 1024) return t('messages.bytesUnit', { value: bytes });
+  if (bytes < 1024 * 1024) return t('messages.kilobytesUnit', { value: (bytes / 1024).toFixed(1) });
+  return t('messages.megabytesUnit', { value: (bytes / (1024 * 1024)).toFixed(1) });
 }
 
 export default function MessagesPage({
@@ -1153,6 +1156,7 @@ export default function MessagesPage({
   /** فتح القصة الأصلية بمعرّفها (رسائل الإشارة) عبر مسار العارض الحالي. */
   onOpenStory?: (storyId: string, ownerId: string) => void;
 }) {
+  const { t } = useTranslation();
   const [path, setLocation] = useLocation();
   const [diagnosticMode, setDiagnosticMode] = useState(isDiagnosticMode());
 
@@ -1948,8 +1952,8 @@ export default function MessagesPage({
         const placeholder: Profile = {
           id: selectedId,
           username: '',
-          full_name: 'هذا الحساب غير متوفر',
-          display_name: 'هذا الحساب غير متوفر',
+          full_name: t('messages.accountUnavailable'),
+          display_name: t('messages.accountUnavailable'),
           avatar_url: null,
           bio: '',
         };
@@ -2024,7 +2028,7 @@ export default function MessagesPage({
       pushDiagnostic(DiagnosticStage.CONVERSATION_LIST_LOAD, 'error', error);
       if (!contactsRequestTrackerRef.current.isCurrent(requestId)) return;
       console.error('[messages] تعذر تحميل قائمة المحادثات:', error);
-      setContactsError('تعذر تحميل المحادثات الآن. حاول مرة أخرى.');
+      setContactsError(t('messages.conversationsLoadFailed'));
       setMutualFollowersLoading(false);
     }
   }, [currentUserId, markInboxMessagesDelivered, markMessagesDelivered, purgeExpiredMessages, selectedId]);
@@ -2647,10 +2651,10 @@ export default function MessagesPage({
       // نتيجة send قد تكون 'ok' أو 'timed out' أو 'error'، وكل ما ليس 'ok'
       // يعني أن الحدث لم يُرسل فعلياً، فيُسجّل بدل تجاهله بصمت.
       if (result !== 'ok') {
-        console.warn(`[messages] تعذر إرسال حدث ${event}:`, result);
+        console.warn(`[messages] conversation-broadcast-send-failed ${event}:`, result);
       }
     }).catch(error => {
-      console.warn(`[messages] تعذر إرسال حدث ${event}:`, error);
+      console.warn(`[messages] conversation-broadcast-send-failed ${event}:`, error);
     });
   }, []);
 
@@ -2967,10 +2971,10 @@ export default function MessagesPage({
           for (const item of queued) {
             void channel.send({ type: 'broadcast', event: item.event, payload: item.payload }).then(result => {
               if (result !== 'ok') {
-                console.warn(`[messages] تعذر إرسال حدث مؤجل ${item.event}:`, result);
+                console.warn(`[messages] queued-conversation-broadcast-send-failed ${item.event}:`, result);
               }
             }).catch(error => {
-              console.warn(`[messages] تعذر إرسال حدث مؤجل ${item.event}:`, error);
+              console.warn(`[messages] queued-conversation-broadcast-send-failed ${item.event}:`, error);
             });
           }
           // بدل إعادة إرسال إشارة كتابة قديمة من طابور منتهي الصلاحية: إن كان
@@ -2992,7 +2996,7 @@ export default function MessagesPage({
           if (statusError) {
             // قد تكون سياسات Realtime Authorization غير مطبقة بعد؛ المزامنة
             // التعويضية REST تبقى شبكة الأمان ولا نُظهر خطأ للمستخدم.
-            console.warn(`[messages] تعذر الاتصال بقناة المحادثة (${status}):`, statusError);
+            console.warn(`[messages] conversation-channel-subscribe-failed (${status}):`, statusError);
           }
         },
 
@@ -3433,7 +3437,7 @@ export default function MessagesPage({
           if (!active) return;
           console.error('[messages] تعذر البحث عن حسابات للمراسلة:', error);
           setNewMessageProfiles([]);
-          setNewMessageError('تعذر البحث عن الحسابات الآن.');
+          setNewMessageError(t('messages.searchAccountsFailed'));
         } finally {
           if (active) setNewMessageLoading(false);
         }
@@ -3502,7 +3506,7 @@ export default function MessagesPage({
   ) => {
     if (conversations.some(conversation => conversation.profile.id === session.recipientId && isConversationRequestLocked(conversation))) return;
     if (!normalizeVoiceMimeType(blob.type)) {
-      toast.error('صيغة التسجيل الصوتي غير مدعومة على هذا الجهاز.');
+      toast.error(t('messages.voiceUnsupportedFormat'));
       return;
     }
     const messageId = existing?.messageId ?? createMessageId();
@@ -3559,8 +3563,8 @@ export default function MessagesPage({
         if (isConversationOpen) scheduleVoiceThreadBottom(session.recipientId, messageId);
         console.warn('[messages] تعذر تجهيز الرسالة الصوتية على الخادم:', prepared.reason);
         toast.error(prepared.reason === 'empty-recording'
-          ? 'لم يُسجَّل صوت. أعد التسجيل.'
-          : 'تعذر تجهيز الرسالة الصوتية. التسجيل محفوظ ويمكنك إعادة المحاولة.');
+          ? t('messages.voiceNoAudioRecorded')
+          : t('messages.voicePrepareFailedKept'));
         return;
       }
 
@@ -3570,7 +3574,7 @@ export default function MessagesPage({
         console.warn('[messages] رُفع تسجيل M4A مباشرة إلى ImageKit بعد تعذر التحويل على الخادم.');
       }
       const content = voiceMessageContent(prepared.url, durationMs);
-      if (content.length > 4000) throw new Error('بيانات الرسالة الصوتية كبيرة جداً.');
+      if (content.length > 4000) throw new Error(t('messages.voiceMessageTooLarge'));
       const { error } = await supabase.from('messages').insert({
         id: messageId,
         sender_id: session.userId,
@@ -3601,7 +3605,7 @@ export default function MessagesPage({
       }
       if (isConversationOpen) scheduleVoiceThreadBottom(session.recipientId, messageId);
       console.error('[messages] تعذر إرسال الرسالة الصوتية:', error);
-      toast.error('تعذر إرسال الرسالة الصوتية. تحقق من الاتصال وحاول مرة أخرى.');
+      toast.error(t('messages.voiceSendFailed'));
     } finally {
       setVoiceSending(false);
     }
@@ -3633,7 +3637,7 @@ export default function MessagesPage({
   const beginVoiceRecording = async (session: VoiceRecordingSession) => {
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-        throw new Error('تسجيل الصوت غير مدعوم في هذا المتصفح.');
+        throw new Error('voice-unsupported');
       }
       const stream = await openVoiceInputStream();
       if (session.cancelled || voiceRecordingSessionRef.current !== session) {
@@ -3680,7 +3684,7 @@ export default function MessagesPage({
       activeRecorder.onerror = () => {
         if (voiceRecordingSessionRef.current !== session) return;
         cancelVoiceRecording(session);
-        toast.error('تعذر تسجيل الصوت. تحقق من إذن الميكروفون.');
+        toast.error(t('messages.voiceRecordFailedPerm'));
       };
       activeRecorder.onstop = () => {
         session.stream?.getTracks().forEach(track => track.stop());
@@ -3696,12 +3700,12 @@ export default function MessagesPage({
         const mimeType = activeRecorder.mimeType || session.chunks.find(chunk => chunk.type)?.type || requestedMimeType;
         const recordingFormat = normalizeVoiceMimeType(mimeType);
         if (!recordingFormat) {
-          toast.error('صيغة التسجيل الصوتي غير مدعومة على هذا الجهاز.');
+          toast.error(t('messages.voiceUnsupportedFormat'));
           return;
         }
         const blob = new Blob(session.chunks, { type: recordingFormat.mimeType });
         if (!blob.size) {
-          toast.info('لم يتم تسجيل صوت. اضغط مطولاً على الميكروفون ثم حاول مرة أخرى.');
+          toast.info(t('messages.voiceEmptyRecording'));
           return;
         }
         void uploadRecordedVoice(session, blob, durationMs);
@@ -3717,11 +3721,11 @@ export default function MessagesPage({
       cancelVoiceRecording(session);
       if (isCurrentSession) console.warn('[messages] تعذر بدء التسجيل الصوتي:', error);
       if (isMicrophonePermissionDenied(error)) {
-        toast.info('يرجى السماح بالوصول إلى الميكروفون من إعدادات المتصفح لإرسال البصمة الصوتية');
-      } else if (isCurrentSession && error instanceof Error && /غير مدعوم/.test(error.message)) {
-        toast.info(error.message);
+        toast.info(t('messages.voiceMicPermissionPrompt'));
+      } else if (isCurrentSession && error instanceof Error && error.message === 'voice-unsupported') {
+        toast.info(t('messages.voiceUnsupportedBrowser'));
       } else if (isCurrentSession) {
-        toast.error('تعذر بدء التسجيل الصوتي. حاول مرة أخرى وتحقق من إعدادات المتصفح.');
+        toast.error(t('messages.voiceStartFailed'));
       }
     }
   };
@@ -3729,7 +3733,7 @@ export default function MessagesPage({
   const startVoiceRecording = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0) || voiceRecordingSessionRef.current) return;
     if (!supabaseConfigured || !selectedId || conversations.some(conversation => conversation.profile.id === selectedId && isConversationRequestLocked(conversation))) {
-      toast.error('افتح محادثة مقبولة واتصل بالإنترنت لتسجيل رسالة صوتية.');
+      toast.error(t('messages.voiceOpenConversationRequired'));
       return;
     }
     event.preventDefault();
@@ -3814,7 +3818,7 @@ export default function MessagesPage({
       const messageToEdit = editingMessage;
       if (messageToEdit.sender_id !== currentUserId || !isEditableTextMessage(messageToEdit)) {
         setEditingMessage(null);
-        toast.error('لا يمكن تعديل هذا النوع من الرسائل.');
+        toast.error(t('messages.editNotAllowed'));
         return;
       }
       setSending(true);
@@ -3837,10 +3841,10 @@ export default function MessagesPage({
           setText('');
         }
         void loadConversationList();
-        toast.success('تم تعديل الرسالة');
+        toast.success(t('messages.messageEdited'));
       } catch (error) {
         console.error('[messages] تعذر تعديل الرسالة:', error);
-        toast.error('تعذر تعديل الرسالة. تأكد من تطبيق صلاحيات تعديل الرسائل في Supabase.');
+        toast.error(t('messages.messageEditFailed'));
       } finally {
         setSending(false);
       }
@@ -3887,7 +3891,7 @@ export default function MessagesPage({
       setThread(current => current.map(message => message.id === optimisticMessage.id && message.sendState === 'pending'
         ? { ...message, sendState: 'failed' }
         : message));
-      toast.error('تعذر إرسال الرسالة. تحقق من الاتصال وحاول مرة أخرى.');
+      toast.error(t('messages.messageSendFailed'));
     } finally {
       setSending(false);
     }
@@ -3896,12 +3900,12 @@ export default function MessagesPage({
   const sendSticker = async (sticker: ChatStickerPayload) => {
     if (!supabaseConfigured || !selectedId || sending
       || conversations.some(conversation => conversation.profile.id === selectedId && isConversationRequestLocked(conversation))) {
-      toast.error('تعذر إرسال الملصق. تحقق من قبول طلب المراسلة والاتصال.');
+      toast.error(t('messages.stickerSendFailedRequest'));
       return;
     }
     const content = `${CHAT_STICKER_MESSAGE_PREFIX}${JSON.stringify(sticker)}`;
     if (content.length > 4000) {
-      toast.error('بيانات الملصق كبيرة جداً.');
+      toast.error(t('messages.stickerTooLarge'));
       return;
     }
 
@@ -3918,7 +3922,7 @@ export default function MessagesPage({
       await Promise.all([loadThread(), loadConversationList()]);
     } catch (error) {
       console.error('[messages] تعذر إرسال الملصق:', error);
-      toast.error('تعذر إرسال الملصق. تحقق من الاتصال وحاول مرة أخرى.');
+      toast.error(t('messages.stickerSendFailed'));
     } finally {
       setSending(false);
     }
@@ -4038,7 +4042,7 @@ export default function MessagesPage({
     if (!conversation?.isRequest || !selectedId || requestActionBusy) return;
     if (status === 'accepted' && conversation.requestStatus === 'declined') return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
 
@@ -4060,14 +4064,14 @@ export default function MessagesPage({
       });
       if (status === 'accepted') {
         setActiveTab('messages');
-        toast.success('تم قبول طلب المراسلة ونقل المحادثة إلى الرسائل');
+        toast.success(t('messages.requestAccepted'));
       } else {
-        toast.success('تم رفض طلب المراسلة');
+        toast.success(t('messages.requestDeclined'));
       }
       await loadConversationList();
     } catch (error) {
       console.error('[messages] تعذر تحديث طلب المراسلة:', error);
-      toast.error('تعذر تحديث الطلب. تأكد من تطبيق ترحيل طلبات المراسلة في Supabase.');
+      toast.error(t('messages.requestUpdateFailed'));
     } finally {
       setRequestActionBusy(false);
     }
@@ -4077,7 +4081,7 @@ export default function MessagesPage({
     const conversation = selectedConversation;
     if (!conversation || conversation.requestStatus !== 'declined' || !selectedId || requestActionBusy) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
 
@@ -4094,10 +4098,10 @@ export default function MessagesPage({
       });
       setThread([]);
       handleBackToMessages();
-      toast.success('تم حذف المحادثة نهائياً');
+      toast.success(t('messages.conversationDeletedForever'));
     } catch (error) {
       console.error('[messages] تعذر حذف طلب المراسلة المرفوض:', error);
-      toast.error('تعذر حذف المحادثة. تأكد من تطبيق ترحيل طلبات المراسلة في Supabase.');
+      toast.error(t('messages.conversationDeleteRequestFailed'));
     } finally {
       setRequestActionBusy(false);
     }
@@ -4192,7 +4196,7 @@ export default function MessagesPage({
   const forwardGalleryPreview = async () => {
     if (!galleryPreview || !forwardRecipientId || forwardBusy) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
 
@@ -4217,11 +4221,11 @@ export default function MessagesPage({
       if (error) throw error;
       setGalleryForwardOpen(false);
       setForwardRecipientId('');
-      toast.success('تمت إعادة إرسال العنصر');
+      toast.success(t('messages.itemResent'));
       void loadConversationList();
     } catch (error) {
       console.error('[messages] تعذرت إعادة إرسال العنصر:', error);
-      toast.error('تعذرت إعادة إرسال العنصر. تحقق من الاتصال وحاول مجدداً.');
+      toast.error(t('messages.itemResendFailed'));
     } finally {
       setForwardBusy(false);
     }
@@ -4248,7 +4252,7 @@ export default function MessagesPage({
   const updateMessageExpiration = async (seconds: number | null) => {
     if (!selectedId || expirationSaving) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
     setExpirationSaving(true);
@@ -4259,10 +4263,10 @@ export default function MessagesPage({
       });
       if (error) throw error;
       setMessageExpirationSeconds(seconds);
-      toast.success(seconds === null ? 'تم إيقاف مؤقت الرسائل' : 'تم تحديث مؤقت المحادثة للرسائل الجديدة');
+      toast.success(seconds === null ? t('messages.timerTurnedOff') : t('messages.conversationTimerUpdated'));
     } catch (error) {
       console.error('[messages] تعذر تحديث مؤقت المحادثة:', error);
-      toast.error('تعذر تحديث المؤقت. تأكد من تطبيق تحديث الرسائل المؤقتة في Supabase.');
+      toast.error(t('messages.timerUpdateFailed'));
     } finally {
       setExpirationSaving(false);
     }
@@ -4271,7 +4275,7 @@ export default function MessagesPage({
   const updateGlobalMessageExpiration = async (seconds: number | null) => {
     if (globalExpirationSaving || globalExpirationLoading) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
     setGlobalExpirationSaving(true);
@@ -4281,10 +4285,10 @@ export default function MessagesPage({
       });
       if (error) throw error;
       setGlobalExpirationSeconds(seconds);
-      toast.success(seconds === null ? 'تم إيقاف المؤقت العام' : 'تم تطبيق المؤقت العام على الرسائل الجديدة في جميع المحادثات');
+      toast.success(seconds === null ? t('messages.globalTimerTurnedOff') : t('messages.globalTimerApplied'));
     } catch (error) {
       console.error('[messages] تعذر تحديث مؤقت المحادثات العام:', error);
-      toast.error('تعذر تحديث المؤقت العام. تحقق من تطبيق تحديث الرسائل في قاعدة البيانات.');
+      toast.error(t('messages.globalTimerUpdateFailed'));
     } finally {
       setGlobalExpirationSaving(false);
     }
@@ -4328,7 +4332,7 @@ export default function MessagesPage({
     if (action === 'pin') {
       const pinned = conversationPreferences.pinnedIds.includes(contactId);
       setConversationPreference('pinnedIds', contactId, !pinned);
-      toast.success(pinned ? 'تم إلغاء تثبيت المحادثة' : 'تم تثبيت المحادثة');
+      toast.success(pinned ? t('messages.unpinToast') : t('messages.pinToast'));
       return;
     }
     if (action === 'archive') {
@@ -4340,13 +4344,13 @@ export default function MessagesPage({
         setActiveTab('messages');
         if (selectedId === contactId) handleBackToMessages();
       }
-      toast.success(archived ? 'تم إلغاء أرشفة المحادثة' : 'تمت أرشفة المحادثة');
+      toast.success(archived ? t('messages.unarchiveToast') : t('messages.archiveToast'));
       return;
     }
     if (action === 'mute') {
       // الكتم يُحفظ في Supabase: لا رسالة نجاح قبل نجاح الحفظ.
       if (!supabaseConfigured) {
-        toast.error('قاعدة البيانات غير مهيأة.');
+        toast.error(t('messages.dbNotReady'));
         return;
       }
       const store = conversationMuteStoreRef.current;
@@ -4356,10 +4360,10 @@ export default function MessagesPage({
       try {
         const result = await store.setMuted(contactId, !wasMuted);
         if (result.ok) {
-          toast.success(result.muted ? 'تم كتم المحادثة' : 'تم إلغاء كتم المحادثة');
+          toast.success(result.muted ? t('messages.mutedToast') : t('messages.unmutedToast'));
         } else {
           // فشل الشبكة: تبقى الحالة السابقة معروضة، فلا نجاح كاذب.
-          toast.error(result.muted ? 'تعذر إلغاء كتم المحادثة.' : 'تعذر كتم المحادثة.');
+          toast.error(result.muted ? t('messages.unmuteFailed') : t('messages.muteFailed'));
         }
       } finally {
         setMuteSavingIds(current => {
@@ -4373,11 +4377,11 @@ export default function MessagesPage({
     }
 
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
     if (action === 'block') {
-      if (!window.confirm(`هل تريد حظر ${name}؟ سيُمنع الحساب من التواصل معك.`)) return;
+      if (!window.confirm(t('messages.blockConfirm', { name }))) return;
       if (moderationBusy) return;
       setModerationBusy(true);
       try {
@@ -4391,25 +4395,25 @@ export default function MessagesPage({
         } else {
           await loadConversationList();
         }
-        toast.success('تم حظر الحساب');
+        toast.success(t('messages.blockedToast'));
       } catch (error) {
         console.error('[messages] تعذر حظر الحساب:', error);
-        toast.error('تعذر حظر الحساب. تحقق من تطبيق تحديث إجراءات مشاهدي الستوري.');
+        toast.error(t('messages.blockFailed'));
       } finally {
         setModerationBusy(false);
       }
       return;
     }
 
-    const details = window.prompt(`ما سبب الإبلاغ عن ${name}؟`);
+    const details = window.prompt(t('messages.reportAccountPrompt', { name }));
     if (details === null) return;
     const normalizedDetails = details.trim();
     if (!normalizedDetails) {
-      toast.error('اكتب سبباً للإبلاغ عن الحساب.');
+      toast.error(t('messages.reportAccountReasonRequired'));
       return;
     }
     if (normalizedDetails.length > 1000) {
-      toast.error('يجب ألا يتجاوز سبب البلاغ 1000 حرف.');
+      toast.error(t('messages.reportReasonTooLong'));
       return;
     }
     if (moderationBusy) return;
@@ -4422,14 +4426,14 @@ export default function MessagesPage({
         details: normalizedDetails,
       });
       if (error?.code === '23505') {
-        toast.info('سبق أن أبلغت عن هذا الحساب.');
+        toast.info(t('messages.reportAccountDuplicate'));
         return;
       }
       if (error) throw error;
-      toast.success('تم إرسال البلاغ لمراجعة الحساب.');
+      toast.success(t('messages.reportAccountSent'));
     } catch (error) {
       console.error('[messages] تعذر إرسال بلاغ الحساب:', error);
-      toast.error('تعذر إرسال البلاغ. تحقق من تطبيق تحديث إجراءات مشاهدي الستوري.');
+      toast.error(t('messages.reportAccountFailed'));
     } finally {
       setModerationBusy(false);
     }
@@ -4439,7 +4443,7 @@ export default function MessagesPage({
     const conversation = deleteTarget;
     if (!conversation || deleteBusy) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
 
@@ -4467,10 +4471,10 @@ export default function MessagesPage({
         handleBackToMessages();
       }
       await loadConversationList();
-      toast.success(forEveryone ? 'تم حذف المحادثة لدى الجميع' : 'تم حذف المحادثة من قائمتك');
+      toast.success(forEveryone ? t('messages.conversationDeletedEveryone') : t('messages.conversationDeletedMine'));
     } catch (error) {
       console.error('[messages] تعذر حذف المحادثة:', error);
-      toast.error('تعذر حذف المحادثة. تأكد من تطبيق تحديث أدوات المحادثات في Supabase.');
+      toast.error(t('messages.conversationDeleteFailed'));
     } finally {
       setDeleteBusy(false);
     }
@@ -4517,7 +4521,7 @@ export default function MessagesPage({
 
   const toggleMessageReaction = (message: MessageRow, emoji: string) => {
     if (!supabaseConfigured || message.sendState === 'pending' || message.sendState === 'failed' || !emoji || emoji.length > 32) {
-      if (!supabaseConfigured) toast.error('قاعدة البيانات غير مهيأة.');
+      if (!supabaseConfigured) toast.error(t('messages.dbNotReady'));
       return;
     }
 
@@ -4578,52 +4582,52 @@ export default function MessagesPage({
     const locationMessage = parseChatLocationMessage(message.content);
     const content = message.content.trim();
     const textToCopy = callLog
-      ? `${callLogOutcomeLabel(callLog.outcome)} · مكالمة ${callLogModeLabel(callLog.mode)}`
+      ? t('messages.callLogCopySummary', { outcome: callLogOutcomeLabel(callLog.outcome), mode: callLogModeLabel(callLog.mode) })
       : content.startsWith(CHAT_CALL_MESSAGE_PREFIX)
-        ? 'سجل مكالمة'
+        ? t('messages.callLogHistory')
       : voiceMessage
-        ? 'رسالة صوتية'
+        ? t('messages.voiceMessage')
         : mediaMessage
-          ? mediaMessage.caption || 'صورة'
+          ? mediaMessage.caption || t('messages.photo')
       : stickerMessage
-        ? 'ملصق'
+        ? t('messages.sticker')
       : documentMessage
-        ? `مستند: ${documentMessage.name}`
+        ? t('messages.documentPrefix', { name: documentMessage.name })
       : locationMessage
-        ? `موقع: ${locationMessage.latitude}, ${locationMessage.longitude}${locationMessage.note ? ` · ${locationMessage.note}` : ''}`
+        ? `${t('messages.locationWithCoords', { lat: locationMessage.latitude, lng: locationMessage.longitude })}${locationMessage.note ? ` · ${locationMessage.note}` : ''}`
         : isStoryReplyMessage(message)
           ? storyReplyText(message)
           : message.post_id || content.startsWith('[post:')
-            ? 'مشاركة منشور'
+            ? t('messages.sharedPost')
             : isStoryMentionMessage(content)
-              ? 'أشار إليك في قصة'
-              : content.startsWith('[story:') ? 'أرسل قصة' : content;
+              ? t('messages.storyMentionPreview')
+              : content.startsWith('[story:') ? t('messages.sharedStoryPreview') : content;
     try {
       if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable');
       await navigator.clipboard.writeText(textToCopy);
       setMessageAction(null);
-      toast.success('تم نسخ الرسالة');
+      toast.success(t('messages.messageCopied'));
     } catch (error) {
       console.warn('[messages] تعذر نسخ الرسالة:', error);
-      toast.error('تعذر النسخ. اسمح بالوصول إلى الحافظة وحاول مرة أخرى.');
+      toast.error(t('messages.copyFailed'));
     }
   };
 
   const reportMessage = async (message: MessageRow) => {
     setMessageAction(null);
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
-    const details = window.prompt('ما سبب الإبلاغ عن هذه الرسالة؟');
+    const details = window.prompt(t('messages.reportMessagePrompt'));
     if (details === null) return;
     const normalizedDetails = details.trim();
     if (!normalizedDetails) {
-      toast.error('اكتب سبباً للإبلاغ عن الرسالة.');
+      toast.error(t('messages.reportMessageReasonRequired'));
       return;
     }
     if (normalizedDetails.length > 1000) {
-      toast.error('يجب ألا يتجاوز سبب البلاغ 1000 حرف.');
+      toast.error(t('messages.reportReasonTooLong'));
       return;
     }
     setMessageModerationBusy(true);
@@ -4637,11 +4641,11 @@ export default function MessagesPage({
         details: normalizedDetails,
       });
       if (outcome.status === 'sent') {
-        toast.success('تم إرسال بلاغ الرسالة للمراجعة.');
+        toast.success(t('messages.reportMessageSent'));
         return;
       }
       if (outcome.status === 'duplicate') {
-        toast.info('سبق أن أبلغت عن هذه الرسالة.');
+        toast.info(t('messages.reportMessageDuplicate'));
         return;
       }
       toast.error(outcome.message);
@@ -4657,11 +4661,11 @@ export default function MessagesPage({
     const message = messageAction?.message;
     if (!message || messageDeleteBusy) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
     if (forEveryone && message.sender_id !== currentUserId) {
-      toast.error('يمكن لمرسل الرسالة فقط حذفها لدى الجميع.');
+      toast.error(t('messages.deleteForEveryoneSenderOnly'));
       return;
     }
 
@@ -4690,10 +4694,10 @@ export default function MessagesPage({
       commitReactionsByMessage(nextReactions);
       setMessageAction(null);
       await Promise.all([loadThread(), loadConversationList()]);
-      toast.success(forEveryone ? 'تم حذف الرسالة لدى الجميع' : 'تم حذف الرسالة من محادثتك');
+      toast.success(forEveryone ? t('messages.messageDeletedEveryone') : t('messages.messageDeletedMine'));
     } catch (error) {
       console.error('[messages] تعذر حذف الرسالة:', error);
-      toast.error('تعذر حذف الرسالة. تأكد من تطبيق تحديث تفاعلات الرسائل في Supabase.');
+      toast.error(t('messages.messageDeleteFailed'));
     } finally {
       setMessageDeleteBusy(false);
     }
@@ -4721,11 +4725,11 @@ export default function MessagesPage({
       .map(person => person.id);
     if (!content || recipientIds.length === 0 || broadcastSending) return;
     if (content.length > 4000) {
-      toast.error('لا يمكن أن تتجاوز الرسالة 4000 حرفاً.');
+      toast.error(t('messages.broadcastTooLong'));
       return;
     }
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('messages.dbNotReady'));
       return;
     }
 
@@ -4751,9 +4755,9 @@ export default function MessagesPage({
       if (sentCount > 0) void loadConversationList();
       if (failedIds.length > 0) {
         setBroadcastSelectedIds(new Set(failedIds));
-        toast.error(`أُرسلت الرسالة إلى ${sentCount} وتعذر إرسالها إلى ${failedIds.length}. يمكنك إعادة المحاولة للمحددين.`);
+        toast.error(t('messages.broadcastPartialFailure', { sent: sentCount, failed: failedIds.length }));
       } else {
-        toast.success(`تم إرسال الرسالة إلى ${sentCount} من المتابعين المتبادلين.`);
+        toast.success(t('messages.broadcastSuccess', { count: sentCount }));
         setBroadcastOpen(false);
         setBroadcastText('');
         setBroadcastSelectedIds(new Set());
@@ -4793,11 +4797,11 @@ export default function MessagesPage({
                   type="search"
                   value={searchTerm}
                   onChange={event => setSearchTerm(event.target.value)}
-                  placeholder="ابحث"
-                  aria-label="ابحث في المحادثات"
+                  placeholder={t('messages.searchPlaceholderShort')}
+                  aria-label={t('messages.searchConversationsAria')}
                 />
                 {searchTerm && (
-                  <button type="button" aria-label="مسح البحث" onClick={() => setSearchTerm('')}>
+                  <button type="button" aria-label={t('messages.clearSearchAria')} onClick={() => setSearchTerm('')}>
                     <X size={16} />
                   </button>
                 )}
@@ -4805,7 +4809,7 @@ export default function MessagesPage({
               <button
                 type="button"
                 className="messages-menu-button"
-                aria-label="خيارات الرسائل"
+                aria-label={t('messages.messageOptionsAria')}
                 aria-haspopup="dialog"
                 aria-expanded={globalMenuOpen}
                 onClick={() => setGlobalMenuOpen(true)}
@@ -4816,7 +4820,7 @@ export default function MessagesPage({
                 <button
                   type="button"
                   className="messages-account-trigger"
-                  aria-label="قائمة الحساب"
+                  aria-label={t('messages.accountMenuAria')}
                   aria-expanded={userMenuOpen}
                   data-testid="messages-account-trigger"
                   onClick={() => setUserMenuOpen(value => !value)}
@@ -4825,7 +4829,7 @@ export default function MessagesPage({
                 </button>
                 {userMenuOpen && (
                   <div className="messages-account-menu">
-                    <span className="messages-menu-caption">الحساب الحالي</span>
+                    <span className="messages-menu-caption">{t('messages.currentAccount')}</span>
                     <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link" data-name-row="true">
                       <Avatar profile={currentProfile} />
                       <span
@@ -4854,13 +4858,13 @@ export default function MessagesPage({
             </div>
           </header>
 
-          <div className="messages-tabs" role="tablist" aria-label="أقسام الرسائل">
-            <button type="button" role="tab" aria-selected={activeTab === 'messages'} className={`messages-tab${activeTab === 'messages' ? ' active' : ''}`} onClick={() => setActiveTab('messages')}>الرسائل</button>
+          <div className="messages-tabs" role="tablist" aria-label={t('messages.messageSectionsAria')}>
+            <button type="button" role="tab" aria-selected={activeTab === 'messages'} className={`messages-tab${activeTab === 'messages' ? ' active' : ''}`} onClick={() => setActiveTab('messages')}>{t('messages.title')}</button>
             <button type="button" role="tab" aria-selected={activeTab === 'requests'} className={`messages-tab${activeTab === 'requests' ? ' active' : ''}`} onClick={() => {
               setActiveTab('requests');
               markRequestsTabSeen();
             }}>
-              <span>الطلبات</span>
+              <span>{t('messages.tabRequests')}</span>
               {requestCount > 0 && <span className="messages-tab-badge">{requestCount > 99 ? '99+' : requestCount}</span>}
             </button>
           </div>
@@ -4869,7 +4873,7 @@ export default function MessagesPage({
             {contactsError && conversations.length === 0 && (
               <div className="messages-list-status" role="alert">
                 <span>{contactsError}</span>
-                <button type="button" onClick={() => void loadConversationList()}>إعادة المحاولة</button>
+                <button type="button" onClick={() => void loadConversationList()}>{t('messages.retry')}</button>
               </div>
             )}
             {orderedTabConversations.map(conversation => {
@@ -4930,7 +4934,7 @@ export default function MessagesPage({
                     className={`messages-avatar-wrap${conversation.hasStory ? ' has-story' : ''}${conversation.hasStory && !conversation.hasUnseenStory ? ' is-story-seen' : ''}${isOnline ? ' is-online' : ''}`}
                     role={conversation.hasStory ? 'button' : undefined}
                     tabIndex={conversation.hasStory ? 0 : undefined}
-                    aria-label={conversation.hasStory ? `عرض قصة ${displayName(conversation.profile)}` : undefined}
+                    aria-label={conversation.hasStory ? t('messages.openStoryAria', { name: displayName(conversation.profile) }) : undefined}
                     onClick={event => {
                       if (!conversation.hasStory) return;
                       event.preventDefault();
@@ -4947,7 +4951,7 @@ export default function MessagesPage({
                     }}
                   >
                     <span className="messages-avatar-inner"><Avatar profile={conversation.profile} large /></span>
-                    {isOnline && <span className="messages-online-dot" aria-label="متصل الآن" />}
+                    {isOnline && <span className="messages-online-dot" aria-label={t('messages.onlineNowAria')} />}
                   </span>
                   <span className="messages-chat-copy">
                     <span className="messages-chat-topline" data-name-row="true">
@@ -4970,8 +4974,8 @@ export default function MessagesPage({
                             </span>
                           ) : null}
                         </span>
-                        {isPinned && <Pin size={13} aria-label="مثبتة" />}
-                        {isMuted && <BellOff size={13} aria-label="مكتومة" />}
+                        {isPinned && <Pin size={13} aria-label={t('messages.pinnedAria')} />}
+                        {isMuted && <BellOff size={13} aria-label={t('messages.mutedAria')} />}
                       </span>
                       <time className="messages-chat-time" dateTime={conversation.lastMessage?.created_at || undefined}>
                         {conversation.lastMessage ? formatConversationTime(conversation.lastMessage.created_at) : ''}
@@ -4979,11 +4983,12 @@ export default function MessagesPage({
                     </span>
                     <span className="messages-chat-preview-row">
                       {isTyping ? (
-                        <span className="messages-chat-preview is-typing" role="status" aria-live="polite">جاري الكتابة...</span>
+                        // النص الأصلي «جاري الكتابة...» أصبح من مفتاح messages.typingDots في ملفات الترجمة.
+                        <span className="messages-chat-preview is-typing" role="status" aria-live="polite">{t('messages.typingDots')}</span>
                       ) : (
                         <span className={`messages-chat-preview${isUnread ? ' is-unread' : ''}`}>{messagePreview(conversation.lastMessage, currentUserId)}</span>
                       )}
-                      {isUnread && <span className="messages-unread-dot" aria-label="رسالة غير مقروءة" />}
+                      {isUnread && <span className="messages-unread-dot" aria-label={t('messages.unreadMessageAria')} />}
                     </span>
                   </span>
                 </Link>
@@ -4995,7 +5000,7 @@ export default function MessagesPage({
             {(!contactsError || conversations.length > 0) && tabConversations.length === 0 && (
               <div className="messages-list-empty">
                 <EmptyState className="py-6" />
-                {activeTab === 'messages' && <button type="button" onClick={openNewMessage}>إرسال رسالة</button>}
+                {activeTab === 'messages' && <button type="button" onClick={openNewMessage}>{t('messages.sendMessageButton')}</button>}
               </div>
             )}
           </div>
@@ -5005,14 +5010,14 @@ export default function MessagesPage({
           {!selectedId ? (
             <div className="messages-empty-state">
               <div className="messages-empty-icon"><MessageCircle size={34} strokeWidth={1.5} /></div>
-              <h1>رسائلك</h1>
-              <p>أرسل صوراً ورسائل خاصة مع الأصدقاء.</p>
-              <button type="button" onClick={openNewMessage}>إرسال رسالة</button>
+              <h1>{t('messages.yourMessages')}</h1>
+              <p>{t('messages.emptyStateDescription')}</p>
+              <button type="button" onClick={openNewMessage}>{t('messages.sendMessageButton')}</button>
             </div>
           ) : (
             <>
               <header className="messages-thread-header">
-                <button type="button" className="messages-mobile-back" aria-label="العودة إلى قائمة الرسائل" onClick={handleBackToMessages}>
+                <button type="button" className="messages-mobile-back" aria-label={t('messages.backToMessagesAria')} onClick={handleBackToMessages}>
                   <ArrowLeft size={22} />
                 </button>
                 {target ? (
@@ -5030,13 +5035,13 @@ export default function MessagesPage({
                 ) : (
                   <div className="messages-thread-person">
                     <Avatar />
-                    <span className="messages-thread-placeholder">المحادثة</span>
+                    <span className="messages-thread-placeholder">{t('messages.conversationPlaceholder')}</span>
                   </div>
                 )}
                 <div className="messages-thread-actions">
                   <button
                     type="button"
-                    aria-label="اتصال صوتي أو فيديو"
+                    aria-label={t('messages.voiceOrVideoCallAria')}
                     onClick={() => openCallPicker(target)}
                     disabled={isConversationRequestLocked(selectedConversation) || partnerBlockState !== 'none'}
                   >
@@ -5044,7 +5049,7 @@ export default function MessagesPage({
                   </button>
                   <button
                     type="button"
-                    aria-label="خيارات المحادثة"
+                    aria-label={t('messages.conversationOptionsAria')}
                     aria-expanded={threadOptionsOpen}
                     onClick={openConversationSheet}
                   >
@@ -5059,8 +5064,8 @@ export default function MessagesPage({
                     ref={threadSearchInputRef}
                     type="search"
                     value={threadSearch}
-                    placeholder="ابحث في المحادثة"
-                    aria-label="ابحث في رسائل المحادثة"
+                    placeholder={t('messages.searchInConversationPlaceholder')}
+                    aria-label={t('messages.searchConversationMessagesAria')}
                     onChange={event => { setThreadSearch(event.target.value); setThreadSearchIndex(0); }}
                     onKeyDown={event => {
                       if (event.key === 'Enter' && threadSearchMatches.length) {
@@ -5074,9 +5079,9 @@ export default function MessagesPage({
                     }}
                   />
                   <span className="messages-thread-search-count">{threadSearchMatches.length ? `${Math.min(threadSearchIndex + 1, threadSearchMatches.length)} / ${threadSearchMatches.length}` : '0 / 0'}</span>
-                  <button type="button" aria-label="النتيجة السابقة" disabled={!threadSearchMatches.length} onClick={() => setThreadSearchIndex(index => (index + threadSearchMatches.length - 1) % threadSearchMatches.length)}><ChevronUp size={18} /></button>
-                  <button type="button" aria-label="النتيجة التالية" disabled={!threadSearchMatches.length} onClick={() => setThreadSearchIndex(index => (index + 1) % threadSearchMatches.length)}><ChevronDown size={18} /></button>
-                  <button type="button" aria-label="إغلاق البحث" onClick={() => { setThreadSearchOpen(false); setThreadSearch(''); setThreadSearchIndex(0); }}><X size={18} /></button>
+                  <button type="button" aria-label={t('messages.previousResultAria')} disabled={!threadSearchMatches.length} onClick={() => setThreadSearchIndex(index => (index + threadSearchMatches.length - 1) % threadSearchMatches.length)}><ChevronUp size={18} /></button>
+                  <button type="button" aria-label={t('messages.nextResultAria')} disabled={!threadSearchMatches.length} onClick={() => setThreadSearchIndex(index => (index + 1) % threadSearchMatches.length)}><ChevronDown size={18} /></button>
+                  <button type="button" aria-label={t('messages.closeSearchAria')} onClick={() => { setThreadSearchOpen(false); setThreadSearch(''); setThreadSearchIndex(0); }}><X size={18} /></button>
                 </div>
               )}
               <div
@@ -5178,18 +5183,18 @@ export default function MessagesPage({
               >
                 {threadLoadStatus === 'error' && (
                   <div className="messages-list-status" role="alert">
-                    <span>تعذر تحميل رسائل المحادثة الآن.</span>
-                    <button type="button" onClick={() => void loadThread()}>إعادة المحاولة</button>
+                    <span>{t('messages.threadLoadFailed')}</span>
+                    <button type="button" onClick={() => void loadThread()}>{t('messages.retry')}</button>
                   </div>
                 )}
                 {olderMessagesError && (
                   <div className="messages-list-status" role="alert">
-                    <span>تعذر تحميل الرسائل الأقدم الآن.</span>
-                    <button type="button" onClick={() => void loadOlderThread()}>إعادة المحاولة</button>
+                    <span>{t('messages.olderLoadFailed')}</span>
+                    <button type="button" onClick={() => void loadOlderThread()}>{t('messages.retry')}</button>
                   </div>
                 )}
                 {shouldShowEmptyThreadMessage(thread.length, threadLoadStatus, hasOlderMessages) && !selectedPendingMediaMessage && (
-                  <div className="messages-thread-start">أرسل أول رسالة لبدء المحادثة.</div>
+                  <div className="messages-thread-start">{t('messages.startFirstMessage')}</div>
                 )}
                 {thread.map((message, index) => {
                   const isMine = message.sender_id === currentUserId;
@@ -5230,12 +5235,12 @@ export default function MessagesPage({
                         data-name-row="true"
                       >
                         <FitSingleLineName
-                          text={repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
+                          text={repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : t('messages.deletedMessage')}
                           className={`min-w-0 max-w-full${(repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? ' user-identity-name' : ''}`}
                           contentClassName="reply-inline-name text-right"
                           keepBadgeInline={repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                         >
-                          {repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : 'رسالة محذوفة'}
+                          {repliedMessage ? (repliedMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)) : t('messages.deletedMessage')}
                         </FitSingleLineName>
                         {(repliedMessage?.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? (
                           <span className="user-identity-badge">
@@ -5243,7 +5248,7 @@ export default function MessagesPage({
                           </span>
                         ) : null}
                       </span>
-                      <span>{repliedMessage ? replyMessagePreview(repliedMessage) : 'لم تعد هذه الرسالة متاحة'}</span>
+                      <span>{repliedMessage ? replyMessagePreview(repliedMessage) : t('messages.messageNoLongerAvailable')}</span>
                     </div>
                   ) : null;
                   return (
@@ -5285,7 +5290,7 @@ export default function MessagesPage({
                                   currentUserId={currentUserId}
                                   senderName={target ? displayName(target) : undefined}
                                   mention={isStoryMention}
-                                  mentionLabel={isMine ? 'أشرت إلى صديق في قصتك' : 'تمت الإشارة إليك'}
+                                  mentionLabel={isMine ? t('messages.mentionedFriendInStory') : t('messages.mentionedYou')}
                                   onOpenStory={isStoryMention && sharedStoryId
                                     ? () => onOpenStory?.(String(sharedStoryId), message.sender_id)
                                     : undefined}
@@ -5347,20 +5352,20 @@ export default function MessagesPage({
                                   {callLogMessage?.mode === 'video' ? <Video size={19} /> : <Phone size={19} />}
                                 </span>
                                 <span style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                                  <strong>{callLogMessage ? `مكالمة ${callLogModeLabel(callLogMessage.mode)}` : 'سجل مكالمة'}</strong>
+                                  <strong>{callLogMessage ? t('messages.callLogTitle', { mode: callLogModeLabel(callLogMessage.mode) }) : t('messages.callLogHistory')}</strong>
                                   <span style={{ fontSize: 12, opacity: .88 }}>
-                                    {callLogMessage ? callLogOutcomeLabel(callLogMessage.outcome) : 'بيانات المكالمة غير متاحة'}
+                                    {callLogMessage ? callLogOutcomeLabel(callLogMessage.outcome) : t('messages.callLogDataUnavailable')}
                                   </span>
                                   {callLogMessage?.outcome === 'completed' && (
                                     <span style={{ fontSize: 12, opacity: .88 }} dir="rtl">
-                                      المدة {formatVoiceDuration(callLogMessage.durationSeconds * 1000)}
+                                      {t('messages.callLogDuration', { duration: formatVoiceDuration(callLogMessage.durationSeconds * 1000) })}
                                     </span>
                                   )}
                                 </span>
                                 {callLogMessage && (
                                   <button
                                     type="button"
-                                    aria-label={`إعادة الاتصال، مكالمة ${callLogModeLabel(callLogMessage.mode)}`}
+                                    aria-label={t('messages.callLogRedialAria', { mode: callLogModeLabel(callLogMessage.mode) })}
                                     disabled={isConversationRequestLocked(selectedConversation) || partnerBlockState !== 'none'}
                                     onClick={event => {
                                       event.stopPropagation();
@@ -5381,7 +5386,7 @@ export default function MessagesPage({
                                       whiteSpace: 'nowrap',
                                     }}
                                   >
-                                    <Phone size={15} /> إعادة الاتصال
+                                    <Phone size={15} /> {t('messages.callLogRedial')}
                                   </button>
                                 )}
                               </div>
@@ -5424,7 +5429,7 @@ export default function MessagesPage({
                               {replyPreview}
                               <a className="messages-location-card" href={`https://www.openstreetmap.org/?mlat=${locationMessage.latitude}&mlon=${locationMessage.longitude}#map=16/${locationMessage.latitude}/${locationMessage.longitude}`} target="_blank" rel="noreferrer">
                                 <MapPin size={25} aria-hidden="true" />
-                                <span><strong>الموقع</strong>{locationMessage.note && <small>{locationMessage.note}</small>}</span>
+                                <span><strong>{t('messages.locationLabel')}</strong>{locationMessage.note && <small>{locationMessage.note}</small>}</span>
                               </a>
                               <span className="messages-bubble-footer">
                                 <time className="messages-bubble-time" dateTime={message.created_at}>{formatMessageTime(message.created_at)}</time>
@@ -5462,7 +5467,7 @@ export default function MessagesPage({
                             <div className={`messages-bubble${isMine ? ' is-mine' : ' is-theirs'}`}>
                               {replyPreview}
                               <span className="messages-bubble-content">
-                                {content.startsWith('[story:') ? 'أرسل لك قصة' : <EmojiText text={message.content} />}
+                                {content.startsWith('[story:') ? t('messages.sentYouStory') : <EmojiText text={message.content} />}
                               </span>
                               <span className="messages-bubble-footer">
                                 <time className="messages-bubble-time" dateTime={message.created_at}>{formatMessageTime(message.created_at)}</time>
@@ -5471,13 +5476,13 @@ export default function MessagesPage({
                             </div>
                           )}
                           {reactionCounts.length > 0 && (
-                            <div className="messages-reaction-badges" role="group" aria-label="تفاعلات الرسالة">
+                            <div className="messages-reaction-badges" role="group" aria-label={t('messages.messageReactionsAria')}>
                               {reactionCounts.map(([emoji, reactions]) => (
                                 <button
                                   key={emoji}
                                   type="button"
                                   className={reactions.some(reaction => reaction.user_id === currentUserId) ? 'is-mine' : ''}
-                                  aria-label={`${emoji}، ${reactions.length} تفاعل`}
+                                  aria-label={t('messages.reactionCountAria', { emoji, count: reactions.length })}
                                   onClick={event => {
                                     event.stopPropagation();
                                     void toggleMessageReaction(message, emoji);
@@ -5501,13 +5506,13 @@ export default function MessagesPage({
                 })}
                 {selectedPendingMediaMessage && (
                   <div key={selectedPendingMediaMessage.id} className="messages-message-row is-mine">
-                    <div className="messages-image-message messages-media-pending" aria-label={selectedPendingMediaMessage.isUploading ? 'جارٍ رفع الصور' : 'تم رفع الصور'}>
+                    <div className="messages-image-message messages-media-pending" aria-label={selectedPendingMediaMessage.isUploading ? t('messages.uploadingImages') : t('messages.imagesUploaded')}>
                       <div className={`messages-image-grid messages-media-pending-grid${selectedPendingMediaMessage.urls.length > 1 ? ' has-multiple' : ''}`}>
                         {selectedPendingMediaMessage.urls.map((url, index) => (
                           <SignedImage
                             key={`${selectedPendingMediaMessage.id}-${index}`}
                             src={url}
-                            alt={`صورة مرسلة ${index + 1}`}
+                            alt={t('messages.sentImageAlt', { index: index + 1 })}
                             onLoad={() => {
                               if (shouldFollowLatestRef.current) scrollThreadToBottom();
                             }}
@@ -5517,7 +5522,7 @@ export default function MessagesPage({
                           className={`messages-media-pending-indicator${selectedPendingMediaMessage.isUploading ? '' : ' is-complete'}`}
                           role={selectedPendingMediaMessage.isUploading ? 'status' : undefined}
                           aria-hidden={!selectedPendingMediaMessage.isUploading}
-                          aria-label="جارٍ رفع الصور"
+                          aria-label={t('messages.uploadingImages')}
                         >
                           <span className="messages-media-pending-spinner" />
                         </span>
@@ -5537,7 +5542,7 @@ export default function MessagesPage({
                   aria-hidden={!(selectedConversation && typingContactId === selectedConversation.profile.id)}
                   dir="rtl"
                 >
-                  <span className="messages-typing-label">جاري الكتابة</span>
+                  <span className="messages-typing-label">{t('messages.typing')}</span>
                   <span className="messages-typing-dots" aria-hidden="true">
                     <span />
                     <span />
@@ -5546,10 +5551,10 @@ export default function MessagesPage({
                 </div>
               )}
               {selectedConversation?.isRequest ? (
-                  <div className="messages-request-banner" role="group" aria-label="إجراء طلب المراسلة" dir="rtl">
+                  <div className="messages-request-banner" role="group" aria-label={t('messages.requestActionGroupAria')} dir="rtl">
                     <div className="messages-request-message" data-name-row="true">
                       {selectedConversation.requestStatus === 'declined' ? (
-                        <span>تم رفض طلب المراسلة</span>
+                        <span>{t('messages.requestDeclinedStatus')}</span>
                       ) : (
                         <>
                           <span
@@ -5570,22 +5575,22 @@ export default function MessagesPage({
                               </span>
                             ) : null}
                           </span>
-                          <span>يرغب في مراسلتك</span>
+                          <span>{t('messages.wantsToMessageYou')}</span>
                         </>
                       )}
                     </div>
                   <div className="messages-request-actions">
                     {selectedConversation.requestStatus === 'declined' ? (
                       <button type="button" className="messages-request-delete" onClick={() => void deleteDeclinedMessageRequest()} disabled={requestActionBusy}>
-                        حذف المحادثة
+                        {t('messages.deleteConversationButton')}
                       </button>
                     ) : (
                       <>
                         <button type="button" className="messages-request-accept" onClick={() => void decideMessageRequest('accepted')} disabled={requestActionBusy}>
-                          قبول
+                          {t('messages.accept')}
                         </button>
                         <button type="button" className="messages-request-decline" onClick={() => void decideMessageRequest('declined')} disabled={requestActionBusy}>
-                          رفض
+                          {t('messages.decline')}
                         </button>
                       </>
                     )}
@@ -5594,8 +5599,8 @@ export default function MessagesPage({
               ) : selectedConversation?.requestStatus && selectedConversation.requestRecipientId !== currentUserId && selectedConversation.requestStatus !== 'accepted' ? (
                 <div className="messages-request-banner" role="status" dir="rtl">
                   <p>{selectedConversation.requestStatus === 'pending'
-                    ? 'طلب المراسلة بانتظار القبول. لا يمكنك إرسال رسائل أخرى الآن.'
-                    : 'تم رفض طلب المراسلة؛ لا يمكنك إرسال رسائل في هذه المحادثة.'}</p>
+                    ? t('messages.requestPendingNotice')
+                    : t('messages.requestDeclinedNotice')}</p>
                 </div>
               ) : selectedConversation ? (
                 <ConversationComposerGate
@@ -5624,8 +5629,8 @@ export default function MessagesPage({
                 {voiceRetry && selectedId === voiceRetry.session.recipientId && (
                   <div className="messages-voice-retry" role="alert" dir="rtl">
                     <div className="messages-voice-retry-copy">
-                      <strong>تعذر تجهيز الرسالة الصوتية</strong>
-                      <span>التسجيل محفوظ. أعد المحاولة أو احذفه.</span>
+                      <strong>{t('messages.voiceRetryTitle')}</strong>
+                      <span>{t('messages.voiceRetryKept')}</span>
                     </div>
                     <div className="messages-voice-retry-actions">
                       <button
@@ -5634,7 +5639,7 @@ export default function MessagesPage({
                         onClick={() => { void retryPendingVoice(); }}
                         disabled={voiceSending}
                       >
-                        {voiceSending ? 'جارٍ التحويل...' : 'إعادة المحاولة'}
+                        {voiceSending ? t('messages.voiceConverting') : t('messages.retry')}
                       </button>
                       <button
                         type="button"
@@ -5642,7 +5647,7 @@ export default function MessagesPage({
                         onClick={discardPendingVoice}
                         disabled={voiceSending}
                       >
-                        حذف
+                        {t('messages.delete')}
                       </button>
                     </div>
                   </div>
@@ -5650,12 +5655,12 @@ export default function MessagesPage({
                 {editingMessage && (
                   <div className="messages-reply-preview messages-edit-preview">
                     <div className="messages-reply-preview-copy">
-                      <strong>تعديل الرسالة</strong>
-                      <span>سيتم حفظ التغييرات على رسالتك</span>
+                      <strong>{t('messages.editMessage')}</strong>
+                      <span>{t('messages.editMessageNote')}</span>
                     </div>
                     <button
                       type="button"
-                      aria-label="إلغاء التعديل"
+                      aria-label={t('messages.cancelEditAria')}
                       onClick={() => {
                         setEditingMessage(null);
                         setText('');
@@ -5672,7 +5677,7 @@ export default function MessagesPage({
                         className={`${(replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
                         data-name-row="true"
                       >
-                        <span>الرد على</span>
+                        <span>{t('messages.replyingTo')}</span>
                         <FitSingleLineName
                           text={replyMessage.sender_id === currentUserId ? displayName(currentProfile) : displayName(target)}
                           className={`min-w-0 max-w-full${(replyMessage.sender_id === currentUserId ? (currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true : (target as { is_verified?: boolean } | null | undefined)?.is_verified === true) ? ' user-identity-name' : ''}`}
@@ -5689,19 +5694,19 @@ export default function MessagesPage({
                       </span>
                       <span>{replyMessagePreview(replyMessage)}</span>
                     </div>
-                    <button type="button" aria-label="إلغاء الرد" onClick={() => setReplyMessage(null)}>
+                    <button type="button" aria-label={t('messages.cancelReplyAria')} onClick={() => setReplyMessage(null)}>
                       <X size={17} />
                     </button>
                   </div>
                 )}
                 {voiceRecordingStatus !== 'idle' ? (
-                  <div className="messages-voice-recording" role="group" aria-label="تسجيل رسالة صوتية">
+                  <div className="messages-voice-recording" role="group" aria-label={t('messages.voiceRecordingAria')}>
                     <button
                       ref={voiceCancelButtonRef}
                       type="button"
                       className="messages-voice-cancel"
-                      aria-label="إلغاء التسجيل الصوتي"
-                      title="إلغاء التسجيل"
+                      aria-label={t('messages.voiceCancelAria')}
+                      title={t('messages.voiceCancelTitle')}
                       onClick={() => cancelVoiceRecording()}
                     >
                       <Trash2 size={19} />
@@ -5709,7 +5714,7 @@ export default function MessagesPage({
                     <div className="messages-voice-recording-copy">
                       <div className="messages-voice-recording-status">
                         <span className={`messages-voice-recording-dot${voiceRecordingStatus === 'recording' ? ' is-active' : ''}`} />
-                        <span role="status">{voiceRecordingStatus === 'requesting' ? 'الميكروفون' : 'جارٍ التسجيل'}</span>
+                        <span role="status">{voiceRecordingStatus === 'requesting' ? t('messages.microphone') : t('messages.recording')}</span>
                         <time dir="ltr">{formatVoiceDuration(voiceRecordingElapsedMs)}</time>
                       </div>
                       <div className={`messages-voice-waveform${voiceRecordingStatus === 'recording' ? ' is-active' : ''}`} aria-hidden="true">
@@ -5718,14 +5723,14 @@ export default function MessagesPage({
                         ))}
                       </div>
                     </div>
-                    <span className="messages-voice-mic-indicator" aria-label="التسجيل نشط"><Mic size={20} /></span>
+                    <span className="messages-voice-mic-indicator" aria-label={t('messages.recordingActiveAria')}><Mic size={20} /></span>
                   </div>
                 ) : (
                   <>
                     <button
                       type="button"
                       className="messages-composer-control messages-composer-attach"
-                      aria-label="المرفقات"
+                      aria-label={t('messages.attachmentsAria')}
                       aria-haspopup="dialog"
                       onClick={() => setAttachmentOpen(true)}
                     >
@@ -5756,8 +5761,8 @@ export default function MessagesPage({
                             event.currentTarget.form?.requestSubmit();
                           }
                         }}
-                        placeholder={editingMessage ? 'عدّل رسالتك...' : 'اكتب رسالة...'}
-                        aria-label={editingMessage ? 'تعديل الرسالة' : 'اكتب رسالة'}
+                        placeholder={editingMessage ? t('messages.composerEditPlaceholder') : t('messages.placeholder')}
+                        aria-label={editingMessage ? t('messages.editMessage') : t('messages.composerInputAria')}
                         autoComplete="off"
                         enterKeyHint="send"
                         rows={1}
@@ -5767,7 +5772,7 @@ export default function MessagesPage({
                       <button
                         type="button"
                         className="messages-composer-control messages-composer-emoji"
-                        aria-label="إيموجي وملصقات"
+                        aria-label={t('messages.emojiStickersAria')}
                         aria-haspopup="dialog"
                         aria-expanded={emojiPickerOpen}
                         onClick={openEmojiPicker}
@@ -5779,14 +5784,14 @@ export default function MessagesPage({
                           <button
                             type="button"
                             className="messages-composer-control messages-composer-empty-action messages-composer-mic"
-                            aria-label="اضغط مطولاً لتسجيل رسالة صوتية"
-                            title="اضغط مطولاً لتسجيل رسالة صوتية"
+                            aria-label={t('messages.holdToRecordAria')}
+                            title={t('messages.holdToRecordAria')}
                             onPointerDown={startVoiceRecording}
                             onContextMenu={event => event.preventDefault()}
                           >
                             <Mic size={22} />
                           </button>
-                          <button type="button" className="messages-composer-control messages-composer-empty-action" aria-label="اختيار صورة أو التقاط صورة" onClick={openChatMediaPicker}>
+                          <button type="button" className="messages-composer-control messages-composer-empty-action" aria-label={t('messages.chooseImageOrCameraAria')} onClick={openChatMediaPicker}>
                             <Camera size={22} />
                           </button>
                         </>
@@ -5794,8 +5799,8 @@ export default function MessagesPage({
                         <button
                           type="submit"
                           className="messages-composer-control messages-composer-send"
-                          aria-label={editingMessage ? 'حفظ التعديل' : 'إرسال الرسالة'}
-                          title={editingMessage ? 'حفظ التعديل' : undefined}
+                          aria-label={editingMessage ? t('messages.saveEditAria') : t('messages.sendMessageAria')}
+                          title={editingMessage ? t('messages.saveEditAria') : undefined}
                           disabled={!text.trim() || sending}
                           onMouseDown={event => {
                             if (document.activeElement === messageInputRef.current) event.preventDefault();
@@ -5885,7 +5890,7 @@ export default function MessagesPage({
             className={`messages-bottom-sheet${threadOptionsOpen ? ' is-open' : ''}`}
             role="dialog"
             aria-modal={threadOptionsOpen}
-            aria-label="خيارات المحادثة"
+            aria-label={t('messages.conversationOptionsAria')}
             dir="rtl"
             onClick={event => event.stopPropagation()}
           >
@@ -5906,52 +5911,52 @@ export default function MessagesPage({
             </div>
 
             {threadOptionsView === 'menu' ? (
-              <div className="messages-bottom-sheet-content messages-bottom-sheet-menu" role="menu" aria-label="إجراءات المحادثة">
+              <div className="messages-bottom-sheet-content messages-bottom-sheet-menu" role="menu" aria-label={t('messages.conversationActionsAria')}>
                 <button type="button" role="menuitem" onClick={() => {
                   setThreadOptionsOpen(false);
                   setThreadSearch('');
                   setThreadSearchIndex(0);
                   setThreadSearchOpen(true);
                 }}>
-                  <Search size={21} /><span>البحث</span>
+                  <Search size={21} /><span>{t('messages.searchOption')}</span>
                 </button>
                 <button type="button" role="menuitem" onClick={() => setThreadOptionsView('timer')}>
-                  <Clock size={21} /><span>مؤقت (محادثة مؤقتة)</span>
+                  <Clock size={21} /><span>{t('messages.timerOption')}</span>
                 </button>
                 <button type="button" role="menuitem" onClick={() => openConversationGallery('media')}>
-                  <ImageIcon size={21} /><span>عرض الوسائط</span>
+                  <ImageIcon size={21} /><span>{t('messages.viewMedia')}</span>
                 </button>
                 <button type="button" role="menuitem" onClick={() => openConversationGallery('shares')}>
-                  <FileText size={21} /><span>عرض المشاركات</span>
+                  <FileText size={21} /><span>{t('messages.viewShares')}</span>
                 </button>
                 <button type="button" role="menuitem" disabled={moderationBusy} onClick={() => {
                   setThreadOptionsOpen(false);
                   void handleConversationAction('block', selectedConversation);
                 }}>
-                  <Ban size={21} /><span>الحظر</span>
+                  <Ban size={21} /><span>{t('messages.block')}</span>
                 </button>
                 <button type="button" role="menuitem" disabled={moderationBusy} className="is-destructive" onClick={() => {
                   setThreadOptionsOpen(false);
                   void handleConversationAction('report', selectedConversation);
                 }}>
-                  <Flag size={21} /><span>الإبلاغ</span>
+                  <Flag size={21} /><span>{t('messages.report')}</span>
                 </button>
                 <button type="button" role="menuitem" className="is-destructive" disabled={deleteBusy} onClick={() => {
                   setThreadOptionsOpen(false);
                   void handleConversationAction('delete', selectedConversation);
                 }}>
-                  <Trash2 size={21} /><span>الحذف</span>
+                  <Trash2 size={21} /><span>{t('messages.deleteOption')}</span>
                 </button>
               </div>
             ) : (
               <>
                 <header className="messages-bottom-sheet-subheader" dir="rtl">
-                  <button type="button" aria-label="العودة إلى خيارات المحادثة" onClick={() => setThreadOptionsView('menu')}><ArrowLeft size={20} /></button>
-                  <h2>محادثة مؤقتة</h2>
+                  <button type="button" aria-label={t('messages.backToConversationOptionsAria')} onClick={() => setThreadOptionsView('menu')}><ArrowLeft size={20} /></button>
+                  <h2>{t('messages.temporaryChat')}</h2>
                   <span aria-hidden="true" />
                 </header>
                 <div className="messages-bottom-sheet-content messages-expiration-options" dir="rtl">
-                  <p>اختر مدة اختفاء الرسائل الجديدة في هذه المحادثة.</p>
+                  <p>{t('messages.chooseDisappearingMessages')}</p>
                   {MESSAGE_EXPIRATION_OPTIONS.map(option => (
                     <button
                       key={option.seconds ?? 'off'}
@@ -5960,11 +5965,11 @@ export default function MessagesPage({
                       disabled={expirationSaving}
                       onClick={() => { void updateMessageExpiration(option.seconds); }}
                     >
-                      <span>{option.label}</span>
+                      <span>{t(option.labelKey)}</span>
                       {messageExpirationSeconds === option.seconds && <Check size={19} />}
                     </button>
                   ))}
-                  <small>يسري المؤقت على الرسائل التي تُرسل بعد تفعيل المدة.</small>
+                  <small>{t('messages.timerAppliesNote')}</small>
                 </div>
               </>
             )}
@@ -5978,42 +5983,42 @@ export default function MessagesPage({
           className="messages-gallery-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label={galleryPreview ? 'معاينة عنصر مشترك' : galleryView === 'media' ? 'عرض الوسائط' : 'عرض المشاركات'}
+          aria-label={galleryPreview ? t('messages.sharedPreviewAria') : galleryView === 'media' ? t('messages.viewMedia') : t('messages.viewShares')}
           dir="rtl"
         >
           <header className="messages-gallery-header">
             <div className="messages-gallery-header-actions">
               <button
                 type="button"
-                aria-label={galleryPreview ? 'العودة إلى المعرض' : 'إغلاق المعرض'}
+                aria-label={galleryPreview ? t('messages.backToGalleryAria') : t('messages.closeGalleryAria')}
                 onClick={() => galleryPreview ? setGalleryPreview(null) : closeConversationGallery()}
               >
                 <X size={23} />
               </button>
               {galleryPreview && (
                 <>
-                  <button type="button" aria-label="إعادة إرسال العنصر" onClick={() => {
+                  <button type="button" aria-label={t('messages.resendItemAria')} onClick={() => {
                     setForwardRecipientId('');
                     setGalleryForwardOpen(true);
                   }}>
                     <Send size={19} />
                   </button>
-                  <button type="button" aria-label="الانتقال إلى الرسالة الأصلية" onClick={jumpToGalleryMessage}>
+                  <button type="button" aria-label={t('messages.jumpToOriginalAria')} onClick={jumpToGalleryMessage}>
                     <span className="messages-gallery-jump-icon"><Eye /><ArrowRight /></span>
                   </button>
                 </>
               )}
             </div>
-            <h1>{galleryPreview ? galleryPreview.kind === 'media' ? 'معاينة الوسائط' : 'معاينة المشاركة' : galleryView === 'media' ? 'عرض الوسائط' : 'عرض المشاركات'}</h1>
+            <h1>{galleryPreview ? galleryPreview.kind === 'media' ? t('messages.mediaPreviewTitle') : t('messages.sharePreviewTitle') : galleryView === 'media' ? t('messages.viewMedia') : t('messages.viewShares')}</h1>
           </header>
           {galleryPreview ? (
             <div className="messages-gallery-preview-scroll">
               {galleryPreview.kind === 'media' ? (
                 <figure className="messages-gallery-preview-media">
                   {isVideoMediaUrl(galleryPreview.url) ? (
-                    <SignedVideo src={galleryPreview.url} controls playsInline preload="metadata" aria-label="معاينة فيديو مشترك" />
+                    <SignedVideo src={galleryPreview.url} controls playsInline preload="metadata" aria-label={t('messages.sharedVideoPreviewAria')} />
                   ) : (
-                    <SignedImage src={galleryPreview.url} alt="معاينة صورة مشتركة" />
+                    <SignedImage src={galleryPreview.url} alt={t('messages.sharedImagePreviewAlt')} />
                   )}
                   {galleryPreview.caption && <figcaption>{galleryPreview.caption}</figcaption>}
                 </figure>
@@ -6033,7 +6038,7 @@ export default function MessagesPage({
                         type="button"
                         key={`${message.id}-${index}`}
                         className="messages-gallery-media-tile"
-                        aria-label={isVideoMediaUrl(url) ? 'معاينة فيديو مشترك' : 'معاينة صورة مشتركة'}
+                        aria-label={isVideoMediaUrl(url) ? t('messages.sharedVideoPreviewAria') : t('messages.sharedImagePreviewAlt')}
                         onClick={() => setGalleryPreview({ kind: 'media', messageId: message.id, url, caption })}
                       >
                         {isVideoMediaUrl(url) ? (
@@ -6042,7 +6047,7 @@ export default function MessagesPage({
                             <span className="messages-gallery-video-badge"><Play size={13} fill="currentColor" /></span>
                           </>
                         ) : (
-                          <SignedImage src={url} alt="صورة مشتركة في المحادثة" loading="lazy" />
+                          <SignedImage src={url} alt={t('messages.sharedImageInChatAlt')} loading="lazy" />
                         )}
                       </button>
                     ))}
@@ -6086,8 +6091,8 @@ export default function MessagesPage({
                 onClick={event => event.stopPropagation()}
               >
                 <header>
-                  <h2 id="messages-gallery-forward-title">إعادة إرسال العنصر</h2>
-                  <button type="button" aria-label="إغلاق" disabled={forwardBusy} onClick={() => {
+                  <h2 id="messages-gallery-forward-title">{t('messages.resendItemAria')}</h2>
+                  <button type="button" aria-label={t('messages.closeAria')} disabled={forwardBusy} onClick={() => {
                     setGalleryForwardOpen(false);
                     setForwardRecipientId('');
                   }}>
@@ -6135,7 +6140,7 @@ export default function MessagesPage({
                   disabled={!forwardRecipientId || forwardBusy}
                   onClick={() => { void forwardGalleryPreview(); }}
                 >
-                  {forwardBusy ? 'جارٍ الإرسال...' : 'إرسال'}
+                  {forwardBusy ? t('messages.sendingDots') : t('messages.send')}
                 </button>
               </section>
             </div>
@@ -6170,7 +6175,7 @@ export default function MessagesPage({
           <div
             className="messages-message-action-reactions"
             role="toolbar"
-            aria-label="تفاعلات سريعة"
+            aria-label={t('messages.quickReactionsAria')}
             style={{ top: messageAction.reactionsTop, left: messageAction.reactionsLeft }}
             onClick={event => event.stopPropagation()}
           >
@@ -6178,7 +6183,7 @@ export default function MessagesPage({
               <button
                 key={emoji}
                 type="button"
-                aria-label={`تفاعل ${emoji}`}
+                aria-label={t('messages.reactionAria', { emoji })}
                 onClick={() => {
                   setMessageAction(null);
                   void toggleMessageReaction(messageAction.message, emoji);
@@ -6189,7 +6194,7 @@ export default function MessagesPage({
             ))}
             <button
               type="button"
-              aria-label="فتح منتقي الإيموجي الكامل"
+              aria-label={t('messages.openEmojiPickerAria')}
               onClick={() => {
                 setEmojiTargetMessage(messageAction.message);
                 setMessageAction(null);
@@ -6202,7 +6207,7 @@ export default function MessagesPage({
           <section
             className="messages-message-action-menu"
             role="menu"
-            aria-label={messageAction.mode === 'delete' ? 'خيارات حذف الرسالة' : 'إجراءات الرسالة'}
+            aria-label={messageAction.mode === 'delete' ? t('messages.messageDeleteOptionsAria') : t('messages.messageActionsAria')}
             style={{ top: messageAction.menuTop, left: messageAction.menuLeft }}
             onClick={event => event.stopPropagation()}
           >
@@ -6219,7 +6224,7 @@ export default function MessagesPage({
                     window.requestAnimationFrame(() => messageInputRef.current?.focus());
                   }}>
                     <Pencil size={18} />
-                    <span>تعديل</span>
+                    <span>{t('messages.editOption')}</span>
                   </button>
                 )}
                 <button type="button" role="menuitem" onClick={() => {
@@ -6233,41 +6238,41 @@ export default function MessagesPage({
                   window.requestAnimationFrame(() => messageInputRef.current?.focus());
                 }}>
                   <Reply size={18} />
-                  <span>رد</span>
+                  <span>{t('messages.replyOption')}</span>
                 </button>
                 <button type="button" role="menuitem" onClick={() => void copyMessage(messageAction.message)}>
                   <Copy size={18} />
-                  <span>نسخ</span>
+                  <span>{t('messages.copyOption')}</span>
                 </button>
-                <button type="button" role="menuitem" disabled={messageModerationBusy || messageAction.message.sender_id === currentUserId} title={messageAction.message.sender_id === currentUserId ? 'يمكن الإبلاغ عن رسائل الطرف الآخر فقط' : undefined} onClick={() => void reportMessage(messageAction.message)}>
+                <button type="button" role="menuitem" disabled={messageModerationBusy || messageAction.message.sender_id === currentUserId} title={messageAction.message.sender_id === currentUserId ? t('messages.reportOtherOnlyTitle') : undefined} onClick={() => void reportMessage(messageAction.message)}>
                   <Flag size={18} />
-                  <span>إبلاغ</span>
+                  <span>{t('messages.reportOption')}</span>
                 </button>
                 <button type="button" role="menuitem" className="is-destructive" onClick={() => setMessageAction(current => current ? { ...current, mode: 'delete' } : current)}>
                   <Trash2 size={18} />
-                  <span>حذف</span>
+                  <span>{t('messages.deleteAction')}</span>
                 </button>
               </>
             ) : (
               <>
-                <div className="messages-message-action-title">حذف الرسالة</div>
+                <div className="messages-message-action-title">{t('messages.deleteMessageTitle')}</div>
                 <button type="button" role="menuitem" disabled={messageDeleteBusy} onClick={() => void deleteMessage(false)}>
                   <Trash2 size={17} />
-                  <span>الحذف لدي</span>
+                  <span>{t('messages.deleteForMe')}</span>
                 </button>
                 <button
                   type="button"
                   role="menuitem"
                   className="is-destructive"
                   disabled={messageDeleteBusy || messageAction.message.sender_id !== currentUserId}
-                  title={messageAction.message.sender_id !== currentUserId ? 'يمكن لمرسل الرسالة فقط حذفها لدى الجميع' : undefined}
+                  title={messageAction.message.sender_id !== currentUserId ? t('messages.senderOnlyDeleteTitle') : undefined}
                   onClick={() => void deleteMessage(true)}
                 >
                   <Trash2 size={17} />
-                  <span>الحذف لدى الجميع</span>
+                  <span>{t('messages.deleteForEveryoneOption')}</span>
                 </button>
                 <button type="button" role="menuitem" className="messages-message-action-cancel" disabled={messageDeleteBusy} onClick={() => setMessageAction(current => current ? { ...current, mode: 'actions' } : current)}>
-                  <span>رجوع</span>
+                  <span>{t('messages.backOption')}</span>
                 </button>
               </>
             )}
@@ -6318,33 +6323,33 @@ export default function MessagesPage({
           <section
             className="messages-context-menu"
             role="menu"
-            aria-label={`إجراءات محادثة ${displayName(conversationContext.conversation.profile)}`}
+            aria-label={t('messages.conversationActionsForAria', { name: displayName(conversationContext.conversation.profile) })}
             style={{ top: conversationContext.menuTop, right: conversationContext.menuRight }}
             onClick={event => event.stopPropagation()}
           >
             <button type="button" role="menuitem" onClick={() => void handleConversationAction('pin', conversationContext.conversation)}>
               <Pin size={18} />
-              <span>{conversationPreferences.pinnedIds.includes(conversationContext.conversation.profile.id) ? 'إلغاء التثبيت' : 'تثبيت'}</span>
+              <span>{conversationPreferences.pinnedIds.includes(conversationContext.conversation.profile.id) ? t('messages.unpin') : t('messages.pin')}</span>
             </button>
             <button type="button" role="menuitem" onClick={() => void handleConversationAction('archive', conversationContext.conversation)}>
               <Archive size={18} />
-              <span>{conversationPreferences.archivedIds.includes(conversationContext.conversation.profile.id) ? 'إلغاء الأرشفة' : 'أرشفة'}</span>
+              <span>{conversationPreferences.archivedIds.includes(conversationContext.conversation.profile.id) ? t('messages.unarchive') : t('messages.archive')}</span>
             </button>
             <button type="button" role="menuitem" onClick={() => void handleConversationAction('mute', conversationContext.conversation)}>
               <BellOff size={18} />
-              <span>{mutedContactIds.has(conversationContext.conversation.profile.id) ? 'إلغاء الكتم' : 'كتم'}</span>
+              <span>{mutedContactIds.has(conversationContext.conversation.profile.id) ? t('messages.unmute') : t('messages.mute')}</span>
             </button>
             <button type="button" role="menuitem" disabled={moderationBusy} onClick={() => void handleConversationAction('block', conversationContext.conversation)}>
               <Ban size={18} />
-              <span>حظر</span>
+              <span>{t('messages.blockVerb')}</span>
             </button>
             <button type="button" role="menuitem" disabled={moderationBusy} onClick={() => void handleConversationAction('report', conversationContext.conversation)}>
               <Flag size={18} />
-              <span>إبلاغ</span>
+              <span>{t('messages.reportVerb')}</span>
             </button>
             <button type="button" role="menuitem" className="is-destructive" onClick={() => void handleConversationAction('delete', conversationContext.conversation)}>
               <Trash2 size={18} />
-              <span>حذف</span>
+              <span>{t('messages.deleteAction')}</span>
             </button>
           </section>
         </div>,
@@ -6361,9 +6366,9 @@ export default function MessagesPage({
             aria-describedby="messages-delete-description"
             onClick={event => event.stopPropagation()}
           >
-            <h2 id="messages-delete-title">حذف المحادثة؟</h2>
+            <h2 id="messages-delete-title">{t('messages.deleteConversationTitle')}</h2>
             <div id="messages-delete-description" className="messages-delete-description" data-name-row="true">
-              <span>اختر طريقة حذف محادثتك مع</span>
+              <span>{t('messages.chooseDeleteMethod')}</span>
               <span
                 className={`${(deleteTarget.profile as { is_verified?: boolean }).is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
                 data-name-row="true"
@@ -6384,10 +6389,10 @@ export default function MessagesPage({
               </span>
               <span>.</span>
             </div>
-            <button type="button" disabled={deleteBusy} onClick={() => void deleteConversation(false)}>حذف لدي</button>
-            <button type="button" className="is-destructive" disabled={deleteBusy} onClick={() => void deleteConversation(true)}>حذف لدى الجميع</button>
-            <small>الحذف لدى الجميع يزيل كل رسائل هذه المحادثة للطرفين.</small>
-            <button type="button" className="messages-delete-cancel" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>إلغاء</button>
+            <button type="button" disabled={deleteBusy} onClick={() => void deleteConversation(false)}>{t('messages.deleteMineButton')}</button>
+            <button type="button" className="is-destructive" disabled={deleteBusy} onClick={() => void deleteConversation(true)}>{t('messages.deleteEveryoneButton')}</button>
+            <small>{t('messages.deleteEveryoneNote')}</small>
+            <button type="button" className="messages-delete-cancel" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>{t('messages.cancel')}</button>
           </section>
         </div>,
         document.body,
@@ -6397,16 +6402,16 @@ export default function MessagesPage({
         <div className="messages-modal-backdrop" role="presentation" onClick={() => setNewMessageOpen(false)}>
           <section className="messages-new-modal" role="dialog" aria-modal="true" aria-labelledby="messages-new-title" onClick={event => event.stopPropagation()}>
             <header className="messages-modal-header">
-              <h2 id="messages-new-title">رسالة جديدة</h2>
-              <button type="button" aria-label="إغلاق" onClick={() => setNewMessageOpen(false)}><X size={20} /></button>
+              <h2 id="messages-new-title">{t('messages.newMessageTitle')}</h2>
+              <button type="button" aria-label={t('messages.closeAria')} onClick={() => setNewMessageOpen(false)}><X size={20} /></button>
             </header>
             <div className="messages-modal-search">
-              <label htmlFor="messages-new-search">إلى:</label>
+              <label htmlFor="messages-new-search">{t('messages.toLabel')}</label>
               <input
                 id="messages-new-search"
                 value={newMessageSearch}
                 onChange={event => setNewMessageSearch(event.target.value)}
-                placeholder="ابحث عن حساب"
+                placeholder={t('messages.searchAccountPlaceholder')}
                 autoFocus
               />
             </div>
@@ -6452,23 +6457,23 @@ export default function MessagesPage({
             onClick={event => event.stopPropagation()}
           >
             <header>
-              <h2 id="messages-global-menu-title">خيارات الرسائل</h2>
-              <button type="button" aria-label="إغلاق" onClick={() => setGlobalMenuOpen(false)}><X size={20} /></button>
+              <h2 id="messages-global-menu-title">{t('messages.messagesOptionsTitle')}</h2>
+              <button type="button" aria-label={t('messages.closeAria')} onClick={() => setGlobalMenuOpen(false)}><X size={20} /></button>
             </header>
             <div className="messages-global-menu-options">
               <button type="button" onClick={openBroadcastMessage}>
                 <Send size={20} />
-                <span>رسالة جماعية</span>
+                <span>{t('messages.broadcastTitle')}</span>
                 <ArrowLeft size={17} />
               </button>
               <button type="button" onClick={() => { setGlobalMenuOpen(false); setGlobalTimerOpen(true); }}>
                 <Clock size={20} />
-                <span>مؤقت المحادثات</span>
+                <span>{t('messages.conversationsTimerTitle')}</span>
                 <ArrowLeft size={17} />
               </button>
               <button type="button" onClick={() => { setGlobalMenuOpen(false); setArchivedOpen(true); }}>
                 <Archive size={20} />
-                <span>المحادثات المؤرشفة</span>
+                <span>{t('messages.archivedConversationsTitle')}</span>
                 {archivedCount > 0 && <span className="messages-global-menu-count">{archivedCount}</span>}
                 <ArrowLeft size={17} />
               </button>
@@ -6493,8 +6498,8 @@ export default function MessagesPage({
             onClick={event => event.stopPropagation()}
           >
             <header className="messages-fullscreen-header">
-              <h1 id="messages-broadcast-title">رسالة جماعية</h1>
-              <button type="button" aria-label="إغلاق" disabled={broadcastSending} onClick={() => setBroadcastOpen(false)}><X size={22} /></button>
+              <h1 id="messages-broadcast-title">{t('messages.broadcastTitle')}</h1>
+              <button type="button" aria-label={t('messages.closeAria')} disabled={broadcastSending} onClick={() => setBroadcastOpen(false)}><X size={22} /></button>
             </header>
             <div className="messages-broadcast-select-all">
               <label>
@@ -6506,9 +6511,9 @@ export default function MessagesPage({
                     ? new Set(mutualFollowers.map(person => person.id))
                     : new Set())}
                 />
-                <span>تحديد الكل</span>
+                <span>{t('messages.selectAll')}</span>
               </label>
-              <span>{broadcastSelectedIds.size} محدد</span>
+              <span>{t('messages.selectedCount', { count: broadcastSelectedIds.size })}</span>
             </div>
             <div className="messages-broadcast-list">
               {mutualFollowersLoading && <MessagesSkeleton count={5} />}
@@ -6547,18 +6552,18 @@ export default function MessagesPage({
               <textarea
                 value={broadcastText}
                 maxLength={4000}
-                placeholder="اكتب رسالتك..."
-                aria-label="نص الرسالة الجماعية"
+                placeholder={t('messages.broadcastPlaceholder')}
+                aria-label={t('messages.broadcastTextAria')}
                 disabled={broadcastSending}
                 onChange={event => setBroadcastText(event.target.value)}
               />
               <button
                 type="submit"
                 disabled={broadcastSending || mutualFollowersLoading || !broadcastText.trim() || broadcastSelectedIds.size === 0}
-                aria-label="إرسال الرسالة الجماعية"
+                aria-label={t('messages.broadcastSendAria')}
               >
                 <Send size={20} />
-                <span>{broadcastSending ? 'جارٍ الإرسال...' : 'إرسال'}</span>
+                <span>{broadcastSending ? t('messages.sendingDots') : t('messages.send')}</span>
               </button>
             </form>
           </section>
@@ -6577,11 +6582,11 @@ export default function MessagesPage({
             onClick={event => event.stopPropagation()}
           >
             <header className="messages-fullscreen-header">
-              <h1 id="messages-global-timer-title">مؤقت المحادثات</h1>
-              <button type="button" aria-label="إغلاق" onClick={() => setGlobalTimerOpen(false)}><X size={22} /></button>
+              <h1 id="messages-global-timer-title">{t('messages.conversationsTimerTitle')}</h1>
+              <button type="button" aria-label={t('messages.closeAria')} onClick={() => setGlobalTimerOpen(false)}><X size={22} /></button>
             </header>
             <div className="messages-global-timer-content">
-              <p>اختر مدة حذف الرسائل الجديدة تلقائياً في جميع محادثاتك.</p>
+              <p>{t('messages.globalTimerDescription')}</p>
               {globalExpirationLoading ? <ListSkeleton count={3} /> : GLOBAL_MESSAGE_EXPIRATION_OPTIONS.map(option => (
                 <button
                   key={option.seconds ?? 'off'}
@@ -6590,11 +6595,11 @@ export default function MessagesPage({
                   disabled={globalExpirationSaving}
                   onClick={() => { void updateGlobalMessageExpiration(option.seconds); }}
                 >
-                  <span>{option.label}</span>
+                  <span>{t(option.labelKey)}</span>
                   {globalExpirationSeconds === option.seconds && <Check size={19} />}
                 </button>
               ))}
-              <small>يسري الاختيار على الرسائل الجديدة في جميع المحادثات.</small>
+              <small>{t('messages.globalTimerNote')}</small>
             </div>
           </section>
         </div>,
@@ -6612,10 +6617,10 @@ export default function MessagesPage({
             onClick={event => event.stopPropagation()}
           >
             <header className="messages-fullscreen-header">
-              <h1 id="messages-archive-title">المحادثات المؤرشفة</h1>
-              <button type="button" aria-label="إغلاق" onClick={() => setArchivedOpen(false)}><X size={22} /></button>
+              <h1 id="messages-archive-title">{t('messages.archivedConversationsTitle')}</h1>
+              <button type="button" aria-label={t('messages.closeAria')} onClick={() => setArchivedOpen(false)}><X size={22} /></button>
             </header>
-            <p className="messages-archive-note">تبقى المحادثات هنا بهدوء حتى عند وصول رسائل جديدة.</p>
+            <p className="messages-archive-note">{t('messages.archivedNote')}</p>
             <div className="messages-archive-list">
               {archivedConversations.length === 0 ? (
                 <div className="messages-list-empty"><EmptyState className="py-6" /></div>
@@ -6654,11 +6659,11 @@ export default function MessagesPage({
                   <button
                     type="button"
                     className="messages-archive-restore"
-                    aria-label={`إلغاء أرشفة ${displayName(conversation.profile)}`}
-                    title="إلغاء الأرشفة"
+                    aria-label={t('messages.unarchiveConversationAria', { name: displayName(conversation.profile) })}
+                    title={t('messages.unarchive')}
                     onClick={() => {
                       setConversationPreference('archivedIds', conversation.profile.id, false);
-                      toast.success('تم إلغاء أرشفة المحادثة');
+                      toast.success(t('messages.unarchiveToast'));
                     }}
                   >
                     <Archive size={17} />

@@ -4,6 +4,8 @@ import { Camera, ChevronDown, Mic, MicOff, Phone, PhoneOff, RefreshCw, Video, Vi
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@/i18n';
+
 import { supabase, supabasePublicKey, supabaseUrl } from '@/lib/supabase';
 import { fetchBlockRelationship } from '@/lib/blockState';
 import FitSingleLineName from '@/components/FitSingleLineName';
@@ -323,6 +325,7 @@ export default function CallManager({
   currentProfile: Profile | null;
   contact: Profile | null;
 }) {
+  const { t } = useTranslation();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [callState, setCallState] = useState<CallUiState | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -798,12 +801,12 @@ export default function CallManager({
           setActiveCall({ ...activeCall, phase: 'active', accepting: false, dismissing: false, startedAt: activeCall.startedAt || Date.now() });
         }
       } else if (connection.connectionState === 'failed') {
-        toast.error('انقطع الاتصال. حاول إجراء المكالمة مرة أخرى.');
+        toast.error(t('calls.connectionLost'));
         finishCall('connection-failed');
       }
     };
     return connection;
-  }, [finishCall, sendSignal, setActiveCall]);
+  }, [finishCall, sendSignal, setActiveCall, t]);
 
   // ملف المتصل من قاعدة البيانات وحدها: لا تُقرأ حالة التوثيق من إشارة المكالمة.
   // الفشل يعيد null فتُعرض الشارة بلا توثيق مع الاسم/المعرّف الاحتياطيين.
@@ -1095,7 +1098,7 @@ export default function CallManager({
           });
         } catch (error) {
           console.warn('[calls] تعذر التفاوض على مسار الفيديو:', error);
-          toast.error('تعذر تفعيل الفيديو لدى الطرف الآخر.');
+          toast.error(t('calls.videoActivationFailed'));
         }
         return;
       }
@@ -1173,17 +1176,17 @@ export default function CallManager({
       if (payload.type === 'decline-call' || payload.reason === 'declined') {
         if (activeCall.phase === 'outgoing') showTerminalStatus(payload.callId, 'declined');
         else {
-          toast.info('لم يتم قبول المكالمة.');
+          toast.info(t('calls.callNotAccepted'));
           finishCall(payload.reason || 'declined', false);
         }
       } else if (payload.type === 'busy-call' || payload.reason === 'busy') {
         if (activeCall.phase === 'outgoing') showTerminalStatus(payload.callId, 'busy');
         else {
-          toast.info('المستخدم مشغول بمكالمة أخرى.');
+          toast.info(t('calls.userBusy'));
           finishCall('busy', false);
         }
       } else if (payload.reason === 'permission-denied') {
-        toast.info('تعذر على الطرف الآخر السماح باستخدام الميكروفون أو الكاميرا.');
+        toast.info(t('calls.remoteMediaPermissionDenied'));
         finishCall(payload.reason, false);
       } else if (activeCall.phase === 'active' || activeCall.accepted) {
         showTerminalStatus(payload.callId, 'ended', false);
@@ -1208,7 +1211,7 @@ export default function CallManager({
         await applyStoredRemoteCandidates(payload.callId, payload.from, connection);
       } catch (error) {
         console.error('[calls] تعذر تطبيق إجابة المكالمة:', error);
-        toast.error('تعذر إنشاء الاتصال. حاول مرة أخرى.');
+        toast.error(t('calls.connectionCreateFailed'));
         finishCall('connection-failed');
       }
       return;
@@ -1326,8 +1329,8 @@ export default function CallManager({
     while (!inboxReadyRef.current && Date.now() < deadline) {
       await new Promise(resolve => window.setTimeout(resolve, 80));
     }
-    if (!inboxReadyRef.current) throw new Error('تعذر الاتصال بخدمة المكالمات الفورية.');
-  }, []);
+    if (!inboxReadyRef.current) throw new Error(t('calls.serviceUnavailable'));
+  }, [t]);
 
   const requestLocalMedia = useCallback(async (mode: CallMode): Promise<MediaStream> => {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('MEDIA_ACCESS_UNAVAILABLE');
@@ -1340,14 +1343,14 @@ export default function CallManager({
   const startCall = useCallback(async (mode: CallMode) => {
     const profile = contactRef.current;
     if (!profile) {
-      toast.info('افتح محادثة مع الشخص الذي تريد الاتصال به أولاً.');
+      toast.info(t('calls.openConversationFirst'));
       return;
     }
     // قراءة واحدة داخل متغير محلي: الحارس على callRef.current مباشرةً يضيّق
     // نوعه إلى null لبقية الدالة رغم أن setActiveCall يعيد تعيينه لاحقاً.
     const existingCall = callRef.current;
     if (existingCall) {
-      toast.info('لديك مكالمة جارية بالفعل.');
+      toast.info(t('calls.callInProgress'));
       return;
     }
 
@@ -1356,11 +1359,11 @@ export default function CallManager({
     // وفشل التحقق (RPC/شبكة) يمنع المكالمة بدلاً من اعتباره «لا حظر».
     const relationship = await fetchBlockRelationship(peer.id);
     if (relationship === 'unknown') {
-      toast.error('تعذر التحقق من حالة الحظر. حاول مرة أخرى.');
+      toast.error(t('calls.blockCheckFailed'));
       return;
     }
     if (relationship !== 'none') {
-      toast.info('لا يمكن إجراء مكالمة مع هذا الحساب.');
+      toast.info(t('calls.cannotCallAccount'));
       return;
     }
     const callId = createCallId();
@@ -1457,7 +1460,7 @@ export default function CallManager({
           });
         },
         onSessionFailed: () => {
-          toast.error('تعذر حفظ جلسة المكالمة على الخادم. تحقق من الاتصال ثم حاول مرة أخرى.');
+          toast.error(t('calls.sessionSaveFailed'));
           finishCall('setup-failed', false);
         },
         onCancelled: () => {
@@ -1472,16 +1475,16 @@ export default function CallManager({
       if (localStreamRef.current === acquiredStream) localStreamRef.current = null;
       const permissionError = error instanceof Error && /NotAllowedError|PermissionDeniedError|SecurityError|Permission denied|MEDIA_ACCESS_UNAVAILABLE/i.test(`${error.name} ${error.message}`);
       if (permissionError) {
-        toast.error('يرجى السماح بالوصول إلى الميكروفون أو الكاميرا من إعدادات المتصفح لإجراء المكالمة.');
+        toast.error(t('calls.mediaPermissionStart'));
       } else {
         console.error('[calls] تعذر بدء المكالمة:', error);
-        toast.error(error instanceof Error && error.message.includes('خدمة المكالمات')
+        toast.error(error instanceof Error && error.message.includes(t('calls.serviceUnavailable'))
           ? error.message
-          : 'تعذر بدء المكالمة. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى.');
+          : t('calls.startCallFailed'));
       }
       if (callRef.current?.callId === callId) finishCall('setup-failed', false);
     }
-  }, [createCallSessionOnServer, createPeerConnection, currentUserId, finishCall, flushPendingLocalCandidates, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, waitForInbox]);
+  }, [createCallSessionOnServer, createPeerConnection, currentUserId, finishCall, flushPendingLocalCandidates, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, waitForInbox, t]);
 
   const acceptCall = useCallback(async () => {
     const incomingCall = callRef.current;
@@ -1496,12 +1499,12 @@ export default function CallManager({
     const relationship = await fetchBlockRelationship(incomingCall.peer.id);
     if (relationship === 'unknown') {
       releaseAcceptGuard();
-      toast.error('تعذر التحقق من حالة الحظر. حاول مرة أخرى.');
+      toast.error(t('calls.blockCheckFailed'));
       return;
     }
     if (relationship !== 'none') {
       releaseAcceptGuard();
-      toast.info('لا يمكن إجراء مكالمة مع هذا الحساب.');
+      toast.info(t('calls.cannotCallAccount'));
       finishCall('blocked', true);
       return;
     }
@@ -1563,13 +1566,13 @@ export default function CallManager({
         cleanupTransport();
         if (callRef.current?.callId === incomingCall.callId) {
           if (outcome.reason === 'not_found') {
-            toast.error('انتهت المكالمة أو لم تعد موجودة.');
+            toast.error(t('calls.callEndedOrMissing'));
             finishCall('not-found', false);
           } else if (outcome.reason === 'unauthorized') {
-            toast.error('لا تملك صلاحية قبول هذه المكالمة.');
+            toast.error(t('calls.acceptUnauthorized'));
             finishCall('unauthorized', false);
           } else {
-            toast.error('تعذر قبول المكالمة على الخادم. تحقق من الاتصال ثم حاول مرة أخرى.');
+            toast.error(t('calls.acceptServerFailed'));
             finishCall('accept-failed', false);
           }
         }
@@ -1614,16 +1617,16 @@ export default function CallManager({
       cleanupTransport();
       const permissionError = error instanceof Error && /NotAllowedError|PermissionDeniedError|SecurityError|Permission denied|MEDIA_ACCESS_UNAVAILABLE/i.test(`${error.name} ${error.message}`);
       if (permissionError) {
-        toast.error('يرجى السماح بالوصول إلى الميكروفون أو الكاميرا من إعدادات المتصفح لقبول المكالمة.');
+        toast.error(t('calls.mediaPermissionAccept'));
       } else {
         console.error('[calls] تعذر قبول المكالمة:', error);
-        toast.error('تعذر قبول المكالمة. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى.');
+        toast.error(t('calls.acceptFailed'));
       }
       if (callRef.current?.callId === incomingCall.callId) finishCall(permissionError ? 'permission-denied' : 'accept-failed');
     } finally {
       releaseAcceptGuard();
     }
-  }, [acceptCallSessionOnServer, applyStoredRemoteCandidates, createPeerConnection, finishCall, flushEarlyCandidates, flushPendingLocalCandidates, releaseAudioRoute, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, showTerminalStatus, stopRingtone]);
+  }, [acceptCallSessionOnServer, applyStoredRemoteCandidates, createPeerConnection, finishCall, flushEarlyCandidates, flushPendingLocalCandidates, releaseAudioRoute, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, showTerminalStatus, stopRingtone, t]);
 
   const rejectOrEndCall = useCallback((reason = 'declined') => {
     const activeCall = callRef.current;
@@ -1763,8 +1766,8 @@ export default function CallManager({
       if (currentCall?.callId === activeCall.callId) setActiveCall({ ...currentCall, cameraOff: true, localStream: stream });
       console.warn('[calls] تعذر تشغيل كاميرا المكالمة:', error);
       toast.error(/NotAllowedError|PermissionDeniedError|SecurityError|Permission denied|MEDIA_ACCESS_UNAVAILABLE/i.test(error instanceof Error ? `${error.name} ${error.message}` : String(error))
-        ? 'يرجى السماح بالوصول إلى الكاميرا من إعدادات المتصفح لتشغيل الفيديو.'
-        : 'تعذر تشغيل الكاميرا. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى.');
+        ? t('calls.cameraPermissionVideo')
+        : t('calls.cameraEnableFailed'));
     } finally {
       cameraToggleRef.current = false;
     }
@@ -1816,8 +1819,8 @@ export default function CallManager({
       }
       console.warn('[calls] تعذر قلب كاميرا المكالمة:', error);
       toast.error(/NotAllowedError|PermissionDeniedError|SecurityError|Permission denied|MEDIA_ACCESS_UNAVAILABLE/i.test(error instanceof Error ? `${error.name} ${error.message}` : String(error))
-        ? 'يرجى السماح بالوصول إلى الكاميرا لقلب اتجاه الفيديو.'
-        : 'تعذر قلب الكاميرا. تحقق من دعم الكاميرا الخلفية ثم حاول مرة أخرى.');
+        ? t('calls.cameraPermissionFlip')
+        : t('calls.cameraFlipFailed'));
     } finally {
       cameraToggleRef.current = false;
     }
@@ -1834,7 +1837,7 @@ export default function CallManager({
       // لا تتغير الحالة إلا بعد نجاح التحويل الفعلي في النظام.
       const nextRoute = await router.toggle();
       if (!nextRoute) {
-        toast.error('تعذر تحويل مخرج الصوت. تحقق من إعدادات الصوت ثم حاول مرة أخرى.');
+        toast.error(t('calls.audioRouteFailedCheck'));
         return;
       }
       const currentCall = callRef.current;
@@ -1846,7 +1849,7 @@ export default function CallManager({
       await router.stop();
     } catch (error) {
       console.warn('[calls] تعذر تحويل مخرج الصوت:', error);
-      toast.error('تعذر تحويل مخرج الصوت. حاول مرة أخرى.');
+      toast.error(t('calls.audioRouteFailed'));
     } finally {
       speakerToggleRef.current = false;
     }
@@ -1925,11 +1928,11 @@ export default function CallManager({
     const handleOpenPicker = (event: Event) => {
       readContactFromEvent(event);
       if (!contactRef.current) {
-        toast.info('افتح محادثة مع الشخص الذي تريد الاتصال به أولاً.');
+        toast.info(t('calls.openConversationFirst'));
         return;
       }
       if (callRef.current) {
-        toast.info('لديك مكالمة جارية بالفعل.');
+        toast.info(t('calls.callInProgress'));
         return;
       }
       setPickerOpen(true);
@@ -1958,7 +1961,7 @@ export default function CallManager({
           setMinimizedPosition(null);
           return;
         }
-        toast.info('انتهت المكالمة الواردة أو لم تعد متاحة.');
+        toast.info(t('calls.incomingCallExpired'));
       });
     };
     window.addEventListener(OPEN_CALL_PICKER_EVENT, handleOpenPicker);
@@ -2304,16 +2307,16 @@ export default function CallManager({
                 }}
                 onPointerCancel={() => { sheetDragStartYRef.current = null; }}
               />
-              <button type="button" className="aani-call-sheet-close" aria-label="إغلاق" onClick={closePicker}><X size={18} /></button>
-              <h2 id="aani-call-sheet-title" className="aani-call-sheet-title">بدء مكالمة</h2>
+              <button type="button" className="aani-call-sheet-close" aria-label={t('common.close')} onClick={closePicker}><X size={18} /></button>
+              <h2 id="aani-call-sheet-title" className="aani-call-sheet-title">{t('calls.startCall')}</h2>
               <div className="aani-call-options">
                 <button type="button" className="aani-call-option" onClick={() => void startCall('audio')}>
                   <span className="aani-call-option-icon"><Phone size={21} /></span>
-                  <span>اتصال صوتي</span>
+                  <span>{t('calls.audioCall')}</span>
                 </button>
                 <button type="button" className="aani-call-option" onClick={() => void startCall('video')}>
                   <span className="aani-call-option-icon"><Video size={21} /></span>
-                  <span>اتصال فيديو</span>
+                  <span>{t('calls.videoCall')}</span>
                 </button>
               </div>
             </section>
@@ -2328,7 +2331,7 @@ export default function CallManager({
             role={isMinimized ? 'button' : 'dialog'}
             tabIndex={isMinimized ? 0 : undefined}
             aria-modal={isMinimized ? undefined : true}
-            aria-label={callState.mode === 'video' ? 'مكالمة فيديو' : 'مكالمة صوتية'}
+            aria-label={callState.mode === 'video' ? t('calls.videoCall') : t('calls.audioCall')}
             onClick={event => {
               if (isMinimized) {
                 if (skipMinimizedClickRef.current) {
@@ -2370,7 +2373,7 @@ export default function CallManager({
               <button
                 type="button"
                 className="aani-call-minimize"
-                aria-label="تصغير المكالمة"
+                aria-label={t('calls.minimize')}
                 onClick={event => {
                   event.stopPropagation();
                   setLocalPipPosition(null);
@@ -2382,7 +2385,7 @@ export default function CallManager({
             )}
             {showActiveVideo && (
               <>
-                <video ref={remoteVideoRef} className="aani-call-remote-video" muted autoPlay playsInline aria-label="فيديو الطرف الآخر" />
+                <video ref={remoteVideoRef} className="aani-call-remote-video" muted autoPlay playsInline aria-label={t('calls.remoteVideo')} />
                 <div className="aani-call-video-shade" />
                 {callState.localStream && !callState.cameraOff && (
                   <video
@@ -2395,7 +2398,7 @@ export default function CallManager({
                     muted
                     autoPlay
                     playsInline
-                    aria-label="الفيديو المحلي، اسحب لتحريكه واضغط مرتين لتغيير الحجم"
+                    aria-label={t('calls.localVideoDragHint')}
                     onPointerDown={handleLocalPipPointerDown}
                     onPointerMove={handleLocalPipPointerMove}
                     onPointerUp={handleLocalPipPointerUp}
@@ -2434,18 +2437,18 @@ export default function CallManager({
                         </span>
                       </h2>
                       <p className={`aani-call-status ${callState.phase === 'outgoing' ? 'aani-call-status-outgoing' : 'aani-call-status-incoming'}${callState.terminalStatus ? ` aani-call-status-terminal aani-call-status-terminal-${callState.terminalStatus}` : ''}${!callState.terminalStatus && (callState.accepting || (callState.phase === 'outgoing' && !callState.ringing)) ? ' aani-call-status-connecting' : ''}`}>
-                        {callState.terminalStatus === 'ended' ? 'تم إنهاء المكالمة'
-                          : callState.terminalStatus === 'declined' ? 'تم رفض المكالمة'
-                            : callState.terminalStatus === 'no-answer' ? 'لا يوجد رد...'
-                              : callState.terminalStatus === 'busy' ? 'خط مشغول...'
+                        {callState.terminalStatus === 'ended' ? t('calls.statusEnded')
+                          : callState.terminalStatus === 'declined' ? t('calls.statusDeclined')
+                            : callState.terminalStatus === 'no-answer' ? t('calls.statusNoAnswer')
+                              : callState.terminalStatus === 'busy' ? t('calls.statusBusy')
                                 : callState.phase === 'outgoing'
-                                  ? callState.ringing ? 'يرن...' : 'جاري الاتصال...'
+                                  ? callState.ringing ? t('calls.statusRinging') : t('calls.statusDialing')
                                   : callState.accepting
-                                    ? 'جاري التوصيل'
-                                    : `مكالمة ${callState.mode === 'video' ? 'فيديو' : 'صوتية'} واردة`}
+                                    ? t('calls.statusConnecting')
+                                    : callState.mode === 'video' ? t('calls.incomingVideo') : t('calls.incomingAudio')}
                         {!callState.terminalStatus && callState.phase === 'incoming' && <span className="aani-call-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>}
                       </p>
-                      {callState.terminalStatus === 'ended' && <span className="aani-call-duration visible" aria-label={`مدة المكالمة ${activeDuration}`}>مدة المكالمة {activeDuration}</span>}
+                      {callState.terminalStatus === 'ended' && <span className="aani-call-duration visible" aria-label={t('calls.duration', { duration: activeDuration })}>{t('calls.duration', { duration: activeDuration })}</span>}
                     </div>
                   </div>
                 ) : (
@@ -2474,14 +2477,14 @@ export default function CallManager({
                         </h2>
                       )}
                       <p className={`aani-call-status${callState.terminalStatus === 'ended' ? ' aani-call-status-ended' : ''}`}>
-                        {callState.terminalStatus === 'ended' ? 'تم إنهاء المكالمة' : 'المكالمة متصلة'}
+                        {callState.terminalStatus === 'ended' ? t('calls.statusEnded') : t('calls.active')}
                       </p>
                       {callState.mode === 'audio' && (callState.terminalStatus === 'ended'
-                        ? <span className="aani-call-duration visible" aria-label={`مدة المكالمة ${activeDuration}`}>مدة المكالمة {activeDuration}</span>
-                        : <span className="aani-call-timer aani-call-timer-active" aria-label={`مدة المكالمة ${activeDuration}`}>{activeDuration}</span>)}
+                        ? <span className="aani-call-duration visible" aria-label={t('calls.duration', { duration: activeDuration })}>{t('calls.duration', { duration: activeDuration })}</span>
+                        : <span className="aani-call-timer aani-call-timer-active" aria-label={t('calls.duration', { duration: activeDuration })}>{activeDuration}</span>)}
                     </div>
                     {callState.terminalStatus !== 'ended' && callState.mode === 'audio' && callState.localStream && !callState.cameraOff && (
-                      <video ref={localVideoRef} className="aani-call-local-video aani-call-local-video-audio" muted autoPlay playsInline aria-label="الفيديو المحلي" />
+                      <video ref={localVideoRef} className="aani-call-local-video aani-call-local-video-audio" muted autoPlay playsInline aria-label={t('calls.localVideo')} />
                     )}
                   </>
                 )}
@@ -2489,26 +2492,26 @@ export default function CallManager({
               </>
             )}
             {callState.phase !== 'incoming' && callState.mode === 'video' && callState.phase !== 'active' && callState.localStream && (
-              <video ref={localVideoRef} className="aani-call-local-video" muted autoPlay playsInline aria-label="الفيديو المحلي" />
+              <video ref={localVideoRef} className="aani-call-local-video" muted autoPlay playsInline aria-label={t('calls.localVideo')} />
             )}
             <div className={`aani-call-controls${callState.phase === 'outgoing' ? ' aani-call-controls-outgoing' : ''}${callState.phase === 'active' ? ' aani-call-controls-active' : ''}${callState.phase === 'incoming' ? ` aani-call-controls-incoming${callState.accepting ? ' is-accepting' : ''}${callState.dismissing ? ' is-dismissing' : ''}` : ''}${callState.terminalStatus ? ' aani-call-controls-fading' : ''}`}>
               {callState.phase === 'incoming' ? (
                 <>
-                  <button type="button" className="aani-call-control aani-call-control-incoming is-reject" aria-label="رفض المكالمة" disabled={callState.accepting || callState.dismissing} onClick={() => rejectOrEndCall('declined')}><Phone size={28} /></button>
-                  <button type="button" className="aani-call-control aani-call-control-incoming is-accept" aria-label="قبول المكالمة" aria-busy={callState.accepting} disabled={callState.accepting || callState.dismissing} onClick={() => void acceptCall()}><Phone size={28} /></button>
+                  <button type="button" className="aani-call-control aani-call-control-incoming is-reject" aria-label={t('calls.decline')} disabled={callState.accepting || callState.dismissing} onClick={() => rejectOrEndCall('declined')}><Phone size={28} /></button>
+                  <button type="button" className="aani-call-control aani-call-control-incoming is-accept" aria-label={t('calls.accept')} aria-busy={callState.accepting} disabled={callState.accepting || callState.dismissing} onClick={() => void acceptCall()}><Phone size={28} /></button>
                 </>
               ) : callState.phase === 'outgoing' ? (
                 <>
-                  <button type="button" className={`aani-call-control aani-call-control-outgoing${callState.muted ? ' is-muted' : ''}`} aria-label={callState.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'} aria-pressed={callState.muted} onClick={toggleMute}><Mic size={25} /></button>
-                  <button type="button" className="aani-call-control aani-call-control-outgoing is-end" aria-label="إلغاء الاتصال" onClick={() => rejectOrEndCall('ended')}><Phone size={28} /></button>
+                  <button type="button" className={`aani-call-control aani-call-control-outgoing${callState.muted ? ' is-muted' : ''}`} aria-label={callState.muted ? t('calls.unmute') : t('calls.mute')} aria-pressed={callState.muted} onClick={toggleMute}><Mic size={25} /></button>
+                  <button type="button" className="aani-call-control aani-call-control-outgoing is-end" aria-label={t('calls.cancelCall')} onClick={() => rejectOrEndCall('ended')}><Phone size={28} /></button>
                 </>
               ) : (
                 <>
-                  <button type="button" className={`aani-call-control${callState.muted ? ' is-active is-muted' : ''}`} aria-label={callState.muted ? 'إلغاء كتم الصوت' : 'كتم الصوت'} aria-pressed={callState.muted} onClick={toggleMute} disabled={!callState.localStream || callState.dismissing}>{callState.muted ? <MicOff size={22} /> : <Mic size={22} />}</button>
-                  <button type="button" className={`aani-call-control${callState.cameraOff ? ' is-active' : ''}`} aria-label={callState.cameraOff ? 'تشغيل الكاميرا' : 'إيقاف الكاميرا'} aria-pressed={!callState.cameraOff} onClick={() => void toggleCamera()} disabled={!callState.localStream || callState.dismissing}>{callState.cameraOff ? <VideoOff size={22} /> : <Camera size={22} />}</button>
-                  {!callState.cameraOff && <button type="button" className="aani-call-control" aria-label={cameraFacingModeRef.current === 'user' ? 'التبديل إلى الكاميرا الخلفية' : 'التبديل إلى الكاميرا الأمامية'} onClick={() => void flipCamera()} disabled={!callState.localStream || callState.dismissing}><RefreshCw size={22} /></button>}
-                  <button type="button" className={`aani-call-control${!callState.speakerOn ? ' is-active' : ''}`} aria-label={callState.speakerOn ? 'إيقاف مكبر الصوت' : 'تشغيل مكبر الصوت'} aria-pressed={callState.speakerOn} onClick={toggleSpeaker} disabled={callState.dismissing}>{callState.speakerOn ? <Volume2 size={22} /> : <VolumeX size={22} />}</button>
-                  <button type="button" className="aani-call-control is-end" aria-label="إنهاء المكالمة" disabled={callState.dismissing} onClick={() => rejectOrEndCall('ended')}><PhoneOff size={24} /></button>
+                  <button type="button" className={`aani-call-control${callState.muted ? ' is-active is-muted' : ''}`} aria-label={callState.muted ? t('calls.unmute') : t('calls.mute')} aria-pressed={callState.muted} onClick={toggleMute} disabled={!callState.localStream || callState.dismissing}>{callState.muted ? <MicOff size={22} /> : <Mic size={22} />}</button>
+                  <button type="button" className={`aani-call-control${callState.cameraOff ? ' is-active' : ''}`} aria-label={callState.cameraOff ? t('calls.cameraOn') : t('calls.cameraOff')} aria-pressed={!callState.cameraOff} onClick={() => void toggleCamera()} disabled={!callState.localStream || callState.dismissing}>{callState.cameraOff ? <VideoOff size={22} /> : <Camera size={22} />}</button>
+                  {!callState.cameraOff && <button type="button" className="aani-call-control" aria-label={cameraFacingModeRef.current === 'user' ? t('calls.switchToBackCamera') : t('calls.switchToFrontCamera')} onClick={() => void flipCamera()} disabled={!callState.localStream || callState.dismissing}><RefreshCw size={22} /></button>}
+                  <button type="button" className={`aani-call-control${!callState.speakerOn ? ' is-active' : ''}`} aria-label={callState.speakerOn ? t('calls.speakerOff') : t('calls.speakerOn')} aria-pressed={callState.speakerOn} onClick={toggleSpeaker} disabled={callState.dismissing}>{callState.speakerOn ? <Volume2 size={22} /> : <VolumeX size={22} />}</button>
+                  <button type="button" className="aani-call-control is-end" aria-label={t('calls.end')} disabled={callState.dismissing} onClick={() => rejectOrEndCall('ended')}><PhoneOff size={24} /></button>
                 </>
               )}
             </div>

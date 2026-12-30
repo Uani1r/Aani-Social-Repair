@@ -2,6 +2,7 @@ import { AtSign, Link2, MapPin, X } from 'lucide-react';
 import { Link } from 'wouter';
 
 import type { PostMetadataTag } from '@/lib/types';
+import { useTranslation } from '@/i18n';
 import FitSingleLineName from '@/components/FitSingleLineName';
 
 type PostMetadataChipsProps = {
@@ -20,6 +21,7 @@ export default function PostMetadataChips({
   onMentionClick,
   hideMentions = false,
 }: PostMetadataChipsProps) {
+  const { t } = useTranslation();
   // وسام الغلاف ووسام tagged_users وسيلة تخزين وليست شرائح معروضة،
   // وشرائح الإشارة تُخفى للمنشورات غير النصية (الإشارة تظهر في الرأس)
   const visibleTags = tags.filter(tag =>
@@ -67,7 +69,7 @@ export default function PostMetadataChips({
             {onRemove && (
               <button
                 type="button"
-                aria-label={`إزالة ${tag.kind === 'location' ? 'الموقع' : tag.kind === 'link' ? 'الرابط' : 'الإشارة'}`}
+                aria-label={t(tag.kind === 'location' ? 'posts.removeLocation' : tag.kind === 'link' ? 'posts.removeLink' : 'posts.removeMention')}
                 onClick={() => onRemove(index)}
                 className="ml-1 grid h-7 w-7 shrink-0 place-items-center rounded-full text-violet-200/70 transition hover:bg-white/10 hover:text-white"
               >

@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { TwemojiEmoji } from '@/components/TwemojiText';
 import { SignedImage } from '@/components/SignedMedia';
 
@@ -13,7 +14,7 @@ export function parseChatStickerMessage(content: string): ChatStickerPayload | n
     const parsed: unknown = JSON.parse(content.slice(CHAT_STICKER_MESSAGE_PREFIX.length));
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
     const value = parsed as Record<string, unknown>;
-    const label = typeof value.label === 'string' ? value.label.slice(0, 120) : 'ملصق';
+    const label = typeof value.label === 'string' ? value.label.slice(0, 120) : t('ui.stickerLabel');
     if (typeof value.emoji === 'string' && value.emoji.length > 0 && value.emoji.length <= 32) {
       return { emoji: value.emoji, label };
     }

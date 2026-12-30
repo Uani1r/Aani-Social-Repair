@@ -39,6 +39,7 @@ import {
   subscribeBackgroundMediaSuspension,
 } from '@/lib/activeVideo';
 import { impressionContentTypeForPost, observeFeedImpression } from '@/lib/impressions';
+import { useTranslation } from '@/i18n';
 
 /** عنوان الصوت المعروض للمنشور: الموسيقى المرفقة أو الصوت الأصلي باسم صاحبه */
 const postSoundLabel = (post: Post): string =>
@@ -108,6 +109,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
   onRetryPending?: () => void;
   onDismissPending?: () => void;
 }) {
+  const { t } = useTranslation();
   const [commentText, setCommentText] = useState('');
   const [comments, setComments] = useState<FeedPostComment[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -365,7 +367,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
     } catch {
       setCommentsCount(previousCount);
       setCommentText(value);
-      alert('تعذر نشر التعليق. حاول مرة أخرى.');
+      alert(t('posts.commentFailed'));
     } finally {
       setBusy(false);
     }
@@ -376,7 +378,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
     if (!supabaseConfigured || busy) return;
     const content = editContent.trim();
     if (post.type === 'text' && !content) {
-      alert('لا يمكن أن يكون المنشور النصي فارغًا.');
+      alert(t('posts.textEmpty'));
       return;
     }
 
@@ -387,7 +389,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       if (replacementFile) {
         const expectedType = post.type === 'photo' ? 'image/' : 'video/';
         if (!replacementFile.type.startsWith(expectedType)) {
-          throw new Error(post.type === 'photo' ? 'اختر صورة بدلًا من الفيديو.' : 'اختر فيديو بدلًا من الصورة.');
+          throw new Error(post.type === 'photo' ? t('posts.chooseImageNotVideo') : t('posts.chooseVideoNotImage'));
         }
         const safeName = replacementFile.name.replace(/[^a-zA-Z0-9._-]/g, '-');
         const path = `${currentUserId}/${Date.now()}-${safeName}`;
@@ -406,7 +408,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       setReplacementFile(null);
       onRefresh();
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'تعذر تعديل المنشور. حاول مرة أخرى.');
+      alert(error instanceof Error ? error.message : t('posts.editFailed'));
     } finally {
       setBusy(false);
     }
@@ -424,12 +426,12 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       if (result.error) throw result.error;
     } catch {
       setFeedback(previousFeedback);
-      alert('تعذر حفظ اختيارك. حاول مرة أخرى.');
+      alert(t('posts.feedbackSaveFailed'));
     }
   };
 
   const reportPost = async () => {
-    const reason = window.prompt('ما سبب الإبلاغ عن هذا المنشور؟');
+    const reason = window.prompt(t('posts.reportPrompt'));
     if (!reason?.trim() || !supabaseConfigured) return;
     // الجدول في قاعدة البيانات هو public.reports (لا يوجد post_reports)،
     // وأعمدته post_id / reporter_id / reason مطابقة لما يُرسل هنا.
@@ -439,21 +441,21 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       reason: reason.trim(),
     });
     if (error) {
-      alert(error.code === '23505' ? 'سبق أن أبلغت عن هذا المنشور.' : 'تعذر إرسال البلاغ. حاول مرة أخرى.');
+      alert(error.code === '23505' ? t('posts.alreadyReported') : t('posts.reportFailed'));
       return;
     }
-    alert('تم إرسال البلاغ للمراجعة.');
+    alert(t('posts.reportSent'));
   };
 
   const handleDeletePost = async () => {
     if (!supabaseConfigured) return;
-    if (!confirm('هل أنت تأكد من رغبتك في حذف هذا المنشور؟')) return;
+    if (!confirm(t('posts.deleteConfirm'))) return;
     // مسار المالك يبقى كما هو: حذف الصف بشرط الملكية، وTrigger
     // media_deletion_jobs يسجّل روابط الوسائط لتنظيف ImageKit.
     if (post.user_id === currentUserId) {
       const { error } = await supabase.from('posts').delete().eq('id', post.id).eq('user_id', currentUserId);
       if (error) {
-        alert('تعذر حذف المنشور. حاول مرة أخرى.');
+        alert(t('posts.deleteFailed'));
         return;
       }
       onRefresh();
@@ -462,14 +464,14 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
     // الحذف الإداري عبر RPC يتحقق من admin.content.moderate خادمياً.
     const result = await adminDeletePost({ postId: post.id });
     if (!result.ok || result.data?.ok !== true) {
-      alert('تعذر حذف المنشور. حاول مرة أخرى.');
+      alert(t('posts.deleteFailed'));
       return;
     }
     onRefresh();
   };
 
   const handlePromotePost = () => {
-    alert('خدمة ترويج المنشورات غير متاحة بعد.');
+    alert(t('posts.promoteUnavailable'));
   };
 
   return (
@@ -477,7 +479,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       {post.repost_attribution && (
         <div className={`flex flex-wrap items-center gap-1.5 pt-2 text-[11px] text-zinc-500 ${isMainFeedImage ? 'px-4' : 'px-1'}`} data-name-row="true">
           <Repeat size={12} aria-hidden="true" />
-          <span>قام</span>
+          <span>{t('posts.repostedByPrefix')}</span>
           <span
             className={`${post.repost_attribution.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
             data-name-row="true"
@@ -498,13 +500,13 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
               </span>
             ) : null}
           </span>
-          <span>بإعادة نشر هذا المنشور</span>
+          <span>{t('posts.repostedBySuffix')}</span>
         </div>
       )}
       <header className={`flex w-full items-start gap-4 ${isMainFeedVideo ? 'video-post-header' : ''} ${isMainFeedImage ? 'px-4 pt-3' : ''}`}>
         <Link
           href={`/profile/${post.user_id}`}
-          aria-label={`عرض ملف ${displayName(post.author)}`}
+          aria-label={t('posts.viewProfileOf', { name: displayName(post.author) })}
           className="block shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f1a17f]"
         >
           <Avatar profile={post.author} large={!isMainFeedVideo} />
@@ -545,7 +547,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       </header>
 
       {pendingState && (
-        <section className={`mt-3 rounded-xl border border-white/10 bg-white/[0.04] p-3 ${isMainFeedVideo ? 'video-post-pending' : ''} ${isMainFeedImage ? 'mx-4' : ''}`} aria-label="حالة نشر المنشور">
+        <section className={`mt-3 rounded-xl border border-white/10 bg-white/[0.04] p-3 ${isMainFeedVideo ? 'video-post-pending' : ''} ${isMainFeedImage ? 'mx-4' : ''}`} aria-label={t('posts.publishStatus')}>
           <div className="mb-2 flex items-center justify-between gap-3 text-xs">
             <span className="flex items-center gap-2 text-zinc-200">
               {pendingState.stage === 'success' || pendingState.stage === 'ready' ? (
@@ -555,28 +557,28 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
               ) : (
                 <Loader2 size={15} className="animate-spin text-[#f1a17f]" />
               )}
-              {pendingState.phaseLabel || (pendingState.stage === 'uploading' ? 'جارٍ رفع الوسائط' : pendingState.stage === 'processing' ? 'جارٍ ضغط الفيديو وتجهيزه' : pendingState.stage === 'publishing' ? 'جارٍ حفظ المنشور' : pendingState.stage === 'ready' ? 'تم رفع الفيديو ونشره' : pendingState.stage === 'success' ? 'تم نشر المنشور' : 'تعذر نشر المنشور')}
+              {pendingState.phaseLabel || (pendingState.stage === 'uploading' ? t('posts.stageUploading') : pendingState.stage === 'processing' ? t('posts.stageProcessing') : pendingState.stage === 'publishing' ? t('posts.stagePublishing') : pendingState.stage === 'ready' ? t('posts.stageReady') : pendingState.stage === 'success' ? t('posts.stageSuccess') : t('posts.stageFailed'))}
             </span>
             {pendingState.stage !== 'failed' && <span className="text-zinc-400">{pendingState.progress}%</span>}
           </div>
           {pendingState.stage !== 'failed' && (
             <>
-              <div className="h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="تقدم النشر" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pendingState.progress}>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label={t('posts.publishProgress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pendingState.progress}>
                 <div className={`h-full rounded-full transition-[width] duration-200 ${pendingState.stage === 'success' || pendingState.stage === 'ready' ? 'bg-emerald-400' : 'bg-[#f1a17f]'}`} style={{ width: `${pendingState.progress}%` }} />
               </div>
               {pendingState.cancel && pendingState.stage !== 'ready' && pendingState.stage !== 'success' && (
-                <button type="button" onClick={pendingState.cancel} className="mt-2 rounded-full bg-white/10 px-3 py-1 text-[11px] text-zinc-300 hover:bg-white/15">إلغاء</button>
+                <button type="button" onClick={pendingState.cancel} className="mt-2 rounded-full bg-white/10 px-3 py-1 text-[11px] text-zinc-300 hover:bg-white/15">{t('common.cancel')}</button>
               )}
             </>
           )}
           {pendingState.stage === 'failed' && (
             <>
-              <p role="alert" data-video-test-visible="true" className="text-xs leading-5 text-rose-300">{pendingState.error || 'حدث خطأ غير متوقع أثناء النشر.'}</p>
+              <p role="alert" data-video-test-visible="true" className="text-xs leading-5 text-rose-300">{pendingState.error || t('posts.unexpectedPublishError')}</p>
               <div className="mt-2 flex items-center gap-2">
                 <button type="button" onClick={onRetryPending} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs text-white hover:bg-white/15">
-                  <RotateCcw size={13} /> إعادة المحاولة
+                  <RotateCcw size={13} /> {t('common.retry')}
                 </button>
-                <button type="button" onClick={onDismissPending} className="rounded-full px-3 py-1.5 text-xs text-zinc-400 hover:bg-white/5">إزالة</button>
+                <button type="button" onClick={onDismissPending} className="rounded-full px-3 py-1.5 text-xs text-zinc-400 hover:bg-white/5">{t('posts.dismiss')}</button>
               </div>
             </>
           )}
@@ -653,7 +655,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
       {Boolean(post.sound_id || post.audio_url || postSoundLabel(post)) && (
         <PostAudioBadge
           soundId={post.sound_id || null}
-          title={postSoundLabel(post) || 'الصوت الأصلي'}
+          title={postSoundLabel(post) || t('posts.originalSound')}
           creatorName={displayName(post.author)}
           sourceVideoUrl={post.audio_url || null}
           previewUrl={post.sound?.preview_url || null}
@@ -744,7 +746,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
               type="button"
               onClick={toggleLike}
               aria-pressed={liked}
-              aria-label={liked ? 'إلغاء الإعجاب' : 'إعجاب'}
+              aria-label={liked ? t('posts.unlike') : t('posts.like')}
               className="inline-flex items-center justify-center border-0 bg-transparent p-0 text-inherit"
             >
               <Heart
@@ -760,7 +762,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
                 type="button"
                 onClick={() => setShowLikesSheet(true)}
                 className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-inherit"
-                aria-label="عرض قائمة الإعجابات"
+                aria-label={t('posts.viewLikes')}
               >
                 {likesCount}
               </button>
@@ -776,19 +778,19 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
           )}
 
           {/* 3. إعادة النشر: أبيض دائماً، وعلامة صح عند التفعيل */}
-          <button type="button" className="post-action-btn flex items-center gap-1.5 text-white transition" onClick={toggleRepost} aria-pressed={reposted} aria-label={reposted ? 'إلغاء إعادة النشر' : 'إعادة النشر'}>
+          <button type="button" className="post-action-btn flex items-center gap-1.5 text-white transition" onClick={toggleRepost} aria-pressed={reposted} aria-label={reposted ? t('posts.undoRepost') : t('posts.repost')}>
             <RepostIcon active={reposted} size={21} />
             <span className="text-[13px]">{repostsCount}</span>
           </button>
 
           {/* 4. المشاركة */}
-          <button type="button" className="post-action-btn flex items-center gap-1.5 text-zinc-400 transition hover:text-purple-400" onClick={() => setShowShareSheet(true)} aria-label="مشاركة المنشور">
+          <button type="button" className="post-action-btn flex items-center gap-1.5 text-zinc-400 transition hover:text-purple-400" onClick={() => setShowShareSheet(true)} aria-label={t('posts.sharePost')}>
             <Send size={21} />
             <span className="text-[13px]">{sharesCount}</span>
           </button>
 
           {/* 5. الحفظ: مفرغ افتراضياً ويمتلئ أبيض عند الحفظ */}
-          <button type="button" className="post-action-btn flex items-center gap-1.5 text-white transition" onClick={toggleBookmark} aria-label={bookmarked ? 'إزالة من المحفوظات' : 'حفظ المنشور'} aria-pressed={bookmarked}>
+          <button type="button" className="post-action-btn flex items-center gap-1.5 text-white transition" onClick={toggleBookmark} aria-label={bookmarked ? t('posts.removeBookmark') : t('posts.savePost')} aria-pressed={bookmarked}>
             <Bookmark size={21} fill={bookmarked ? 'currentColor' : 'none'} />
           </button>
 
@@ -822,8 +824,8 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
               </div>
             ))}
             <form className="comment-form flex gap-1.5 mt-2 w-full" onSubmit={addComment}>
-              <input className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white w-full outline-none" value={commentText} onChange={e => setCommentText(e.target.value)} placeholder="إضافة تعليق..." />
-              <button className="button-primary text-xs px-3 py-1 shrink-0" type="submit" disabled={busy || !commentText.trim()}>نشر</button>
+              <input className="bg-zinc-950 border border-zinc-800 rounded-lg px-2.5 py-1 text-xs text-white w-full outline-none" value={commentText} onChange={e => setCommentText(e.target.value)} placeholder={t('posts.addCommentPlaceholder')} />
+              <button className="button-primary text-xs px-3 py-1 shrink-0" type="submit" disabled={busy || !commentText.trim()}>{t('posts.publish')}</button>
             </form>
           </div>
         )}

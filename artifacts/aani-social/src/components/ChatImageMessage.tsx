@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Eye, X } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@/i18n';
 import EmojiText from '@/components/TwemojiText';
 import { SignedImage } from '@/components/SignedMedia';
 import { resolveMediaUrl } from '@/lib/mediaAccess';
@@ -73,6 +74,7 @@ export default function ChatImageMessage({
   createdAt: string;
   onViewOnceOpened: (messageId: string, urls: string[]) => void;
 }) {
+  const { t } = useTranslation();
   const [viewed, setViewed] = useState(() => payload.viewOnce && (payload.opened === true || hasViewedOnce(currentUserId, messageId)));
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerOpening, setViewerOpening] = useState(false);
@@ -126,7 +128,7 @@ export default function ChatImageMessage({
       .filter((url): url is string => Boolean(url));
     if (!signedUrls.length) {
       setViewerOpening(false);
-      toast.error('تعذر تجهيز الصورة. تحقق من الاتصال وحاول مرة أخرى.');
+      toast.error(t('messages.imagePrepareFailed'));
       return;
     }
     let nextUrls = signedUrls;
@@ -164,7 +166,7 @@ export default function ChatImageMessage({
         setViewerOpen(false);
         setViewerLoading(false);
         setViewerOpening(false);
-        toast.error('تعذر تحميل الصورة المؤقتة بأمان. حاول مرة أخرى.');
+        toast.error(t('messages.temporaryImageLoadFailed'));
         return;
       }
     }
@@ -178,7 +180,7 @@ export default function ChatImageMessage({
     setViewerOpen(true);
     setViewerLoading(false);
     setViewerOpening(false);
-  }, [isMine, payload.opened, payload.urls, payload.viewOnce, viewed, viewerOpening]);
+  }, [isMine, payload.opened, payload.urls, payload.viewOnce, t, viewed, viewerOpening]);
 
   const closeViewerRef = useRef(closeViewer);
   useEffect(() => { closeViewerRef.current = closeViewer; }, [closeViewer]);
@@ -230,21 +232,21 @@ export default function ChatImageMessage({
       {payload.viewOnce ? (
         viewed || payload.opened ? (
           <div className="messages-image-once-viewed" dir="rtl">
-            <span>تم الفتح</span>
+            <span>{t('messages.viewOnceOpenedShort')}</span>
             {messageTime && <time>{messageTime}</time>}
           </div>
         ) : (
-          <button type="button" className="messages-image-once-button" onClick={() => void openViewer()} disabled={viewerOpening} aria-label="عرض الصورة المؤقتة" aria-busy={viewerOpening} dir="rtl">
+          <button type="button" className="messages-image-once-button" onClick={() => void openViewer()} disabled={viewerOpening} aria-label={t('messages.viewTemporaryImageAria')} aria-busy={viewerOpening} dir="rtl">
             <span className="messages-image-once-icon"><Eye size={18} /><b>1</b></span>
-            <span>صورة مؤقتة</span>
+            <span>{t('messages.temporaryImage')}</span>
             {messageTime && <time>{messageTime}</time>}
           </button>
         )
       ) : (
         <div className={`messages-image-grid${payload.urls.length > 1 ? ' has-multiple' : ''}`}>
           {payload.urls.map((url, index) => (
-            <button key={`${messageId}-${index}`} type="button" onClick={() => void openViewer()} aria-label={`عرض الصورة ${index + 1}`}>
-              <SignedImage src={url} alt={`صورة مرسلة ${index + 1}`} loading="lazy" />
+            <button key={`${messageId}-${index}`} type="button" onClick={() => void openViewer()} aria-label={t('messages.viewImageNumber', { index: index + 1 })}>
+              <SignedImage src={url} alt={t('messages.sentImageNumber', { index: index + 1 })} loading="lazy" />
             </button>
           ))}
         </div>
@@ -256,14 +258,14 @@ export default function ChatImageMessage({
           className="messages-media-viewer"
           role="dialog"
           aria-modal="true"
-          aria-label="عرض الصورة"
+          aria-label={t('messages.viewImage')}
           aria-busy={viewerLoading}
           onContextMenu={event => event.preventDefault()}
           onDragStart={event => event.preventDefault()}
         >
-          <button type="button" className="messages-media-viewer-close" aria-label="إغلاق الصورة" onClick={closeViewer}><X size={18} /></button>
+          <button type="button" className="messages-media-viewer-close" aria-label={t('messages.closeImage')} onClick={closeViewer}><X size={18} /></button>
           {viewerLoading && (
-            <div className="messages-media-viewer-loading" role="status" aria-label="جارٍ تحميل الصورة">
+            <div className="messages-media-viewer-loading" role="status" aria-label={t('messages.imageLoading')}>
               <span className="messages-media-pending-spinner" />
             </div>
           )}
@@ -273,7 +275,7 @@ export default function ChatImageMessage({
                 key={`${messageId}-full-${index}`}
                 ref={element => { viewerImagesRef.current[index] = element; }}
                 src={url}
-                alt="صورة مؤقتة"
+                alt={t('messages.temporaryImage')}
                 draggable={false}
                 onContextMenu={event => event.preventDefault()}
                 onDragStart={event => event.preventDefault()}

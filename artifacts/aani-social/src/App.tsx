@@ -18,7 +18,6 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import CommentsDrawer from '@/components/CommentsDrawer';
 import PasswordRecoverySheet from '@/components/PasswordRecoverySheet';
 import NotificationsModal from '@/components/NotificationsModal';
-import NotificationBanner from '@/components/NotificationBanner';
 import Shell from '@/components/Shell';
 import StoriesBar from '@/components/StoriesBar';
 import { AuthPage } from '@/pages/AuthPage';
@@ -54,11 +53,11 @@ import {
 } from '@/lib/pushNotifications';
 import { createNativePushManager } from '@/lib/pushNative';
 import { createCapacitorNativePushBridge } from '@/lib/capacitorPushBridge';
-import { resetNotificationBanners } from '@/lib/notificationBanner';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
 import type { StoryRow as StoryDmCardStory } from '@/components/StoryDmCard';
 import { readLocalUserPreferences, saveLocalUserPreferences, userPreferencesFromProfile } from '@/lib/userPreferences';
+import { syncLanguageFromAccount, useTranslation } from '@/i18n';
 import {
   applyFontSettings,
   readLocalFontPreference,
@@ -88,12 +87,12 @@ function BrandLoadingScreen() {
  * ولا دخول بلا جلسة. هيكل انتظار مع إعادة محاولة (تُعاد تلقائياً عند عودة الاتصال).
  */
 function SessionRestoreScreen({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
   return (
     <div
-      dir="rtl"
       className="loading-screen"
       role="status"
-      aria-label="جارٍ استعادة الجلسة…"
+      aria-label={t('errors.sessionRestore')}
       data-testid="session-restore-screen"
       style={{ padding: '24px', textAlign: 'center', lineHeight: 1.9 }}
     >
@@ -119,7 +118,7 @@ function SessionRestoreScreen({ onRetry }: { onRetry: () => void }) {
         style={{ marginTop: '16px', padding: '12px 20px' }}
         onClick={onRetry}
       >
-        إعادة المحاولة
+        {t('common.retry')}
       </button>
     </div>
   );
@@ -131,11 +130,11 @@ function SessionRestoreScreen({ onRetry }: { onRetry: () => void }) {
  * ولا الصفحات المحمية ولا أدوات الإدارة/المالية، ولا تعرض أي عملية كتابة.
  */
 function OfflinePreviewScreen({ profile, onRetry }: { profile: Profile | null; onRetry: () => void }) {
+  const { t } = useTranslation();
   const name = profile?.full_name || profile?.display_name || profile?.username || '';
   const username = profile?.username ? `@${profile.username.replace(/^@+/, '')}` : '';
   return (
     <div
-      dir="rtl"
       className="loading-screen"
       role="status"
       data-testid="offline-preview"
@@ -172,7 +171,7 @@ function OfflinePreviewScreen({ profile, onRetry }: { profile: Profile | null; o
             data-testid="offline-preview-badge"
             style={{ padding: '4px 10px', borderRadius: '999px', border: '1px solid rgba(255,255,255,.18)', fontSize: '12px', color: '#fafafa' }}
           >
-            معاينة دون اتصال
+            {t('errors.offlinePreview')}
           </span>
           <button
             type="button"
@@ -180,11 +179,11 @@ function OfflinePreviewScreen({ profile, onRetry }: { profile: Profile | null; o
             onClick={onRetry}
             style={{ padding: '8px 14px', borderRadius: '10px', border: '1px solid rgba(255,255,255,.18)', background: 'transparent', color: '#fafafa', cursor: 'pointer' }}
           >
-            إعادة المحاولة
+            {t('common.retry')}
           </button>
         </div>
         <p data-testid="offline-preview-note" style={{ margin: 0, fontSize: '12px', color: '#a8a8a8' }}>
-          البيانات المعروضة محفوظة من آخر تحميل ناجح لهذا الحساب. الوضع للقراءة فقط ولا يتيح النشر أو الرسائل أو التعديل حتى تعود الاتصال ويُتحقق من الحساب من الخادم.
+          {t('errors.offlinePreviewNote')}
         </p>
         <div aria-hidden="true" data-testid="offline-preview-skeleton" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <SkeletonBlock className="h-40 w-full rounded-2xl" />
@@ -301,6 +300,7 @@ function NotificationDiagnosticsRoute() {
 
 function App() {
   useModalBodyScrollLock();
+  const { t } = useTranslation();
   const {
     authLoading,
     authResolved,
@@ -343,13 +343,7 @@ function App() {
     },
   ), []);
 
-  // تبديل الحساب أو تسجيل الخروج: تُمسح بطاقات الإشعار ومؤقتاتها ومؤشرات
-  // الضغط، فلا تظهر بطاقة حساب سابق لحساب جديد. المتجر عالمي (خارج مكوّن)،
-  // فالمسح مطلوب صراحةً عند تغيّر المعرّف.
-  useEffect(() => {
-    resetNotificationBanners();
-  }, [user?.id]);
-  // تبديل الحساب أو الخروج يُبطل نتائج التسجيل السابقة ويسمح بتسجيل جديد.
+  // تبديل الحساب أو تسجيل الخروج: تُبطل نتائج التسجيل السابقة ويُسمح بتسجيل جديد.
   useEffect(() => {
     nativePush.setAccount(user?.id ?? null);
   }, [user?.id, nativePush]);
@@ -380,13 +374,11 @@ function App() {
   }, []);
 
   useEffect(() => {
-    const root = document.documentElement;
     if (!user?.id) {
-      // بلا حساب: المحفوظ محلياً (الخط والحجم) يُطبّق كما هو، بلا كتابة جديدة.
+      // بلا حساب: المحفوظ محلياً (الخط والحجم واللغة) يُطبّق كما هو، بلا كتابة جديدة.
       applyFontSettings(readLocalFontPreference(), readLocalFontSize());
       setTheme('dark');
-      root.lang = 'ar';
-      root.dir = 'rtl';
+      syncLanguageFromAccount(null);
       return;
     }
     const preferences = userPreferencesFromProfile(profile, readLocalUserPreferences(user.id));
@@ -399,8 +391,7 @@ function App() {
       readLocalFontSize(),
     );
     setTheme(preferences.appearance);
-    root.lang = preferences.language;
-    root.dir = preferences.language === 'ar' ? 'rtl' : 'ltr';
+    syncLanguageFromAccount(profile?.language_preference);
   }, [user?.id, profile?.notification_settings, profile?.appearance_preference, profile?.language_preference, profile?.hd_uploads, profile?.data_saver, profile?.font_preference, setTheme]);
   const [selectedPostForComments, setSelectedPostForComments] = useState<string | null>(null);
   const [selectedCommentIdForComments, setSelectedCommentIdForComments] = useState<string | null>(null);
@@ -590,11 +581,11 @@ function App() {
             onSignOut={() => void handleSignOut()}
           />
         ) : mfaGate.state.status === 'blocked' || mfaGate.state.status === 'unavailable' ? (
-          <div className="loading-screen" role="alert" style={{ direction: 'rtl', padding: '24px', textAlign: 'center' }}>
+          <div className="loading-screen" role="alert" style={{ padding: '24px', textAlign: 'center' }}>
             <AaniBrandLogo className="loading-brand-logo" background />
             <p style={{ marginTop: '16px', lineHeight: 1.8 }}>{mfaGate.state.message}</p>
             <button type="button" style={{ marginTop: '12px', padding: '12px 20px' }} onClick={() => void handleSignOut()}>
-              تسجيل الخروج
+              {t('settings.signOut')}
             </button>
           </div>
         ) : suspensionGate.screen === 'suspended' ? (
@@ -770,8 +761,6 @@ function App() {
         )}
       </WouterRouter>
       <GlobalErrorToast />
-      {/* بطاقة الإشعار الزجاجية: مسار العرض الوحيد للإشعارات داخل التطبيق. */}
-      <NotificationBanner />
       {/* تشخيص فشل النشر في الإنتاج: زر يظهر بعد أول فشل، ولوحة تفاصيل مع نسخ. */}
       <PublishErrorBadge />
       <PublishErrorPanel />

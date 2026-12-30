@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@/i18n';
 import { accountAuthErrorMessage, MIN_PASSWORD_LENGTH } from '@/lib/accountAuth';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 
@@ -27,6 +28,7 @@ export default function PasswordRecoverySheet({
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [saving, setSaving] = useState(false);
+  const { t } = useTranslation();
 
   useEffect(() => {
     if (!open) return;
@@ -49,15 +51,15 @@ export default function PasswordRecoverySheet({
     event.preventDefault();
     if (saving) return;
     if (!supabaseConfigured) {
-      toast.error('إعدادات الاتصال بقاعدة البيانات غير مكتملة.');
+      toast.error(t('auth.recoveryDbIncomplete'));
       return;
     }
     if (password.length < MIN_PASSWORD_LENGTH) {
-      toast.error(`اختر كلمة مرور من ${MIN_PASSWORD_LENGTH} أحرف على الأقل.`);
+      toast.error(t('auth.recoveryPasswordMinLength', { min: MIN_PASSWORD_LENGTH }));
       return;
     }
     if (password !== confirmation) {
-      toast.error('كلمتا المرور غير متطابقتين.');
+      toast.error(t('auth.recoveryPasswordMismatch'));
       return;
     }
 
@@ -69,9 +71,9 @@ export default function PasswordRecoverySheet({
       setPassword('');
       setConfirmation('');
       onSaved();
-      toast.success('تم تعيين كلمة المرور. جلستك ما زالت قائمة.');
+      toast.success(t('auth.recoverySuccess'));
     } catch (error) {
-      toast.error(accountAuthErrorMessage(error, 'تعذر تعيين كلمة المرور. اطلب رابط تحقق جديداً ثم حاول مجدداً.'));
+      toast.error(accountAuthErrorMessage(error, t('auth.recoveryFailed')));
     } finally {
       setSaving(false);
     }
@@ -87,13 +89,13 @@ export default function PasswordRecoverySheet({
         className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#0a0a0a] p-5 text-white shadow-2xl"
         onClick={event => event.stopPropagation()}
       >
-        <h3 id="password-recovery-title" className="text-base font-bold">تعيين كلمة مرور جديدة</h3>
+        <h3 id="password-recovery-title" className="text-base font-bold">{t('auth.recoveryTitle')}</h3>
         <p id="password-recovery-description" className="mt-2 text-sm leading-6 text-neutral-400">
-          تحققنا من ملكية بريد الحساب عبر الرابط. اختر كلمة مرور جديدة — جلستك على هذا الجهاز تبقى مفتوحة.
+          {t('auth.recoveryDescription')}
         </p>
         <form onSubmit={event => void savePassword(event)} className="mt-4 space-y-3">
           <label className="block space-y-1.5 text-xs font-semibold text-zinc-300" htmlFor="password-recovery-new">
-            كلمة المرور الجديدة
+            {t('auth.recoveryNewPassword')}
             <input
               id="password-recovery-new"
               type="password"
@@ -106,7 +108,7 @@ export default function PasswordRecoverySheet({
             />
           </label>
           <label className="block space-y-1.5 text-xs font-semibold text-zinc-300" htmlFor="password-recovery-confirm">
-            تأكيد كلمة المرور الجديدة
+            {t('auth.recoveryConfirmPassword')}
             <input
               id="password-recovery-confirm"
               type="password"
@@ -124,14 +126,14 @@ export default function PasswordRecoverySheet({
               onClick={onClose}
               className="flex-1 rounded-xl border border-white/10 bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10"
             >
-              إلغاء
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               disabled={saving || password.length < MIN_PASSWORD_LENGTH || password !== confirmation}
               className="flex-1 rounded-xl bg-white px-4 py-3 text-sm font-bold text-black transition hover:bg-zinc-200 disabled:cursor-wait disabled:opacity-60"
             >
-              {saving ? 'جارٍ الحفظ...' : 'حفظ كلمة المرور'}
+              {saving ? t('auth.recoverySaving') : t('auth.recoverySavePassword')}
             </button>
           </div>
         </form>

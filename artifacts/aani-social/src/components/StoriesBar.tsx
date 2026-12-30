@@ -7,6 +7,7 @@ import { USE_SOUND_EVENT, type StorySound } from '@/lib/sounds';
 import { isInstantAutoplayRejection, pauseInstant, playInstant, resumeInstant, stopInstant } from '@/lib/instantAudio';
 import { forgetMediaFailure, resolveMediaUrl } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
+import { useTranslation } from '@/i18n';
 import type { Profile } from '@/lib/types';
 import StoryAdOverlay from '@/components/ads/StoryAdOverlay';
 import { clearStoryInterstitialPreload, fetchAdsSettings, prepareStoryInterstitialPreload, storyAdDue } from '@/lib/ads';
@@ -162,6 +163,8 @@ export default function StoriesBar({
   pendingStoryId: string | null;
   onProfileStoryHandled: () => void;
 }) {
+  const { t, language } = useTranslation();
+  const direction = language === 'en' ? 'ltr' : 'rtl';
   const [groupedStories, setGroupedStories] = useState<Record<string, StoryRow[]>>({});
   const [archiveStories, setArchiveStories] = useState<StoryRow[]>([]);
   const [archiveLoading, setArchiveLoading] = useState(false);
@@ -385,7 +388,7 @@ export default function StoriesBar({
   const storyExtraTools: Array<{ key: string; label: string; action: () => void }> = [
     {
       key: 'close-friends',
-      label: 'الأصدقاء المقربون',
+      label: t('stories.closeFriends'),
       action: () => {
         setStoryDurationOpen(false);
         setStoryMoreOpen(false);
@@ -394,15 +397,15 @@ export default function StoriesBar({
     },
     {
       key: 'duration',
-      label: 'مدة عرض الستوري',
+      label: t('stories.duration'),
       action: () => setStoryDurationOpen(open => !open),
     },
     {
       key: 'crop',
-      label: 'قص الوسيط',
+      label: t('stories.cropMedia'),
       action: () => {
         if (!storyFile && !reshareStory?.media_url) {
-          toast.info('اختر صورة أو فيديو أولاً');
+          toast.info(t('stories.chooseMediaFirst'));
           return;
         }
         setStoryMoreOpen(false);
@@ -436,14 +439,14 @@ export default function StoriesBar({
       if (detail?.source !== 'story' || !detail.soundId) return;
       const sound: StorySound = {
         soundId: detail.soundId,
-        title: detail.title || 'الصوت المختار',
+        title: detail.title || t('stories.selectedSound'),
         sourceVideoUrl: detail.sourceVideoUrl ?? null,
         soundTrim: detail.soundTrim ?? null,
       };
       setStorySound(sound);
       setStoryMusicOpen(false);
       if (sound.sourceVideoUrl) playInstant(sound.sourceVideoUrl, { trim: sound.soundTrim, loop: true });
-      toast.success(`تم اختيار الصوت: ${sound.title}`);
+      toast.success(t('stories.soundSelected', { title: sound.title }));
     };
     window.addEventListener(USE_SOUND_EVENT, onUseSound);
     return () => window.removeEventListener(USE_SOUND_EVENT, onUseSound);
@@ -1079,7 +1082,7 @@ export default function StoriesBar({
     if (!pendingReshare) return;
     const expiresAt = pendingReshare.expires_at ? Date.parse(pendingReshare.expires_at) : Number.NaN;
     if (!pendingReshare.media_url || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-      toast.error('هذه القصة لم تعد متاحة لإعادة المشاركة');
+      toast.error(t('stories.reshareUnavailable'));
       onReshareHandled();
       return;
     }
@@ -1259,11 +1262,11 @@ export default function StoriesBar({
     event.currentTarget.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      toast.error('اختر صورة لإضافتها كملصق');
+      toast.error(t('stories.chooseStickerImage'));
       return;
     }
     if (file.size > 20 * 1024 * 1024) {
-      toast.error('حجم صورة الملصق يجب ألا يتجاوز 20 ميغابايت');
+      toast.error(t('stories.stickerTooLarge'));
       return;
     }
 
@@ -2138,7 +2141,7 @@ export default function StoriesBar({
   const handleDeleteStory = async () => {
     if (!supabaseConfigured || !currentStory) return;
     if (currentStory.user_id !== userId) return;
-    if (!confirm('هل أنت متأكد من رغبتك في حذف هذه الستوري؟')) return;
+    if (!confirm(t('stories.deleteConfirm'))) return;
     // حذف الصف فقط: Trigger جدول media_deletion_jobs يسجّل رابط الوسائط
     // وWorker الخادم يحذف ملف ImageKit بعد فحص المراجع الحية.
     const { error } = await supabase
@@ -2275,7 +2278,7 @@ export default function StoriesBar({
     setEditingStoryTextId(null);
 
     if (files.length > 1) {
-      toast.info('سيُستخدم أول وسيط مختار لنشر القصة');
+      toast.info(t('stories.firstMediaUsed'));
     }
 
     if (previewStoryUrlRef.current) {
@@ -2304,13 +2307,13 @@ export default function StoriesBar({
   };
 
   return (
-    <div className="contents" dir="rtl">
+    <div className="contents" dir={direction}>
       <input
         ref={storyStickerInputRef}
         type="file"
         accept="image/*"
         className="hidden"
-        aria-label="اختيار صورة كملصق للقصة"
+        aria-label={t('stories.chooseStickerAria')}
         onChange={handleStoryStickerFileChange}
       />
       <input
@@ -2318,7 +2321,7 @@ export default function StoriesBar({
         type="file"
         accept="image/*,video/*"
         className="sr-only"
-        aria-label="اختيار صورة أو فيديو للقصة"
+        aria-label={t('stories.chooseMediaAria')}
         onChange={event => {
           const files = Array.from(event.currentTarget.files || []);
           event.currentTarget.value = '';
@@ -2518,9 +2521,9 @@ export default function StoriesBar({
             setStoryMentions(people);
             setStoryMentionsOpen(false);
             if (people.length === 1) {
-              toast.success(`تمت الإشارة إلى ${displayName(people[0])}`);
+              toast.success(t('stories.mentionedOne', { name: displayName(people[0]) }));
             } else if (people.length > 1) {
-              toast.success(`تمت الإشارة إلى ${people.length} أشخاص`);
+              toast.success(t('stories.mentionedMany', { count: people.length }));
             }
           }}
           onCloseCloseFriends={() => setCloseFriendsOpen(false)}
@@ -2679,9 +2682,9 @@ export default function StoriesBar({
             setStoryMentions(people);
             setStoryMentionsOpen(false);
             if (people.length === 1) {
-              toast.success(`تمت الإشارة إلى ${displayName(people[0])}`);
+              toast.success(t('stories.mentionedOne', { name: displayName(people[0]) }));
             } else if (people.length > 1) {
-              toast.success(`تمت الإشارة إلى ${people.length} أشخاص`);
+              toast.success(t('stories.mentionedMany', { count: people.length }));
             }
           }}
           onCloseCloseFriends={() => setCloseFriendsOpen(false)}
@@ -2759,7 +2762,7 @@ export default function StoriesBar({
               setStoryFiltersOpen(open => !open);
             } else if (toolKey === 'draw') {
               if (!editorMediaUrl) {
-                toast.info('اختر صورة أو فيديو أولاً');
+                toast.info(t('stories.chooseMediaFirst'));
                 return;
               }
               setStoryTextEditorOpen(false);
@@ -2826,7 +2829,7 @@ export default function StoriesBar({
               setStoryMediaOffset({ x: 0, y: 0 });
               setStoryMediaRotate(0);
               setStoryCropOpen(false);
-              toast.success('تم قص الصورة');
+              toast.success(t('stories.imageCropped'));
               return;
             }
             setStoryMediaZoom(result.transform.zoom);

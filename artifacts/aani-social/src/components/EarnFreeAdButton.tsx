@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { adRewardPhaseLabel, createAdRewardPressController } from '@/lib/adRewardUi';
 import { earnAdReward, warmUpAdReward, type AdRewardPhase } from '@/lib/adRewards';
 import { refreshWalletBalance, setWalletBalanceUser } from '@/lib/walletBalanceLive';
+import { useTranslation } from '@/i18n';
 
 type EarnFreeAdButtonProps = {
   /** معرّف المستخدم الحالي: الهوية من الجلسة هنا، لا من رد الإعلان. */
@@ -32,6 +33,7 @@ type EarnFreeAdButtonProps = {
  *   (نافذة الشعبية والإعدادات) بلا callback محلي، ولو لم تُفتح نافذة الشعبية.
  */
 export default function EarnFreeAdButton({ currentUserId, className }: EarnFreeAdButtonProps) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<AdRewardPhase | null>(null);
   const controller = useMemo(
@@ -86,7 +88,7 @@ export default function EarnFreeAdButton({ currentUserId, className }: EarnFreeA
       className={className ?? 'flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-3 text-[13px] font-bold text-[#22C55E] transition hover:bg-[#222226] disabled:cursor-not-allowed disabled:opacity-60'}
     >
       <span aria-hidden="true">🎬</span>
-      <span className="whitespace-nowrap">{busy ? adRewardPhaseLabel(phase) : 'اكسب مجاناً'}</span>
+      <span className="whitespace-nowrap">{busy ? adRewardPhaseLabel(phase) : t('ui.earnFree')}</span>
     </button>
   );
 }

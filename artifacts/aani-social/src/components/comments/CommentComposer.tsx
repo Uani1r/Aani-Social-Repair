@@ -1,5 +1,6 @@
 import React from 'react';
 import { AtSign, Send, Sticker, X } from 'lucide-react';
+import { useTranslation } from '@/i18n';
 
 import type { CommentWithDetails } from '../../lib/interactions';
 import type { MentionQuery } from '../../lib/mentions';
@@ -58,7 +59,10 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
   onToggleStickerPicker,
   onInsertSticker,
   onSelectImage,
-}) => (
+}) => {
+  const { t } = useTranslation();
+
+  return (
   <footer
     className="comments-composer-footer shrink-0 space-y-2"
     style={{
@@ -68,7 +72,7 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
     {replyingTo && (
       <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1" data-name-row="true">
-          <span className="shrink-0">الرد على</span>
+          <span className="shrink-0">{t('comments.replyingToLabel')}</span>
           <span
             className={`${(replyingTo.profiles as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0`}
             data-name-row="true"
@@ -93,7 +97,7 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
           type="button"
           onClick={onCancelReply}
           className="text-zinc-400 hover:text-white"
-          aria-label="إلغاء الرد"
+          aria-label={t('comments.cancelReplyAria')}
         >
           <X size={14} />
         </button>
@@ -112,7 +116,7 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
         type="submit"
         disabled={submitting || (!content.trim() && !selectedImage)}
         className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-pink-600 text-white transition hover:bg-pink-500 disabled:cursor-not-allowed disabled:opacity-50"
-        aria-label="نشر التعليق"
+        aria-label={t('comments.publishCommentAria')}
       >
         <Send size={20} className="-rotate-45" />
       </button>
@@ -130,7 +134,7 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
           <div
             className="absolute bottom-full left-0 z-20 mb-3 grid grid-cols-5 gap-1 rounded-2xl border border-zinc-700 bg-zinc-900 p-2 shadow-xl"
             role="group"
-            aria-label="اختيار ملصق"
+            aria-label={t('comments.selectStickerAria')}
           >
             {stickers.map((sticker) => (
               <button
@@ -138,7 +142,7 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
                 type="button"
                 onClick={() => onInsertSticker(sticker)}
                 className="flex h-9 w-9 items-center justify-center rounded-lg text-xl hover:bg-zinc-800"
-                aria-label={`إضافة ${sticker}`}
+                aria-label={t('comments.addStickerAria', { sticker })}
               >
                 {sticker}
               </button>
@@ -152,11 +156,11 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
           value={content}
           onChange={onContentChange}
           onKeyDown={onKeyDown}
-          placeholder={replyingTo ? 'اكتب رداً...' : 'إضافة تعليق...'}
+          placeholder={replyingTo ? t('comments.replyPlaceholder') : t('comments.composerPlaceholder')}
           maxLength={2000}
           className="max-h-32 min-h-7 flex-1 resize-none bg-transparent px-1 text-right text-sm leading-7 text-zinc-100 placeholder-zinc-400 focus:outline-none"
           dir="rtl"
-          aria-label={replyingTo ? 'اكتب رداً' : 'إضافة تعليق'}
+          aria-label={replyingTo ? t('comments.replyInputAria') : t('comments.commentInputAria')}
         />
 
         <div className="mr-1 flex shrink-0 items-center gap-2 text-zinc-300">
@@ -164,8 +168,8 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
             type="button"
             onClick={onInsertMention}
             className="rounded-full p-1.5 transition hover:bg-zinc-700 hover:text-white"
-            title="إشارة @"
-            aria-label="إضافة إشارة"
+            title={t('comments.mentionTitle')}
+            aria-label={t('comments.addMentionAria')}
           >
             <AtSign size={22} strokeWidth={2.4} />
           </button>
@@ -174,8 +178,8 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
             type="button"
             onClick={onToggleStickerPicker}
             className="rounded-full p-1.5 transition hover:bg-zinc-700 hover:text-white"
-            title="ملصقات"
-            aria-label="اختيار ملصق"
+            title={t('comments.stickersTitle')}
+            aria-label={t('comments.selectStickerAria')}
             aria-expanded={showStickerPicker}
           >
             <Sticker size={22} strokeWidth={2.3} />
@@ -186,6 +190,7 @@ const CommentComposer: React.FC<CommentComposerProps> = ({
       </div>
     </form>
   </footer>
-);
+  );
+};
 
 export default CommentComposer;

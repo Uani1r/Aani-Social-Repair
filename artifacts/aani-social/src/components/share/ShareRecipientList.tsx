@@ -5,6 +5,7 @@ import FitSingleLineName from '../FitSingleLineName';
 import VerifiedBadge from '../VerifiedBadge';
 import ProfileAvatar from '@/components/ProfileAvatar';
 import { displayName, type Profile } from '../../lib/types';
+import { useTranslation } from '@/i18n';
 
 const ShareRecipientList = ({
   users,
@@ -18,13 +19,15 @@ const ShareRecipientList = ({
   term: string;
   selected: Set<string>;
   onToggleSelect: (userId: string) => void;
-}) => (
+}) => {
+  const { t } = useTranslation();
+  return (
   <div className="px-4 pt-1">
     <div className="flex items-center justify-between">
-      <span className="text-[11px] font-bold text-zinc-400">الأصدقاء والمتابَعون</span>
+      <span className="text-[11px] font-bold text-zinc-400">{t('ui.friendsAndFollowing')}</span>
       {selected.size > 0 && (
         <span className="text-[11px] font-bold text-pink-400">
-          تم اختيار {selected.size}
+          {t('ui.selectedCount', { count: selected.size })}
         </span>
       )}
     </div>
@@ -85,6 +88,7 @@ const ShareRecipientList = ({
       )}
     </div>
   </div>
-);
+  );
+};
 
 export default ShareRecipientList;

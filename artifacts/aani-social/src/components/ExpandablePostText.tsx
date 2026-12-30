@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { POST_TEXT_CLASS, postTextMaxHeight, postTextNeedsMore } from '@/lib/textLayout';
+import { useTranslation } from '@/i18n';
 
 type ExpandablePostTextProps = {
   text: string;
@@ -9,6 +10,7 @@ type ExpandablePostTextProps = {
 };
 
 export default function ExpandablePostText({ text, className = '', maxLines = 6 }: ExpandablePostTextProps) {
+  const { t } = useTranslation();
   const measurementRef = useRef<HTMLParagraphElement>(null);
   const [canExpand, setCanExpand] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -76,7 +78,7 @@ export default function ExpandablePostText({ text, className = '', maxLines = 6 
           onClick={() => setExpanded(current => !current)}
           className="mt-1 text-xs font-semibold text-violet-300 transition hover:text-violet-200"
         >
-          {expanded ? 'عرض أقل' : 'عرض المزيد'}
+          {expanded ? t('ui.showLess') : t('reels.showMore')}
         </button>
       )}
     </div>

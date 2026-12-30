@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 
 import { isAdPrivacyOptionsRequired, showAdPrivacyOptions } from '@/lib/adRewards';
+import { useTranslation } from '@/i18n';
 
 /**
  * مدخل خيارات الخصوصية للإعلانات (UMP).
@@ -13,6 +14,7 @@ import { isAdPrivacyOptionsRequired, showAdPrivacyOptions } from '@/lib/adReward
  *   (مثل SettingsModal) بموافقة منفصلة.
  */
 export function AdPrivacyOptionsButton(): ReactElement | null {
+  const { t } = useTranslation();
   const [required, setRequired] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -42,7 +44,7 @@ export function AdPrivacyOptionsButton(): ReactElement | null {
       }}
       className="w-full rounded-lg border border-[#3A3A3E] bg-[#1A1A1E] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed"
     >
-      خيارات خصوصية الإعلانات
+      {t('ui.privacyOptions')}
     </button>
   );
 }

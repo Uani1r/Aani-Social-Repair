@@ -13,6 +13,7 @@ import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { loadBlockedUserIds } from '@/lib/blockState';
 import { cleanUsername, displayName, type PostDestination, type PostMetadataTag, type Profile, type VideoCropTransform, type VideoTrimRange } from '@/lib/types';
 import { appendVideoTrimFragment, buildVideoMediaUrl } from '@/lib/videoMedia';
+import { useTranslation } from '@/i18n';
 
 type ComposerTagKind = PostMetadataTag['kind'];
 type TagTool = ComposerTagKind | null;
@@ -91,6 +92,7 @@ export default function CreatePostModal({
   onPublish,
   onClose,
 }: CreatePostModalProps) {
+  const { t } = useTranslation();
   const nextTagIdRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const soundAudioRef = useRef<HTMLAudioElement>(null);
@@ -179,7 +181,7 @@ export default function CreatePostModal({
     const timer = window.setTimeout(() => {
       const loadCandidates = async () => {
         if (!supabaseConfigured) {
-          setTagError('تعذر الاتصال بالحسابات الآن.');
+          setTagError(t('posts.mentionConnectionFailed'));
           setMentionCandidates([]);
           return;
         }
@@ -202,7 +204,7 @@ export default function CreatePostModal({
 
           if (cancelled) return;
           if (usernameResult.error && nameResult.error) {
-            setTagError('تعذر تحميل الحسابات. حاول مرة أخرى.');
+            setTagError(t('posts.mentionLoadFailed'));
             setMentionCandidates([]);
             return;
           }
@@ -215,7 +217,7 @@ export default function CreatePostModal({
           setMentionCandidates(candidates);
         } catch {
           if (!cancelled) {
-            setTagError('تعذر تحميل الحسابات. حاول مرة أخرى.');
+            setTagError(t('posts.mentionLoadFailed'));
             setMentionCandidates([]);
           }
         } finally {
@@ -236,7 +238,7 @@ export default function CreatePostModal({
     event.preventDefault();
     const value = tagInput.trim();
     if (!value) {
-      setTagError(activeTool === 'location' ? 'أدخل اسم المكان أو عنوانه.' : 'أدخل رابطاً لإضافته.');
+      setTagError(activeTool === 'location' ? t('posts.locationInputRequired') : t('posts.linkInputRequired'));
       return;
     }
 
@@ -255,14 +257,14 @@ export default function CreatePostModal({
         }
         addTag({ kind: 'link', label: parsed.hostname, href: parsed.href });
       } catch {
-        setTagError('أدخل رابطاً صحيحاً يبدأ بـ https:// أو http://.');
+        setTagError(t('posts.invalidLink'));
       }
     }
   };
 
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
-      setTagError('الموقع غير متاح على هذا الجهاز. أدخل المكان يدوياً.');
+      setTagError(t('posts.locationUnavailable'));
       return;
     }
 
@@ -272,12 +274,12 @@ export default function CreatePostModal({
       ({ coords }) => {
         const query = `${coords.latitude.toFixed(6)},${coords.longitude.toFixed(6)}`;
         const href = mapsUrl(query);
-        addTag({ kind: 'location', label: 'موقعي الحالي', href });
+        addTag({ kind: 'location', label: t('posts.currentLocation'), href });
         setIsLocating(false);
       },
       () => {
         setIsLocating(false);
-        setTagError('تعذر تحديد موقعك. أدخل اسم المكان يدوياً.');
+        setTagError(t('posts.locationDetectionFailed'));
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
     );
@@ -298,14 +300,14 @@ export default function CreatePostModal({
     <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="إغلاق إنشاء المنشور"
+        aria-label={t('posts.closeCreatePost')}
         onClick={onClose}
         className="absolute inset-0 h-full w-full bg-black/65 backdrop-blur-[15px] animate-in fade-in-0 duration-200"
       />
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="إنشاء منشور"
+        aria-label={t('posts.createPost')}
         dir="rtl"
         onClick={event => event.stopPropagation()}
         className="relative z-10 flex max-h-[94dvh] w-full max-w-[450px] flex-col gap-3 overflow-hidden rounded-[32px] border border-white/10 bg-[#1d1b21]/95 text-white shadow-[0_24px_90px_rgba(0,0,0,0.55)] backdrop-blur-2xl animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-4 duration-300"
@@ -323,7 +325,7 @@ export default function CreatePostModal({
           </div>
           <button
             type="button"
-            aria-label="إغلاق إنشاء المنشور"
+            aria-label={t('posts.closeCreatePost')}
             onClick={onClose}
             className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/[0.08] text-white transition hover:bg-white/[0.14]"
           >
@@ -337,7 +339,7 @@ export default function CreatePostModal({
               {filePreviews.map((preview, index) => (
                 <div key={preview.url} className="relative h-full w-full shrink-0 snap-center">
                   {fileType === 'image' ? (
-                    <img src={preview.url} alt="معاينة الصورة المحددة" className="h-full w-full object-cover" />
+                    <img src={preview.url} alt={t('posts.selectedImagePreview')} className="h-full w-full object-cover" />
                   ) : (
                     <PostVideoPreview
                       src={buildVideoMediaUrl(preview.url, videoTrim, videoCrop)}
@@ -350,7 +352,7 @@ export default function CreatePostModal({
                   )}
                   <button
                     type="button"
-                    aria-label="إزالة الملف"
+                    aria-label={t('posts.removeSelectedFile')}
                     onClick={() => onRemoveFile(index)}
                     className="absolute left-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-black/70 text-white backdrop-blur transition hover:bg-black/85"
                   >
@@ -364,7 +366,7 @@ export default function CreatePostModal({
                 className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur"
                 dir="ltr"
               >
-                {filePreviews.length} {fileType === 'image' ? 'صور' : 'مقاطع'}
+                {filePreviews.length} {fileType === 'image' ? t('posts.imageCountLabel') : t('posts.videoCountLabel')}
               </span>
             )}
           </div>
@@ -376,8 +378,8 @@ export default function CreatePostModal({
             value={postText}
             onChange={event => onPostTextChange(event.target.value)}
             maxLength={2000}
-            placeholder="اكتب وصفاً للمنشور..."
-            aria-label="اكتب وصفاً للمنشور"
+            placeholder={t('posts.postDescriptionPlaceholder')}
+            aria-label={t('posts.postDescriptionLabel')}
             className="max-h-[120px] min-h-[60px] mb-3 w-full resize-none overflow-y-auto rounded-xl border border-white/10 bg-[#2a2a35] p-3 text-right text-[15px] leading-[1.8] text-white outline-none transition-colors placeholder:text-gray-400 focus:border-pink-400/50"
             rows={2}
           />
@@ -385,41 +387,41 @@ export default function CreatePostModal({
 
         {/* اختيار نوع المنشور مع بقاء الصوت المختار مرفقاً */}
         {(onPickImage || onPickVideo) && (
-          <div className="mx-6 flex items-center gap-2" role="group" aria-label="نوع المنشور">
+          <div className="mx-6 flex items-center gap-2" role="group" aria-label={t('posts.postType')}>
             <button
               type="button"
-              aria-label="اختيار صورة للمنشور"
+              aria-label={t('posts.selectPostImage')}
               onClick={() => onPickImage?.()}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${fileType === 'image' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'}`}
             >
               <ImageIcon size={15} />
-              صورة
+              {t('posts.image')}
             </button>
             <button
               type="button"
-              aria-label="اختيار فيديو للمنشور"
+              aria-label={t('posts.selectPostVideo')}
               onClick={() => onPickVideo?.()}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${fileType === 'video' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'}`}
             >
               <Video size={15} />
-              فيديو
+              {t('posts.video')}
             </button>
             <span className={`flex flex-1 items-center justify-center rounded-xl border px-3 py-2 text-xs font-semibold ${selectedFiles.length === 0 ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/60'}`}>
-              نص
+              {t('posts.textPostType')}
             </span>
           </div>
         )}
 
-        <section className="mx-6 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5" aria-label="وجهة النشر">
-          <p className="mb-1.5 text-right text-xs font-semibold text-white/70">مكان ظهور المنشور</p>
-          <div className="grid grid-cols-2 gap-2" role="group" aria-label="وجهة النشر">
+        <section className="mx-6 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5" aria-label={t('posts.postDestination')}>
+          <p className="mb-1.5 text-right text-xs font-semibold text-white/70">{t('posts.postDestinationDescription')}</p>
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label={t('posts.postDestination')}>
             <button
               type="button"
               aria-pressed={destination === 'feed'}
               onClick={() => onDestinationChange('feed')}
               className={`rounded-xl border px-3 py-2 text-sm font-semibold transition ${destination === 'feed' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-black/20 text-white/60 hover:bg-white/[0.06]'}`}
             >
-              الواجهة الرئيسية
+              {t('posts.feedDestination')}
             </button>
             <button
               type="button"
@@ -427,11 +429,11 @@ export default function CreatePostModal({
               onClick={() => onDestinationChange('reels')}
               className={`rounded-xl border px-3 py-2 text-sm font-semibold transition ${destination === 'reels' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-black/20 text-white/60 hover:bg-white/[0.06]'}`}
             >
-              الريلز
+              {t('posts.reelsDestination')}
             </button>
           </div>
           {destination === 'reels' && fileType === 'image' && (
-            <p className="mt-1 text-right text-[10px] text-white/45">سيُنشر كريل بصري — أضف موسيقى من زر الموسيقى ليصاحب الصورة.</p>
+            <p className="mt-1 text-right text-[10px] text-white/45">{t('posts.visualReelHint')}</p>
           )}
         </section>
 
@@ -445,9 +447,9 @@ export default function CreatePostModal({
         {activeTool && (
           <div className="mx-6 rounded-2xl border border-white/10 bg-white/[0.06] p-3 backdrop-blur-xl">            <div className="mb-2 flex items-center justify-between">
               <span className="text-xs font-semibold text-white/80">
-                {activeTool === 'location' ? 'إضافة موقع' : activeTool === 'link' ? 'إضافة رابط' : 'الإشارة إلى حساب'}
+                {activeTool === 'location' ? t('posts.addLocation') : activeTool === 'link' ? t('posts.addLink') : t('posts.mentionAccount')}
               </span>
-              <button type="button" aria-label="طي أدوات الوسوم" onClick={closeTagEditor} className="rounded-full p-1 text-white/60 hover:bg-white/10 hover:text-white">
+              <button type="button" aria-label={t('posts.collapseTagTools')} onClick={closeTagEditor} className="rounded-full p-1 text-white/60 hover:bg-white/10 hover:text-white">
                 <ChevronUp size={15} />
               </button>
             </div>
@@ -460,7 +462,7 @@ export default function CreatePostModal({
                     type="search"
                     value={tagInput}
                     onChange={event => { setTagInput(event.target.value); setTagError(''); }}
-                    placeholder="ابحث بالاسم أو اسم المستخدم"
+                    placeholder={t('posts.searchByNameOrUsername')}
                     className="w-full bg-transparent text-sm text-white outline-none placeholder:text-white/40"
                   />
                 </div>
@@ -503,11 +505,11 @@ export default function CreatePostModal({
                   type="text"
                   value={tagInput}
                   onChange={event => { setTagInput(event.target.value); setTagError(''); }}
-                  placeholder={activeTool === 'location' ? 'اسم المكان أو عنوانه' : 'example.com أو https://...'}
+                  placeholder={activeTool === 'location' ? t('posts.placeNameOrAddress') : t('posts.linkPlaceholder')}
                   className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white outline-none placeholder:text-white/40 focus:border-violet-300/40"
                 />
                 <button type="submit" className="rounded-xl bg-white px-3 py-2 text-xs font-bold text-zinc-900 transition hover:bg-zinc-200">
-                  إضافة
+                  {t('posts.add')}
                 </button>
               </form>
             )}
@@ -520,7 +522,7 @@ export default function CreatePostModal({
                 className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.06] px-3 py-2 text-xs text-white/75 transition hover:bg-white/10 disabled:opacity-50"
               >
                 {isLocating ? <Loader2 size={14} className="animate-spin" /> : <MapPin size={14} />}
-                {isLocating ? 'جارٍ تحديد الموقع...' : 'استخدم موقعي الحالي'}
+                {isLocating ? t('posts.locating') : t('posts.useMyCurrentLocation')}
               </button>
             )}
             {tagError && <p role="alert" className="mt-2 text-xs text-rose-300">{tagError}</p>}
@@ -532,7 +534,7 @@ export default function CreatePostModal({
           <div className="mx-6 rounded-xl border border-amber-300/25 bg-amber-300/[0.07] px-3 py-2.5 text-xs text-amber-100">
             <div className="flex items-center gap-2">
               <Music2 size={14} className="shrink-0" />
-              <span className="min-w-0 flex-1">خلفية تلقائية مولّدة من الصوت — انشرها فوراً أو استبدلها بفيديو/صورة.</span>
+              <span className="min-w-0 flex-1">{t('posts.autoSoundBackgroundHint')}</span>
             </div>
             <div className="mt-2 flex gap-2">
               {onReplaceAutoMedia && (
@@ -541,7 +543,7 @@ export default function CreatePostModal({
                   onClick={onReplaceAutoMedia}
                   className="flex-1 rounded-lg bg-white/10 px-3 py-2 text-[11px] font-semibold text-white transition hover:bg-white/15"
                 >
-                  تغيير الوسائط
+                  {t('posts.changeMedia')}
                 </button>
               )}
               {onClearAutoMedia && (
@@ -550,7 +552,7 @@ export default function CreatePostModal({
                   onClick={onClearAutoMedia}
                   className="flex-1 rounded-lg bg-white/[0.06] px-3 py-2 text-[11px] text-white/70 transition hover:bg-white/10"
                 >
-                  إزالة الخلفية
+                  {t('posts.removeBackground')}
                 </button>
               )}
             </div>
@@ -566,7 +568,7 @@ export default function CreatePostModal({
               {soundPreviewSrc && (
                 <button
                   type="button"
-                  aria-label={soundPlaying ? 'إيقاف معاينة الصوت' : 'تشغيل معاينة الصوت'}
+                  aria-label={soundPlaying ? t('posts.stopSoundPreview') : t('posts.playSoundPreview')}
                   onClick={toggleSoundPreview}
                   className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-white/10 text-white transition hover:bg-white/15"
                 >
@@ -575,16 +577,16 @@ export default function CreatePostModal({
               )}
               <button
                 type="button"
-                aria-label="تغيير الصوت"
+                aria-label={t('posts.changeSound')}
                 onClick={() => openSoundPicker()}
                 className="shrink-0 rounded-full bg-white/10 px-2 py-1 text-[10px] font-semibold text-white/85 transition hover:bg-white/15"
               >
-                تغيير
+                {t('posts.change')}
               </button>
               {onClearMusic && (
                 <button
                   type="button"
-                  aria-label="إزالة الصوت"
+                  aria-label={t('posts.removeSound')}
                   onClick={onClearMusic}
                   className="shrink-0 rounded-full p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
                 >
@@ -593,7 +595,7 @@ export default function CreatePostModal({
               )}
             </div>
             <p className="mt-1 min-w-0 truncate text-[10px] text-white/50" data-testid="composer-pending-sound-owner">
-              {pendingSound.creatorName ? `صاحب الصوت: ${pendingSound.creatorName}` : 'صوت من المكتبة'}
+              {pendingSound.creatorName ? t('posts.soundOwner', { name: pendingSound.creatorName }) : t('posts.soundFromLibrary')}
             </p>
             {soundPreviewSrc && (
               <audio
@@ -616,8 +618,8 @@ export default function CreatePostModal({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                aria-label="إضافة موقع"
-                title="الموقع"
+                aria-label={t('posts.addLocation')}
+                title={t('posts.locationTitle')}
                 onClick={() => toggleTagEditor('location')}
                 className={`grid h-[52px] w-[52px] place-items-center rounded-full transition ${activeTool === 'location' ? 'bg-violet-500/25 text-violet-200' : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'}`}
               >
@@ -625,8 +627,8 @@ export default function CreatePostModal({
               </button>
               <button
                 type="button"
-                aria-label="إضافة رابط"
-                title="رابط"
+                aria-label={t('posts.addLink')}
+                title={t('posts.linkTitle')}
                 onClick={() => toggleTagEditor('link')}
                 className={`grid h-[52px] w-[52px] place-items-center rounded-full transition ${activeTool === 'link' ? 'bg-violet-500/25 text-violet-200' : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'}`}
               >
@@ -634,8 +636,8 @@ export default function CreatePostModal({
               </button>
               <button
                 type="button"
-                aria-label="الإشارة إلى شخص"
-                title="منشن"
+                aria-label={t('posts.mentionPerson')}
+                title={t('posts.mentionTitle')}
                 onClick={() => toggleTagEditor('mention')}
                 className={`grid h-[52px] w-[52px] place-items-center rounded-full transition ${activeTool === 'mention' ? 'bg-violet-500/25 text-violet-200' : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'}`}
               >
@@ -643,8 +645,8 @@ export default function CreatePostModal({
               </button>
               <button
                 type="button"
-                aria-label="اختيار صوت من مكتبة الأصوات"
-                title="موسيقى"
+                aria-label={t('posts.selectSoundFromLibrary')}
+                title={t('posts.musicTitle')}
                 onClick={() => { setTagError(''); openSoundPicker(); }}
                 className={`grid h-[52px] w-[52px] place-items-center rounded-full transition ${pendingSound ? 'bg-[#f1a17f]/25 text-[#f1a17f]' : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'}`}
               >
@@ -659,7 +661,7 @@ export default function CreatePostModal({
               className="inline-flex min-w-[120px] items-center justify-center gap-2 rounded-full bg-white px-8 py-3 text-base font-bold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSubmitting && <Loader2 size={18} className="animate-spin" aria-hidden="true" />}
-              {isSubmitting ? 'جاري النشر…' : 'نشر'}
+              {isSubmitting ? t('posts.publishing') : t('posts.publish')}
             </button>
           </div>
           {createError && <p role="alert" data-video-test-visible="true" className="mt-3 text-sm text-red-400">{createError}</p>}
