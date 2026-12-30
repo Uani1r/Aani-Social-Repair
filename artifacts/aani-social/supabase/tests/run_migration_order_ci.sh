@@ -11,6 +11,9 @@
 #   4. ينشئ مشروع Supabase محلي مؤقت خارج المستودع: ينسخ config.toml الفعلي
 #      للمشروع ومجلد migrations كاملاً (ومجلد functions). يضيف project_id المحلي
 #      فقط إن غاب، وهو المعرّف الذي ينشئه supabase init عادة ولا يغيّر أي إعداد آخر.
+#      يبدأ Supabase المحلي بمجلد migrations فارغ مؤقتاً لأن supabase start يطبّق
+#      ملفات migrations تلقائياً قبل أن يتاح إنشاء المخطط الأساسي؛ ثم يوضع مجلد
+#      المستودع كاملاً قبل تطبيق الترحيلات بـ supabase db push فيُطبَّق كل ملف منه.
 #   5. supabase start ثم تطبيق المخطط الأساسي للمشروع
 #      fresh_schema_cloudflare_r2.sql (profiles/follows/posts التي تفترضها أول
 #      ترحيل) عبر psql على القاعدة المحلية الفارغة.
@@ -161,7 +164,7 @@ if ! grep -qE '^[[:space:]]*project_id[[:space:]]*=' "$PROJECT_DIR/supabase/conf
   } > "$PROJECT_DIR/supabase/config.toml.tmp"
   mv "$PROJECT_DIR/supabase/config.toml.tmp" "$PROJECT_DIR/supabase/config.toml"
 fi
-cp -R "$MIGRATIONS_DIR" "$PROJECT_DIR/supabase/migrations"
+mkdir -p "$PROJECT_DIR/supabase/migrations"
 if [ -d "$SUPABASE_DIR/functions" ]; then
   cp -R "$SUPABASE_DIR/functions" "$PROJECT_DIR/supabase/functions"
 fi
@@ -170,6 +173,10 @@ echo "Using project config: $SUPABASE_DIR/config.toml (copied to $PROJECT_DIR/su
 echo "===== STEP: supabase start (local stack) ====="
 (cd "$PROJECT_DIR" && supabase start --ignore-health-check)
 echo "===== OK: supabase start ====="
+
+# الآن مجلد migrations كامل من المستودع قبل أي تطبيق للترحيلات.
+rm -rf "$PROJECT_DIR/supabase/migrations"
+cp -R "$MIGRATIONS_DIR" "$PROJECT_DIR/supabase/migrations"
 
 DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 PSQL=(psql "$DB_URL" -v ON_ERROR_STOP=1 -q)
