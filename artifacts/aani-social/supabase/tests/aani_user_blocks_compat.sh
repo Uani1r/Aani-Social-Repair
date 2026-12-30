@@ -27,7 +27,7 @@ fail() {
 }
 
 reset_db() {
-  "${PSQL[@]}" -c "drop schema if exists public cascade; drop schema if exists auth cascade; create schema public; grant usage on schema public to anon, authenticated, service_role;" >/dev/null
+  "${PSQL[@]}" -c "drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;" >/dev/null
   "${PSQL[@]}" -f "$HARNESS" >/dev/null
 }
 
