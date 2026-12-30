@@ -106,7 +106,7 @@ begin
 end;
 $$;
 
-revoke all on function public.aani_create_story(text, text, text, boolean, integer, jsonb, text, uuid, integer, integer, uuid, real, real) from public;
-grant execute on function public.aani_create_story(text, text, text, boolean, integer, jsonb, text, uuid, integer, integer, uuid, real, real) to authenticated;
+revoke all on function public.aani_create_story(text, text, text, boolean, integer, jsonb, text, uuid, text, integer, uuid, real, real) from public;
+grant execute on function public.aani_create_story(text, text, text, boolean, integer, jsonb, text, uuid, text, integer, uuid, real, real) to authenticated;
 
 commit;
