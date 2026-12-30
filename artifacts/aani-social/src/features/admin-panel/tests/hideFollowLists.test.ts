@@ -16,7 +16,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 import { JSDOM } from 'jsdom';
 
@@ -681,4 +681,12 @@ test('FollowListView: التحقق المجهول (استجابة غير Boolean
   assert.equal(NET.followsRequests, 0, 'لا قراءة للقائمة عند نتيجة مجهولة');
   assert.doesNotMatch(text(), /Person One/);
   unmount();
+});
+
+// بيئة jsdom تُبقي مؤقّتاتها حيّة، فيُغلق الإطار ويُنهى العملية بعد المجموعة
+// (نفس ما تفعله اختبارات jsdom الأخرى في المستودع).
+after(() => {
+  unmountEveryRoot();
+  dom.window.close();
+  setTimeout(() => process.exit(0), 50);
 });
