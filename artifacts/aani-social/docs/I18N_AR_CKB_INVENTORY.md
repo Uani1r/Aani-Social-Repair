@@ -18,20 +18,20 @@
 ## 2. أرقام الجرد الحالية
 
 - ملفات المصدر المفحوصة (AST): 546
-- الملفات التي تستورد i18n: 46
-- مفاتيح i18n مستخدمة فعلياً في الكود: 533 (موضع استدعاء: 602)
-- إجمالي المفاتيح في ar.json: 709 / ckb.json: 709 / en.json: 709
+- الملفات التي تستورد i18n: 47
+- مفاتيح i18n مستخدمة فعلياً في الكود: 639 (موضع استدعاء: 739)
+- إجمالي المفاتيح في ar.json: 815 / ckb.json: 815 / en.json: 815
 - مفاتيح غير مستخدمة في الكود: 176
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4973 (عربية: 4966، إنجليزية: 2، أخرى بلا حروف عربية/لاتينية: 5)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4836 (عربية: 4829، إنجليزية: 2، أخرى بلا حروف عربية/لاتينية: 5)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
 | السبب | العدد |
 |---|---|
 | سجل تقني (console) | 346 |
-| رسالة خطأ داخلية | 155 |
+| رسالة خطأ داخلية | 152 |
 | رمز مفرد | 58 |
 | معرّف تقني | 27 |
 | كود CSS | 4 |
@@ -62,6 +62,7 @@
 | [components/GoldCoin.tsx](../src/components/GoldCoin.tsx) | 1 | نعم | 0 |
 | [components/NotificationsModal.tsx](../src/components/NotificationsModal.tsx) | 43 | نعم | 2 |
 | [components/PopularityGiftsSheet.tsx](../src/components/PopularityGiftsSheet.tsx) | 47 | نعم | 0 |
+| [components/ProfileHighlightsManager.tsx](../src/components/ProfileHighlightsManager.tsx) | 137 | نعم | 0 |
 | [components/ProfileReelsPlayer.tsx](../src/components/ProfileReelsPlayer.tsx) | 2 | نعم | 0 |
 | [components/ProfileSettingsPreferences.tsx](../src/components/ProfileSettingsPreferences.tsx) | 46 | نعم | 0 |
 | [components/ReelSlide.tsx](../src/components/ReelSlide.tsx) | 44 | نعم | 0 |
@@ -94,7 +95,6 @@
 |---|---|---|---|
 | [pages/MessagesPage.tsx](../src/pages/MessagesPage.tsx) | messages | 359 | لا |
 | [pages/ProfilePage.tsx](../src/pages/ProfilePage.tsx) | profile | 319 | نعم (جزئياً) |
-| [components/ProfileHighlightsManager.tsx](../src/components/ProfileHighlightsManager.tsx) | profile | 137 | لا |
 | [pages/AdminSandbox.tsx](../src/pages/AdminSandbox.tsx) | admin | 127 | لا |
 | [features/admin-panel/components/console/AccountsSection.tsx](../src/features/admin-panel/components/console/AccountsSection.tsx) | admin | 118 | لا |
 | [features/admin-panel/console/format.ts](../src/features/admin-panel/console/format.ts) | admin | 118 | لا |
@@ -349,7 +349,7 @@
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>4973 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>4836 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
@@ -1024,143 +1024,6 @@
 | components/ProfileFeedViewer.tsx | 68 | تغذية منشورات الملف الشخصي | profile | سمة JSX | الملف غير محوَّل |
 | components/ProfileFeedViewer.tsx | 70 | المنشورات | profile | JSX | الملف غير محوَّل |
 | components/ProfileFeedViewer.tsx | 74 | إغلاق عرض المنشورات | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 133 | معاينة القصة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 138 | قصة نصية | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 402 | تعذر تحميل أرشيف القصص. | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 466 | اختر صورة أو مقطع فيديو صالحاً. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 514 | اتصال قاعدة البيانات غير متاح. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 541 | أبرز القصص | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 557 | أُضيفت القصة إلى ${…}. | profile | ديناميكي (template) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 557 | أُنشئت المجموعة وأُضيفت إليها القصة. | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 571 | هذه القصة موجودة بالفعل في أبرز القصص. | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 572 | تعذر حفظ القصة في أبرز القصص. حاول مرة أخرى. | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 583 | اتصال قاعدة البيانات غير متاح. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 587 | هذه القصة موجودة بالفعل في أبرز القصص. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 595 | أبرز القصص | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 610 | أُضيفت القصة إلى ${…}. | profile | ديناميكي (template) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 610 | أُنشئت المجموعة وأُضيفت إليها القصة. | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 618 | هذه القصة موجودة بالفعل في أبرز القصص. | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 619 | تعذر حفظ القصة في أبرز القصص. حاول مرة أخرى. | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 634 | إنشاء أبرز القصص | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 636 | إلغاء | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 637 | مصدر أبرز القصص | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 639 | الأرشيف | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 642 | الاستوديو | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 656 | معاينة القصة المختارة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 657 | ستظل هذه القصة مقتصرة على الأصدقاء المقرّبين. | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 658 | وصف القصة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 659 | أضف وصفاً اختيارياً... | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 666 | تعذر تحميل الأرشيف: | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 671 | اختر قصة منتهية لمعاينتها ثم أضفها إلى مجموعة. | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 681 | معاينة القصة ${…} | profile | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 681 | المحفوظة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 683 | مضافة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 683 | قصة محفوظة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 698 | اختيار صورة أو فيديو | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 705 | معاينة الوسيط المختار | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 707 | إزالة الوسيط المختار | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 713 | اختيار ملف آخر | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 720 | وصف القصة (اختياري) | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 721 | اكتب وصفاً قصيراً... | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 724 | اختيار صورة أو فيديو لإضافته إلى أبرز القصص | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 732 | تم | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 742 | اختر مجموعة للقصة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 743 | أضفها إلى مجموعة حالية أو أنشئ مجموعة جديدة. | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 745 | العودة لاختيار القصة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 753 | اسم المجموعة الجديدة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 754 | اكتب عنواناً يظهر أسفل الدائرة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 755 | وصف القصة هو العنوان الافتراضي للمجموعة الجديدة. | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 762 | إنشاء مجموعة جديدة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 767 | إضافة إلى مجموعة ${…} | profile | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 778 | جارٍ حفظ القصة في المجموعة... | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 783 | معاينة القصة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 816 | قصة محفوظة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 822 | قصة نصية | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 834 | محمد | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 839 | محمد | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 848 | قصة محفوظة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 852 | إغلاق الستوري | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 861 | مضافة بالفعل إلى أبرز القصص | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 861 | إضافة إلى أبرز القصص | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 865 | أبرز القصص | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 876 | اختيار مجموعة لأبرز القصص | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 880 | أبرز القصص | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 881 | أضف القصة إلى مجموعة أو أنشئ مجموعة جديدة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 883 | إغلاق اختيار المجموعة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 888 | إنشاء مجموعة جديدة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 893 | إضافة القصة إلى مجموعة ${…} | profile | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 904 | جارٍ إضافة القصة إلى المجموعة... | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 912 | إلغاء | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 913 | مجموعة جديدة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 914 | حفظ | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 917 | العنوان | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 918 | العنوان | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 919 | جارٍ حفظ المجموعة... | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1172 | اختر ملف صورة صالحاً. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1182 | اكتب عنواناً للمجموعة أولاً. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1186 | اتصال قاعدة البيانات غير متاح. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1216 | تم تحديث المجموعة. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1235 | تعذر حفظ تغييرات المجموعة. حاول مرة أخرى. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1244 | اتصال قاعدة البيانات غير متاح. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1260 | تم حذف مجموعة أبرز القصص. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1268 | تعذر حذف المجموعة. حاول مرة أخرى. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1277 | اتصال قاعدة البيانات غير متاح. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1294 | تم حذف القصة والمجموعة لأنها كانت تحتوي على القصة فقط. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1307 | تم حذف القصة من المجموعة. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1310 | تعذر حذف القصة. حاول مرة أخرى. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1534 | أعجب بأبرز قصصك | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1541 | تعذر حفظ الإعجاب. حاول مرة أخرى. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1569 | لم نتأكد من إرسال الرد. تحقق من المحادثة قبل إعادة المحاولة. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1576 | تم إرسال الرد، لكن تعذر حفظ معاينة الستوري معه. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1578 | تم إرسال الرد في الرسائل الخاصة | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1582 | تعذر إرسال الرد. تحقق من الاتصال وحاول مرة أخرى. | profile | toast/alert | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1595 | أبرز القصص: ${…} | profile | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1737 | قصة نصية | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1750 | محمد | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1755 | محمد | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1763 | قصة محفوظة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1768 | خيارات المجموعة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1772 | إغلاق أبرز القصص | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1780 | القصة التالية | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1781 | القصة السابقة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1791 | رد على أبرز القصص... | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1791 | سجّل الدخول لإرسال رد | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1792 | اكتب رداً على أبرز القصص | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1808 | إرسال الرد | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1813 | إلغاء الإعجاب بأبرز القصص | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1813 | الإعجاب بأبرز القصص | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1826 | خيارات إدارة أبرز القصص | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1831 | تعديل | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1836 | حذف | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1839 | إلغاء | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1847 | إلغاء | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1848 | تعديل المجموعة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1849 | جارٍ الحفظ... | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1849 | حفظ | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1854 | اختيار صورة غلاف للمجموعة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1857 | معاينة غلاف المجموعة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1859 | غلاف المجموعة الحالي | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1866 | صورة غلاف المجموعة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1867 | اختيار صورة غلاف للمجموعة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1870 | عنوان المجموعة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1871 | اكتب عنوان المجموعة | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1891 | اختيار ما تريد حذفه | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1893 | ما الذي تريد حذفه؟ | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1897 | حذف المجموعة كاملة | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1902 | حذف القصة الحالية فقط | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1906 | إلغاء | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1914 | حذف القصة؟ | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1914 | حذف المجموعة؟ | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1918 | سيتم حذف القصة الحالية. لأنها آخر قصة، ستُحذف مجموعة «${…}» الفارغة أيضاً. | profile | ديناميكي (template) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1918 | }» الفارغة أيضاً.` | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1919 | سيتم حذف القصة الحالية فقط من مجموعة «${…}»، وستبقى بقية القصص. | profile | ديناميكي (template) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1919 | }»، وستبقى بقية القصص.` | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1920 | سيتم حذف مجموعة «${…}» وجميع قصصها نهائياً من ملفك الشخصي. | profile | ديناميكي (template) | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1920 | }» وجميع قصصها نهائياً من ملفك الشخصي.` | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1923 | إلغاء | profile | JSX | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1924 | جارٍ الحذف... | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1924 | حذف القصة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileHighlightsManager.tsx | 1924 | حذف المجموعة | profile | literal عربي | الملف غير محوَّل |
 | components/ProfileRoseBadge.tsx | 232 | وسام الوردة | profile | سمة JSX | الملف غير محوَّل |
 | components/ProfileRoseBadge.tsx | 245 | وسام الوردة | profile | سمة JSX | الملف غير محوَّل |
 | components/ProfileRoseBadge.tsx | 246 | اضغط مطوّلاً لتعديل موضع الوردة | profile | سمة JSX | الملف غير محوَّل |
