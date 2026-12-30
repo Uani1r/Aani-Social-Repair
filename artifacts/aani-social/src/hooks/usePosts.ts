@@ -31,6 +31,9 @@ const postsCacheGeneration = new Map<string, number>();
 // على ترتيب جديد من الخادم. لا تُستخدم إلا لمفتاح الريلز.
 const postsCacheFetchMark = new Map<string, { session: number; at: number }>();
 const REELS_CACHE_TTL_MS = 5 * 60 * 1000;
+// حجم صفحة المنشورات الكتابية وسقف عدد الصفحات (حماية من استجابة تتجاهل range).
+const PROFILE_TEXT_POSTS_PAGE_SIZE = 40;
+const MAX_PROFILE_TEXT_POST_PAGES = 500;
 
 // تنظيف ذاكرة المنشورات من الطرف المحظور فور أي حظر، حتى لو لم تكن شاشة
 // الرئيسية/الريلز/الملف مثبّتة وقت الحظر، فلا تعود منشوراته عند فتحها لاحقاً.
@@ -164,6 +167,24 @@ async function normalizePostRowsWithVisibility(value: unknown): Promise<PostRow[
     // Keep the feed usable when the visibility migration has not been applied yet.
     return posts;
   }
+}
+
+/**
+ * منشور كتابي خالص لصاحب الملف المعروض: نص بلا أي وسائط أو صوت، وليس إعادة نشر.
+ * لا يغيّر بيانات المنشور؛ يقرر فقط هل يُعرض في تبويب «المنشورات الكتابية».
+ */
+export function isPureProfileTextPost(
+  post: Pick<PostRow, 'type' | 'user_id'> & Partial<Pick<PostRow, 'media_url' | 'media_urls' | 'media_asset_id' | 'audio_url' | 'sound_id' | 'reposter_id'>>,
+  targetUserId: string,
+): boolean {
+  return post.type === 'text'
+    && !post.media_url
+    && !(post.media_urls || []).some(Boolean)
+    && !post.media_asset_id
+    && !post.audio_url
+    && !post.sound_id
+    && post.user_id === targetUserId
+    && !post.reposter_id;
 }
 
 function normalizeRepostRows(value: unknown): RepostRow[] {
@@ -928,6 +949,9 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     posts: (getPendingReelsBatch(cacheKey) ?? postsCache.get(cacheKey)) || [],
   }));
   const [loadingState, setLoading] = useState(!hadCachedPosts);
+  // المنشورات الكتابية قائمة مستقلة مربوطة بمفتاح الطلب، فلا تتسرب بين الحسابات.
+  const [textPostState, setTextPostState] = useState<{ key: string; posts: Post[] }>(() => ({ key: '', posts: [] }));
+  const [textPostsErrorState, setTextPostsErrorState] = useState<{ key: string; message: string }>(() => ({ key: '', message: '' }));
   const [error, setError] = useState('');
   // خطأ قراءة سجلات إعادة النشر (RLS/جدول مفقود) — يُعرض في تبويب إعادة النشر
   // بدل إظهار تبويب فارغ يوحي بعدم وجود إعادة نشر.
@@ -942,6 +966,8 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
   // نقرأ مفتاح اللحظة الحالية من الذاكرة (أو لا شيء)، فلا تتسرّب بيانات سابقة
   // إلى أي render قبل تنفيذ التأثير.
   const posts = postState.key === cacheKey ? postState.posts : (postsCache.get(cacheKey) || []);
+  const textPosts = textPostState.key === cacheKey ? textPostState.posts : [];
+  const textPostsError = textPostsErrorState.key === cacheKey ? textPostsErrorState.message : '';
   const loading = postState.key === cacheKey ? loadingState : !hadCachedPosts;
   // أحدث قائمة معروضة: تُقرأ داخل refresh لمعرفة هل هناك دفعة يشاهدها المستخدم
   // الآن. مرجع لا اعتمادية: إدخال postState في اعتماديات useCallback كان
@@ -1028,6 +1054,7 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
         profileId?: string,
         postIds?: string[],
         includeProfileOrder = true,
+        textPage?: { from: number; to: number },
       ) => {
         // قائمة أعمدة صريحة، تُقلَّص تلقائياً عند أول عمود غير موجود في المخطط
         // (خطأ 42703) بدل أن يفشل استعلام الريلز بالكامل بصمت. وإن فشل كل شيء
@@ -1047,6 +1074,16 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
           // مئات الصفوف دفعة واحدة واستنزاف باندويث قاعدة البيانات المجانية
           if (kind === 'profile' && postIds) {
             return request.in('id', postIds).order('created_at', { ascending: false }).limit(40);
+          }
+          if (kind === 'profile' && textPage) {
+            // استعلام مستقل لصاحب الملف: نوع text فقط، مرتّب بالأحدث أولاً
+            // (مع id ككسر تعادل ثابت)، ومقسّم بصفحات .range لا بحد 40 واحد.
+            return request
+              .eq('user_id', profileId || '')
+              .eq('type', 'text')
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: true })
+              .range(textPage.from, textPage.to);
           }
           if (kind === 'profile' && includeProfileOrder) {
             return request.eq('user_id', profileId || '')
@@ -1135,6 +1172,63 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
         );
         setPosts(await hydratePostInteractions(feedPosts, currentUserId));
       } else if (query === 'profile' && targetUserId) {
+        // منشورات كتابية مستقلة: فشلها لا يفرّغ شبكة الصور والفيديو ولا يغيّر حالة الريلز/الريبوست.
+        const profileTextPostsPromise = (async () => {
+          try {
+            const collected: PostRow[] = [];
+            for (let pageIndex = 0; pageIndex < MAX_PROFILE_TEXT_POST_PAGES; pageIndex += 1) {
+              const start = pageIndex * PROFILE_TEXT_POSTS_PAGE_SIZE;
+              const page = { from: start, to: start + PROFILE_TEXT_POSTS_PAGE_SIZE - 1 };
+              let pageResult = await fetchPostRows('profile', targetUserId, undefined, true, page);
+              if (pageResult.error && (/display_order/i.test(pageResult.error.message) || isPostsPermissionError(pageResult.error))) {
+                pageResult = await fetchPostRows('profile', targetUserId, undefined, false, page);
+              }
+              if (pageResult.error) throw pageResult.error;
+              const rawPage = Array.isArray(pageResult.data) ? pageResult.data : [];
+              const normalizedPage = await normalizePostRowsWithVisibility(rawPage);
+              collected.push(...normalizedPage);
+              if (rawPage.length < PROFILE_TEXT_POSTS_PAGE_SIZE) break;
+            }
+
+            const pureTextRows = collected.filter(post => isPureProfileTextPost(post, targetUserId));
+            let formattedTextPosts: Post[] = [];
+            if (pureTextRows.length > 0) {
+              const { data: profileData } = await supabase
+                .from('profiles')
+                .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
+                .in('id', [targetUserId]);
+              const profMap = profileMap(profileData);
+              const author = profMap.get(targetUserId) || fallbackProfile(targetUserId, 'مستخدم');
+              formattedTextPosts = [...pureTextRows]
+                .sort((first, second) => (
+                  (Date.parse(second.created_at) || 0) - (Date.parse(first.created_at) || 0)
+                  || first.id.localeCompare(second.id)
+                ))
+                .map(post => ({
+                  ...post,
+                  author,
+                  likes: [],
+                  comments: [],
+                }));
+            }
+            const hydrated = await hydratePostInteractions(formattedTextPosts, currentUserId);
+            commitState(() => {
+              setTextPostState({ key: cacheKey, posts: hydrated });
+              setTextPostsErrorState({ key: cacheKey, message: '' });
+            });
+          } catch (textError) {
+            if (!isLatestRequest()) return;
+            console.error('[posts] فشل جلب المنشورات الكتابية', { targetUserId, error: textError });
+            commitState(() => {
+              setTextPostsErrorState({
+                key: cacheKey,
+                message: isPostsPermissionError(textError)
+                  ? 'تعذر قراءة المنشورات الكتابية بسبب صلاحيات جدول posts. راجع GRANT وسياسات RLS في Supabase لدور authenticated.'
+                  : 'تعذر تحميل المنشورات الكتابية. أعد المحاولة بعد لحظات.',
+              });
+            });
+          }
+        })();
         let profileRowsResult = await fetchPostRows('profile', targetUserId);
         if (profileRowsResult.error && (/display_order/i.test(profileRowsResult.error.message) || isPostsPermissionError(profileRowsResult.error))) {
           profileRowsResult = await fetchPostRows('profile', targetUserId, undefined, false);
@@ -1252,6 +1346,7 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
         } else {
           setPosts([]);
         }
+        await profileTextPostsPromise;
       } else if (query === 'reel') {
         // 5-C: نحاول أولاً ترتيب get_personalized_reels. أي فشل أو مهلة أو
         // نتيجة فارغة/غير صالحة أو مطابقة ناقصة يُعيد null، فينفّذ المسار
@@ -1350,6 +1445,8 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     const pendingBatch = query === 'reel' ? getPendingReelsBatch<Post>(cacheKey) : undefined;
     const cachedPosts = pendingBatch ?? postsCache.get(cacheKey);
     setPostState({ key: cacheKey, posts: cachedPosts ?? [] });
+    setTextPostState({ key: cacheKey, posts: [] });
+    setTextPostsErrorState({ key: cacheKey, message: '' });
     setLoading(!cachedPosts);
     if (pendingBatch) {
       // جلسة عرض جديدة تبدأ بترتيب الخادم الأحدث: تُثبَّت الدفعة في الذاكرة
@@ -1417,6 +1514,10 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     () => posts.map((post) => decoratePost(post, currentUserId)),
     [posts, currentUserId, interactionVersion],
   );
+  const currentTextPosts = useMemo(
+    () => textPosts.map((post) => decoratePost(post, currentUserId)),
+    [textPosts, currentUserId, interactionVersion],
+  );
 
-  return { posts: currentPosts, loading, error, repostsError, refresh, reelsBatchReplaced };
+  return { posts: currentPosts, textPosts: currentTextPosts, textPostsError, loading, error, repostsError, refresh, reelsBatchReplaced };
 }

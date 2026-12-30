@@ -1284,7 +1284,7 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
         job: visible('show_job', false) ? raw.job ?? null : null,
         website: visible('show_website', true) ? raw.website ?? null : null,
         phone_number: visible('show_phone', false) ? raw.phone_number ?? null : null,
-        founder_number: visible('show_founder_number', true) ? founder : null,
+        founder_number: visible('show_founder_number', false) ? founder : null,
       };
       if (readMode === 'incomplete') {
         // استجابة ناقصة (مفقود website): يجب أن يرفضها العميل كفشل قراءة

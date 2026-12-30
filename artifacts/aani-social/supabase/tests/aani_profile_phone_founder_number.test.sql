@@ -50,6 +50,31 @@ begin
 end
 $$;
 
+-- 0) الخصوصية الافتراضية للرقم التأسيسي (20280209000000).
+--    القيمة الافتراضية للعمود false، وكل الحسابات القديمة أُخفيت بالترحيل.
+do $$
+declare
+  v_default text;
+begin
+  select pg_get_expr(d.adbin, d.adrelid) into v_default
+  from pg_attrdef d
+  join pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+  where d.adrelid = 'public.profiles'::regclass
+    and a.attname = 'show_founder_number';
+  if v_default is distinct from 'false' then
+    raise exception 'ASSERT: show_founder_number default must be false (got %)', coalesce(v_default, 'nothing');
+  end if;
+end
+$$;
+
+select public.aani_pf_test_assert(
+  not exists (
+    select 1 from public.profiles
+    where show_founder_number is distinct from false
+  ),
+  'legacy profiles that used to be visible must be hidden after the private-by-default migration'
+);
+
 -- إعداد: قيم للحساب A (مخفي) وB (ظاهر).
 reset role;
 update public.profiles
@@ -69,6 +94,72 @@ set phone_number = '67890',
     founder_number = 2,
     show_founder_number = true
 where id = :'B'::uuid;
+
+-- 0ب) حساب جديد: يبدأ show_founder_number=false، والرقم مخفي عن الغير،
+--     وتفعيل الخيار يعرضه وإلغاؤه يخفيه دون تغيير founder_number.
+reset role;
+insert into auth.users (id, email)
+values ('d0000000-0000-0000-0000-000000000005', 'pf_new_default@test.local')
+on conflict (id) do nothing;
+update public.profiles
+set founder_number = 8
+where id = 'd0000000-0000-0000-0000-000000000005'::uuid;
+
+select public.aani_pf_test_assert(
+  (select show_founder_number from public.profiles where id = 'd0000000-0000-0000-0000-000000000005'::uuid) = false,
+  'a new account must start with show_founder_number false'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+
+select public.aani_pf_test_assert(
+  (select founder_number from public.aani_public_profile('d0000000-0000-0000-0000-000000000005'::uuid)) is null,
+  'a new account founder number must stay hidden from another viewer without opt-in'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'd0000000-0000-0000-0000-000000000005', false);
+update public.profiles
+set show_founder_number = true
+where id = 'd0000000-0000-0000-0000-000000000005'::uuid;
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+
+select public.aani_pf_test_assert(
+  (select founder_number from public.aani_public_profile('d0000000-0000-0000-0000-000000000005'::uuid)) = 8,
+  'enabling show_founder_number must expose the founder number'
+);
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'd0000000-0000-0000-0000-000000000005', false);
+update public.profiles
+set show_founder_number = false
+where id = 'd0000000-0000-0000-0000-000000000005'::uuid;
+
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :'A', false);
+
+select public.aani_pf_test_assert(
+  (select founder_number from public.aani_public_profile('d0000000-0000-0000-0000-000000000005'::uuid)) is null,
+  'disabling show_founder_number must hide the founder number again'
+);
+
+reset role;
+select public.aani_pf_test_assert(
+  (
+    select founder_number = 8 and show_founder_number = false
+    from public.profiles
+    where id = 'd0000000-0000-0000-0000-000000000005'::uuid
+  ),
+  'toggling visibility must not change founder_number'
+);
 
 -- الحسابات القديمة تبقى على 0.
 select public.aani_pf_test_assert(
