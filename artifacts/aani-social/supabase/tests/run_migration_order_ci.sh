@@ -198,7 +198,16 @@ echo "===== OK: base schema before the first migration ====="
 
 # 7) Supabase CLI يطبّق كل migrations/ بنفسه (ينشئ سجل schema_migrations ويديره).
 echo "===== STEP: supabase db push --yes (all migrations, CLI order) ====="
-(cd "$PROJECT_DIR" && supabase db push --yes)
+set +e
+(cd "$PROJECT_DIR" && supabase db push --yes) 2>&1 | tee "$PROJECT_DIR/push.log"
+push_status="${PIPESTATUS[0]}"
+set -e
+if [ "$push_status" -ne 0 ]; then
+  echo "===== FAILED: supabase db push (exit $push_status) ====="
+  echo "Last migration(s) reported by the CLI:"
+  grep 'Applying migration' "$PROJECT_DIR/push.log" | tail -n 5 || true
+  exit 1
+fi
 echo "===== OK: supabase db push ====="
 
 # 8) سجل الترحيلات يطابق ملفات migrations/ بالضبط: لا ملف مُتجاوَز ولا زائد.

@@ -73,7 +73,7 @@ begin
       from pg_trigger t
       where t.tgrelid = target_rel
         and not t.tgisinternal
-        and t.tgfoid = 'public.aani_sync_post_counters()'::regproc
+        and t.tgfoid = 'public.aani_sync_post_counters()'::regprocedure
     loop
       execute format('drop trigger if exists %I on public.%I', existing, target_table);
     end loop;
