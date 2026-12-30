@@ -329,7 +329,7 @@ test('قيم ckb ليست نصوصاً إنجليزية كاملة وقيم en �
   const allowedLatinTokens = new Set([
     'English', 'Google', 'Apple', 'Supabase', 'CAPTCHA', 'Secrets', 'Auth', 'URL',
     'Configuration', 'Redirect', 'URLs', 'HD', 'px', 'username', 'email', 'example', 'com',
-    'profiles', 'SQL', 'Aani', 'iOS', 'Android', 'APK',
+    'profiles', 'SQL', 'Aani', 'iOS', 'Android', 'APK', 'http', 'https',
   ]);
   for (const [key, value] of Object.entries(ckb)) {
     if (languageNames.has(key)) continue;
@@ -515,6 +515,52 @@ test('CommentComposer يستخدم الترجمة ولا يترك نصوص وا�
   assert.deepEqual(findings, [], `نصوص واجهة عربية ثابتة متبقية في CommentComposer: ${findings.join(' | ')}`);
 });
 
+test('CreatePostModal يستخدم مفاتيح رسائل الإشارات والموقع ولا يترك النصوص الثمانية ثابتة', () => {
+  const source = readFileSync(new URL('../components/CreatePostModal.tsx', import.meta.url), 'utf8');
+  assert.ok(source.includes("from '@/i18n'"), 'CreatePostModal لا يستورد وحدة i18n');
+  assert.ok(source.includes('useTranslation()'), 'CreatePostModal لا يستدعي useTranslation');
+  for (const key of [
+    'mentionConnectionFailed',
+    'mentionLoadFailed',
+    'locationInputRequired',
+    'linkInputRequired',
+    'invalidLink',
+    'locationUnavailable',
+    'currentLocation',
+    'locationDetectionFailed',
+  ]) {
+    assert.ok(source.includes(`t('posts.${key}'`), `CreatePostModal لا يستخدم المفتاح posts.${key}`);
+  }
+
+  const sf = ts.createSourceFile('CreatePostModal.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const targets = new Set([
+    'تعذر الاتصال بالحسابات الآن.',
+    'تعذر تحميل الحسابات. حاول مرة أخرى.',
+    'أدخل اسم المكان أو عنوانه.',
+    'أدخل رابطاً لإضافته.',
+    'أدخل رابطاً صحيحاً يبدأ بـ https:// أو http://.',
+    'الموقع غير متاح على هذا الجهاز. أدخل المكان يدوياً.',
+    'موقعي الحالي',
+    'تعذر تحديد موقعك. أدخل اسم المكان يدوياً.',
+  ]);
+  const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const findings: string[] = [];
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node)) {
+      const text = normalize(node.getText(sf));
+      if (targets.has(text)) findings.push(text);
+    }
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node)) {
+      const text = normalize(node.text);
+      if (targets.has(text)) findings.push(text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  assert.deepEqual(findings, [], `نصوص رسائل الإشارات والموقع ما زالت ثابتة في CreatePostModal: ${findings.join(' | ')}`);
+});
+
 test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
   const files = [
     '../pages/AuthPage.tsx',
@@ -535,6 +581,7 @@ test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة
     '../components/PopularityGiftsSheet.tsx',
     '../components/CallManager.tsx',
     '../components/comments/CommentComposer.tsx',
+    '../components/CreatePostModal.tsx',
     '../components/error-boundary.tsx',
   ];
   for (const file of files) {

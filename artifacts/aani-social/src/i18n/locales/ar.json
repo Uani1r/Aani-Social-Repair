@@ -594,6 +594,14 @@
     "removeBookmark": "إزالة من المحفوظات",
     "savePost": "حفظ المنشور",
     "addCommentPlaceholder": "إضافة تعليق...",
+    "mentionConnectionFailed": "تعذر الاتصال بالحسابات الآن.",
+    "mentionLoadFailed": "تعذر تحميل الحسابات. حاول مرة أخرى.",
+    "locationInputRequired": "أدخل اسم المكان أو عنوانه.",
+    "linkInputRequired": "أدخل رابطاً لإضافته.",
+    "invalidLink": "أدخل رابطاً صحيحاً يبدأ بـ https:// أو http://.",
+    "locationUnavailable": "الموقع غير متاح على هذا الجهاز. أدخل المكان يدوياً.",
+    "currentLocation": "موقعي الحالي",
+    "locationDetectionFailed": "تعذر تحديد موقعك. أدخل اسم المكان يدوياً.",
     "publish": "نشر"
   },
   "comments": {

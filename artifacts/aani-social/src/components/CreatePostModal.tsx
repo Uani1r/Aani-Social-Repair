@@ -13,6 +13,7 @@ import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { loadBlockedUserIds } from '@/lib/blockState';
 import { cleanUsername, displayName, type PostDestination, type PostMetadataTag, type Profile, type VideoCropTransform, type VideoTrimRange } from '@/lib/types';
 import { appendVideoTrimFragment, buildVideoMediaUrl } from '@/lib/videoMedia';
+import { useTranslation } from '@/i18n';
 
 type ComposerTagKind = PostMetadataTag['kind'];
 type TagTool = ComposerTagKind | null;
@@ -91,6 +92,7 @@ export default function CreatePostModal({
   onPublish,
   onClose,
 }: CreatePostModalProps) {
+  const { t } = useTranslation();
   const nextTagIdRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const soundAudioRef = useRef<HTMLAudioElement>(null);
@@ -179,7 +181,7 @@ export default function CreatePostModal({
     const timer = window.setTimeout(() => {
       const loadCandidates = async () => {
         if (!supabaseConfigured) {
-          setTagError('تعذر الاتصال بالحسابات الآن.');
+          setTagError(t('posts.mentionConnectionFailed'));
           setMentionCandidates([]);
           return;
         }
@@ -202,7 +204,7 @@ export default function CreatePostModal({
 
           if (cancelled) return;
           if (usernameResult.error && nameResult.error) {
-            setTagError('تعذر تحميل الحسابات. حاول مرة أخرى.');
+            setTagError(t('posts.mentionLoadFailed'));
             setMentionCandidates([]);
             return;
           }
@@ -215,7 +217,7 @@ export default function CreatePostModal({
           setMentionCandidates(candidates);
         } catch {
           if (!cancelled) {
-            setTagError('تعذر تحميل الحسابات. حاول مرة أخرى.');
+            setTagError(t('posts.mentionLoadFailed'));
             setMentionCandidates([]);
           }
         } finally {
@@ -236,7 +238,7 @@ export default function CreatePostModal({
     event.preventDefault();
     const value = tagInput.trim();
     if (!value) {
-      setTagError(activeTool === 'location' ? 'أدخل اسم المكان أو عنوانه.' : 'أدخل رابطاً لإضافته.');
+      setTagError(activeTool === 'location' ? t('posts.locationInputRequired') : t('posts.linkInputRequired'));
       return;
     }
 
@@ -255,14 +257,14 @@ export default function CreatePostModal({
         }
         addTag({ kind: 'link', label: parsed.hostname, href: parsed.href });
       } catch {
-        setTagError('أدخل رابطاً صحيحاً يبدأ بـ https:// أو http://.');
+        setTagError(t('posts.invalidLink'));
       }
     }
   };
 
   const handleUseCurrentLocation = () => {
     if (!navigator.geolocation) {
-      setTagError('الموقع غير متاح على هذا الجهاز. أدخل المكان يدوياً.');
+      setTagError(t('posts.locationUnavailable'));
       return;
     }
 
@@ -272,12 +274,12 @@ export default function CreatePostModal({
       ({ coords }) => {
         const query = `${coords.latitude.toFixed(6)},${coords.longitude.toFixed(6)}`;
         const href = mapsUrl(query);
-        addTag({ kind: 'location', label: 'موقعي الحالي', href });
+        addTag({ kind: 'location', label: t('posts.currentLocation'), href });
         setIsLocating(false);
       },
       () => {
         setIsLocating(false);
-        setTagError('تعذر تحديد موقعك. أدخل اسم المكان يدوياً.');
+        setTagError(t('posts.locationDetectionFailed'));
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
     );

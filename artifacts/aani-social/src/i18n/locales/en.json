@@ -594,6 +594,14 @@
     "removeBookmark": "Remove from saved",
     "savePost": "Save post",
     "addCommentPlaceholder": "Add a comment...",
+    "mentionConnectionFailed": "Could not connect to accounts right now.",
+    "mentionLoadFailed": "Could not load accounts. Try again.",
+    "locationInputRequired": "Enter a place name or address.",
+    "linkInputRequired": "Enter a link to add.",
+    "invalidLink": "Enter a valid link starting with https:// or http://.",
+    "locationUnavailable": "Location is unavailable on this device. Enter the place manually.",
+    "currentLocation": "My current location",
+    "locationDetectionFailed": "Could not determine your location. Enter the place name manually.",
     "publish": "Publish"
   },
   "comments": {

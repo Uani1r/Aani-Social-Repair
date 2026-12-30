@@ -594,6 +594,14 @@
     "removeBookmark": "لابردن لە پاشەکەوتکراوەکان",
     "savePost": "پاشەکەوتکردنی بابەت",
     "addCommentPlaceholder": "کۆمێنتێک زیادبکە...",
+    "mentionConnectionFailed": "ئێستا نەتوانرا پەیوەندی بە هەژمارەکانەوە بکرێت.",
+    "mentionLoadFailed": "نەتوانرا هەژمارەکان باربکرێن. دووبارە هەوڵبدەوە.",
+    "locationInputRequired": "ناوی شوێن یان ناونیشانەکە بنووسە.",
+    "linkInputRequired": "بەستەرێک بنووسە بۆ زیادکردنی.",
+    "invalidLink": "بەستەرێکی دروست بنووسە کە بە https:// یان http:// دەست پێ بکات.",
+    "locationUnavailable": "شوێن لەم ئامێرەدا بەردەست نییە. شوێنەکە بە دەستی بنووسە.",
+    "currentLocation": "شوێنی ئێستام",
+    "locationDetectionFailed": "نەتوانرا شوێنەکەت دیاری بکرێت. ناوی شوێنەکە بە دەستی بنووسە.",
     "publish": "بڵاوکردنەوە"
   },
   "comments": {
