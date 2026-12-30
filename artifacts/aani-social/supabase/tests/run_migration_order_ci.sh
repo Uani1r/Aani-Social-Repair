@@ -208,6 +208,8 @@ if [ "$push_status" -ne 0 ]; then
   grep 'Applying migration' "$PROJECT_DIR/push.log" | tail -n 5 || true
   echo "Error reported by the CLI:"
   grep -E '^ERROR:|^At statement:|^DETAIL:|^HINT:|^CONTEXT:' "$PROJECT_DIR/push.log" | tail -n 10 || true
+  echo "Diagnostic: public.aani_user_popularity definition left in the database:"
+  "${PSQL[@]}" -At -c "select pg_get_functiondef('public.aani_user_popularity(uuid)'::regprocedure)" 2>/dev/null | head -n 30 || true
   exit 1
 fi
 echo "===== OK: supabase db push ====="
