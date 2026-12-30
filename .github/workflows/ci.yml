@@ -1921,6 +1921,50 @@ jobs:
       - name: Assert follow list RPC privileges, search limits, RLS, counts, hide/unhide and audit
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_hide_follow_lists.test.sql
 
+  # ترتيب الترحيلات من قاعدة فارغة على PostgreSQL 17: لا بيئة مصغّرة ولا ترتيب
+  # مكتوب يدوياً، بل قاعدة فارغة + متطلبات Supabase المحلية + المخطط الأساسي، ثم
+  # المرور على مجلد migrations/ بترتيبه (الإصدار تصاعدياً كما يفعل Supabase CLI)
+  # مع تسجيل كل إصدار مفتاحاً أساسياً في supabase_migrations.schema_migrations.
+  # يثبت أن 20280208000000_aani_hide_follow_lists_apply.sql يأتي بعد اعتمادياته
+  # (RBAC ثم actions/audit ثم إدارة الصلاحيات ثم تفويض منح الهدايا) وأنه يُطبَّق
+  # بنجاح، وأن 20261230082052 ملف توافق تعليقات فقط بلا SQL تنفيذي.
+  # لا Supabase حقيقي ولا شبكة ولا إنتاج.
+  migration-order-empty-db:
+    name: Migration order from an empty database (PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_migration_order_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/aani_migration_order_test"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Apply the migrations from an empty database in folder order
+        run: bash artifacts/aani-social/supabase/tests/run_migration_order_ci.sh
+
   # منصة مكافأة الويب في جلسة المكافأة: الترحيل 20280112 يُطبَّق فعلياً على
   # PostgreSQL مؤقت، ثم يُعاد تطبيقه (idempotency)، ثم يُنفَّذ اختباره.
   #
