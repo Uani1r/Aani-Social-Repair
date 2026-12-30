@@ -121,7 +121,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 begin
   if exists (
     select 1 from public.posts p
@@ -132,7 +132,7 @@ begin
       using errcode = '42501';
   end if;
   return new;
-end $;
+end $$;
 
 drop trigger if exists aani_comments_closed_guard on public.comments;
 create trigger aani_comments_closed_guard
