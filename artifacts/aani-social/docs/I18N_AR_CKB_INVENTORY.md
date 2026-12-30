@@ -18,20 +18,20 @@
 ## 2. أرقام الجرد الحالية
 
 - ملفات المصدر المفحوصة (AST): 546
-- الملفات التي تستورد i18n: 48
-- مفاتيح i18n مستخدمة فعلياً في الكود: 1168 (موضع استدعاء: 1392)
-- إجمالي المفاتيح في ar.json: 1355 / ckb.json: 1355 / en.json: 1355
-- مفاتيح غير مستخدمة في الكود: 187
+- الملفات التي تستورد i18n: 49
+- مفاتيح i18n مستخدمة فعلياً في الكود: 1224 (موضع استدعاء: 1464)
+- إجمالي المفاتيح في ar.json: 1407 / ckb.json: 1407 / en.json: 1407
+- مفاتيح غير مستخدمة في الكود: 183
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4158 (عربية: 4152، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4085 (عربية: 4079، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
 | السبب | العدد |
 |---|---|
 | سجل تقني (console) | 324 |
-| رسالة خطأ داخلية | 127 |
+| رسالة خطأ داخلية | 126 |
 | رمز مفرد | 58 |
 | معرّف تقني | 27 |
 | كود CSS | 4 |
@@ -47,6 +47,7 @@
 | [components/AdPrivacyOptionsButton.tsx](../src/components/AdPrivacyOptionsButton.tsx) | 1 | نعم | 0 |
 | [components/ads/AdFailureNote.tsx](../src/components/ads/AdFailureNote.tsx) | 1 | نعم | 0 |
 | [components/auth/ProfileFormFields.tsx](../src/components/auth/ProfileFormFields.tsx) | 18 | نعم | 0 |
+| [components/CallManager.tsx](../src/components/CallManager.tsx) | 72 | نعم | 0 |
 | [components/ChatStickerMessage.tsx](../src/components/ChatStickerMessage.tsx) | 1 | نعم | 0 |
 | [components/CommentItem.tsx](../src/components/CommentItem.tsx) | 54 | نعم | 0 |
 | [components/comments/CommentMediaPreview.tsx](../src/components/comments/CommentMediaPreview.tsx) | 2 | نعم | 0 |
@@ -101,7 +102,6 @@
 | [modules/notification-diagnostics/diagnostics.collector.ts](../src/modules/notification-diagnostics/diagnostics.collector.ts) | notifications | 93 | لا |
 | [features/admin-panel/components/console/ReportsSection.tsx](../src/features/admin-panel/components/console/ReportsSection.tsx) | admin | 82 | لا |
 | [components/ChatStickerPanel.tsx](../src/components/ChatStickerPanel.tsx) | messages | 74 | لا |
-| [components/CallManager.tsx](../src/components/CallManager.tsx) | calls | 73 | لا |
 | [modules/notification-diagnostics/diagnostics.push.ts](../src/modules/notification-diagnostics/diagnostics.push.ts) | notifications | 72 | لا |
 | [lib/mediaDiagnostics.ts](../src/lib/mediaDiagnostics.ts) | common | 68 | لا |
 | [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | common | 60 | لا |
@@ -344,87 +344,14 @@
 - ناقصة من ckb (0): لا يوجد
 - ناقصة من en (0): لا يوجد
 - قيم فارغة (0): لا يوجد
-- غير مستخدمة (187): `admin.accounts`, `admin.audit`, `admin.content`, `admin.panel`, `admin.reports`, `admin.roles`, `ads.loading`, `ads.reward`, `ads.title`, `auth.createAccount`, `auth.email`, `auth.forgotPassword`, `auth.haveAccount`, `auth.login`, `auth.noAccount`, `auth.password`, `auth.signInWithApple`, `auth.signInWithGoogle`, `auth.signup`, `auth.submit`, `auth.submitting`, `auth.username`, `auth.welcomeBack`, `auth.welcomeSubtitle`, `auth.welcomeTitle`, `calls.accept`, `calls.call`, `calls.decline`, `calls.end`, `calls.incoming`, `calls.missed`, `calls.mute`, `calls.speaker`, `comments.empty`, `comments.loading`, `comments.placeholder`, `comments.profileOf`, `comments.send`, `common.appName`, `common.apply`, `common.back`, `common.confirm`, `common.copied`, `common.copy`, `common.default`, `common.error`, `common.kurdishAlphabet`, `common.noResults`, `common.now`, `common.off`, `common.on`, `common.optional`, `common.search`, `common.success`, `common.user`, `errors.generic`, `errors.mfaRequired`, `errors.mfaUnavailable`, `errors.network`, `errors.profileLoadFailed`, `errors.sessionRestoreFailed`, `feed.empty`, `feed.following`, `feed.forYou`, `feed.loading`, `feed.refresh`, `feed.title`, `gifts.send`, `gifts.title`, `legal.back`, `legal.privacyPolicy`, `legal.terms`, `media.camera`, `media.choose`, `media.gallery`, `media.photo`, `media.upload`, `media.uploadFailed`, `media.uploading`, `media.video`, `messages.empty`, `messages.expire10Hours`, `messages.expire1Hour`, `messages.expire24Hours`, `messages.expire5Hours`, `messages.expire7Days`, `messages.expire90Days`, `messages.searchPlaceholder`, `messages.turnOffGlobalTimer`, `messages.turnOffTimer`, `navigation.home`, `navigation.notifications`, `navigation.settings`, `notifications.all`, `notifications.empty`, `notifications.followers`, `notifications.interactions`, `notifications.loading`, `notifications.markAllRead`, `notifications.messages`, `notifications.stories`, `notifications.tabs.all`, `notifications.tabs.comments`, `notifications.tabs.follows`, `notifications.tabs.likes`, `notifications.tabs.suggestions`, `onboarding.bio`, `onboarding.completed`, `onboarding.displayName`, `onboarding.signOut`, `onboarding.subtitle`, `onboarding.title`, `payments.history`, `payments.purchase`, `payments.title`, `payments.wallet`, `posts.comment`, `posts.delete`, `posts.edit`, `posts.more`, `posts.save`, `posts.saved`, `posts.share`, `privacy.privateAccountDescription`, `privacy.title`, `profile.becamePrivate`, `profile.becamePublic`, `profile.follow`, `profile.followersCount`, `profile.following`, `profile.followingCount`, `profile.kindAvatar`, `profile.kindCover`, `profile.loading`, `profile.message`, `profile.myProfile`, `profile.reorderKindCollection`, `profile.reorderKindPost`, `profile.reorderKindStory`, `profile.share`, `profile.storyHiddenToast`, `profile.storyUnhiddenToast`, `profile.storyVisibleAgainToast`, `profile.unmutedToast`, `profile.verified`, `profile.viewsEnabled`, `profile.viewsHidden`, `reels.empty`, `reels.title`, `search.noResults`, `search.placeholder`, `search.posts`, `search.resultsCount_few`, `search.resultsCount_many`, `search.resultsCount_one`, `search.resultsCount_other`, `search.resultsCount_two`, `search.users`, `settings.followers`, `settings.followersDescription`, `settings.interactions`, `settings.interactionsDescription`, `settings.messages`, `settings.messagesDescription`, `settings.password`, `settings.permissionDenied`, `settings.permissionGranted`, `settings.permissionPrompt`, `settings.permissionPromptWithRationale`, `settings.securityDevices`, `settings.stories`, `settings.storiesDescription`, `settings.title`, `stories.add`, `stories.title`, `stories.viewers`, `stories.yourStory`, `success.copied`, `success.done`, `success.languageChanged`, `success.saved`, `support.contact`, `support.title`, `validation.invalidEmail`, `validation.invalidUsername`, `validation.minLength`, `validation.required`
+- غير مستخدمة (183): `admin.accounts`, `admin.audit`, `admin.content`, `admin.panel`, `admin.reports`, `admin.roles`, `ads.loading`, `ads.reward`, `ads.title`, `auth.createAccount`, `auth.email`, `auth.forgotPassword`, `auth.haveAccount`, `auth.login`, `auth.noAccount`, `auth.password`, `auth.signInWithApple`, `auth.signInWithGoogle`, `auth.signup`, `auth.submit`, `auth.submitting`, `auth.username`, `auth.welcomeBack`, `auth.welcomeSubtitle`, `auth.welcomeTitle`, `calls.call`, `calls.incoming`, `calls.missed`, `calls.speaker`, `comments.empty`, `comments.loading`, `comments.placeholder`, `comments.profileOf`, `comments.send`, `common.appName`, `common.apply`, `common.back`, `common.confirm`, `common.copied`, `common.copy`, `common.default`, `common.error`, `common.kurdishAlphabet`, `common.noResults`, `common.now`, `common.off`, `common.on`, `common.optional`, `common.search`, `common.success`, `common.user`, `errors.generic`, `errors.mfaRequired`, `errors.mfaUnavailable`, `errors.network`, `errors.profileLoadFailed`, `errors.sessionRestoreFailed`, `feed.empty`, `feed.following`, `feed.forYou`, `feed.loading`, `feed.refresh`, `feed.title`, `gifts.send`, `gifts.title`, `legal.back`, `legal.privacyPolicy`, `legal.terms`, `media.camera`, `media.choose`, `media.gallery`, `media.photo`, `media.upload`, `media.uploadFailed`, `media.uploading`, `media.video`, `messages.empty`, `messages.expire10Hours`, `messages.expire1Hour`, `messages.expire24Hours`, `messages.expire5Hours`, `messages.expire7Days`, `messages.expire90Days`, `messages.searchPlaceholder`, `messages.turnOffGlobalTimer`, `messages.turnOffTimer`, `navigation.home`, `navigation.notifications`, `navigation.settings`, `notifications.all`, `notifications.empty`, `notifications.followers`, `notifications.interactions`, `notifications.loading`, `notifications.markAllRead`, `notifications.messages`, `notifications.stories`, `notifications.tabs.all`, `notifications.tabs.comments`, `notifications.tabs.follows`, `notifications.tabs.likes`, `notifications.tabs.suggestions`, `onboarding.bio`, `onboarding.completed`, `onboarding.displayName`, `onboarding.signOut`, `onboarding.subtitle`, `onboarding.title`, `payments.history`, `payments.purchase`, `payments.title`, `payments.wallet`, `posts.comment`, `posts.delete`, `posts.edit`, `posts.more`, `posts.save`, `posts.saved`, `posts.share`, `privacy.privateAccountDescription`, `privacy.title`, `profile.becamePrivate`, `profile.becamePublic`, `profile.follow`, `profile.followersCount`, `profile.following`, `profile.followingCount`, `profile.kindAvatar`, `profile.kindCover`, `profile.loading`, `profile.message`, `profile.myProfile`, `profile.reorderKindCollection`, `profile.reorderKindPost`, `profile.reorderKindStory`, `profile.share`, `profile.storyHiddenToast`, `profile.storyUnhiddenToast`, `profile.storyVisibleAgainToast`, `profile.unmutedToast`, `profile.verified`, `profile.viewsEnabled`, `profile.viewsHidden`, `reels.empty`, `reels.title`, `search.noResults`, `search.placeholder`, `search.posts`, `search.resultsCount_few`, `search.resultsCount_many`, `search.resultsCount_one`, `search.resultsCount_other`, `search.resultsCount_two`, `search.users`, `settings.followers`, `settings.followersDescription`, `settings.interactions`, `settings.interactionsDescription`, `settings.messages`, `settings.messagesDescription`, `settings.password`, `settings.permissionDenied`, `settings.permissionGranted`, `settings.permissionPrompt`, `settings.permissionPromptWithRationale`, `settings.securityDevices`, `settings.stories`, `settings.storiesDescription`, `settings.title`, `stories.add`, `stories.title`, `stories.viewers`, `stories.yourStory`, `success.copied`, `success.done`, `success.languageChanged`, `success.saved`, `support.contact`, `support.title`, `validation.invalidEmail`, `validation.invalidUsername`, `validation.minLength`, `validation.required`
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>4158 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>4085 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
-| components/CallManager.tsx | 801 | انقطع الاتصال. حاول إجراء المكالمة مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1098 | تعذر تفعيل الفيديو لدى الطرف الآخر. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1176 | لم يتم قبول المكالمة. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1182 | المستخدم مشغول بمكالمة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1186 | تعذر على الطرف الآخر السماح باستخدام الميكروفون أو الكاميرا. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1211 | تعذر إنشاء الاتصال. حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1343 | افتح محادثة مع الشخص الذي تريد الاتصال به أولاً. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1350 | لديك مكالمة جارية بالفعل. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1359 | تعذر التحقق من حالة الحظر. حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1363 | لا يمكن إجراء مكالمة مع هذا الحساب. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1460 | تعذر حفظ جلسة المكالمة على الخادم. تحقق من الاتصال ثم حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1475 | يرجى السماح بالوصول إلى الميكروفون أو الكاميرا من إعدادات المتصفح لإجراء المكالمة. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1478 | خدمة المكالمات | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 1480 | تعذر بدء المكالمة. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى. | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 1499 | تعذر التحقق من حالة الحظر. حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1504 | لا يمكن إجراء مكالمة مع هذا الحساب. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1566 | انتهت المكالمة أو لم تعد موجودة. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1569 | لا تملك صلاحية قبول هذه المكالمة. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1572 | تعذر قبول المكالمة على الخادم. تحقق من الاتصال ثم حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1617 | يرجى السماح بالوصول إلى الميكروفون أو الكاميرا من إعدادات المتصفح لقبول المكالمة. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1620 | تعذر قبول المكالمة. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1766 | يرجى السماح بالوصول إلى الكاميرا من إعدادات المتصفح لتشغيل الفيديو. | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 1767 | تعذر تشغيل الكاميرا. تحقق من الأذونات واتصال الإنترنت ثم حاول مرة أخرى. | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 1819 | يرجى السماح بالوصول إلى الكاميرا لقلب اتجاه الفيديو. | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 1820 | تعذر قلب الكاميرا. تحقق من دعم الكاميرا الخلفية ثم حاول مرة أخرى. | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 1837 | تعذر تحويل مخرج الصوت. تحقق من إعدادات الصوت ثم حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1849 | تعذر تحويل مخرج الصوت. حاول مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1928 | افتح محادثة مع الشخص الذي تريد الاتصال به أولاً. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1932 | لديك مكالمة جارية بالفعل. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 1961 | انتهت المكالمة الواردة أو لم تعد متاحة. | calls | toast/alert | الملف غير محوَّل |
-| components/CallManager.tsx | 2307 | إغلاق | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2308 | بدء مكالمة | calls | JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2312 | اتصال صوتي | calls | JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2316 | اتصال فيديو | calls | JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2331 | مكالمة فيديو | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2331 | مكالمة صوتية | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2373 | تصغير المكالمة | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2385 | فيديو الطرف الآخر | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2398 | الفيديو المحلي، اسحب لتحريكه واضغط مرتين لتغيير الحجم | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2437 | تم إنهاء المكالمة | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2438 | تم رفض المكالمة | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2439 | لا يوجد رد... | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2440 | خط مشغول... | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2442 | يرن... | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2442 | جاري الاتصال... | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2444 | جاري التوصيل | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2445 | مكالمة ${…} واردة | calls | ديناميكي (template) | الملف غير محوَّل |
-| components/CallManager.tsx | 2445 | فيديو | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2445 | صوتية | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2445 | } واردة` | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2448 | مدة المكالمة ${…} | calls | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/CallManager.tsx | 2448 | مدة المكالمة | calls | JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2477 | تم إنهاء المكالمة | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2477 | المكالمة متصلة | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2480 | مدة المكالمة ${…} | calls | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/CallManager.tsx | 2480 | مدة المكالمة | calls | JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2481 | مدة المكالمة ${…} | calls | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/CallManager.tsx | 2484 | الفيديو المحلي | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2492 | الفيديو المحلي | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2497 | رفض المكالمة | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2498 | قبول المكالمة | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2502 | إلغاء كتم الصوت | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2502 | كتم الصوت | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2503 | إلغاء الاتصال | calls | سمة JSX | الملف غير محوَّل |
-| components/CallManager.tsx | 2507 | إلغاء كتم الصوت | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2507 | كتم الصوت | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2508 | تشغيل الكاميرا | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2508 | إيقاف الكاميرا | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2509 | التبديل إلى الكاميرا الخلفية | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2509 | التبديل إلى الكاميرا الأمامية | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2510 | إيقاف مكبر الصوت | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2510 | تشغيل مكبر الصوت | calls | literal عربي | الملف غير محوَّل |
-| components/CallManager.tsx | 2511 | إنهاء المكالمة | calls | سمة JSX | الملف غير محوَّل |
 | components/ChatImageMessage.tsx | 129 | تعذر تجهيز الصورة. تحقق من الاتصال وحاول مرة أخرى. | messages | toast/alert | الملف غير محوَّل |
 | components/ChatImageMessage.tsx | 167 | تعذر تحميل الصورة المؤقتة بأمان. حاول مرة أخرى. | messages | toast/alert | الملف غير محوَّل |
 | components/ChatImageMessage.tsx | 233 | تم الفتح | messages | JSX | الملف غير محوَّل |

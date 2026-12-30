@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 
 import {
   DEFAULT_LANGUAGE,
@@ -374,6 +375,71 @@ test('placeholders متطابقة بين اللغات الثلاث', () => {
   }
 });
 
+test('CallManager يستخدم مفاتيح الترجمة ولا يترك نصوص واجهة ثابتة', () => {
+  const source = readFileSync(new URL('../components/CallManager.tsx', import.meta.url), 'utf8');
+  assert.ok(source.includes("from '@/i18n'"), 'CallManager لا يستورد وحدة i18n');
+  assert.ok(source.includes('useTranslation()'), 'CallManager لا يستدعي useTranslation');
+  assert.ok(/\bt\('calls\./.test(source), 'CallManager بلا مفاتيح calls');
+
+  const sf = ts.createSourceFile('CallManager.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const arabic = /[\u0600-\u06FF]/;
+  const uiAttributes = new Set(['aria-label', 'aria-description', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label']);
+  const toastMethods = new Set(['error', 'success', 'info', 'warning', 'message']);
+  const findings: string[] = [];
+
+  const isTechnicalText = (node: ts.Node): boolean => {
+    let current: ts.Node | undefined = node.parent;
+    while (current) {
+      if (ts.isCallExpression(current)) {
+        const callee = current.expression;
+        if (ts.isPropertyAccessExpression(callee)
+          && ts.isIdentifier(callee.expression)
+          && callee.expression.text === 'console') return true;
+      }
+      if (ts.isNewExpression(current) && ts.isIdentifier(current.expression) && /Error$/.test(current.expression.text)) return true;
+      if (ts.isStatement(current)) break;
+      current = current.parent;
+    }
+    return false;
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node)) {
+      const text = node.getText(sf).replace(/\s+/g, ' ').trim();
+      if (text && (arabic.test(text) || /[A-Za-z]{2,}/.test(text))) findings.push(text);
+    }
+    if (ts.isJsxAttribute(node) && node.initializer) {
+      const name = node.name.getText(sf);
+      if (uiAttributes.has(name)) {
+        const value = ts.isStringLiteral(node.initializer)
+          ? node.initializer.text
+          : ts.isJsxExpression(node.initializer) && node.initializer.expression && ts.isStringLiteralLike(node.initializer.expression)
+            ? node.initializer.expression.text
+            : ts.isJsxExpression(node.initializer) && node.initializer.expression && ts.isTemplateExpression(node.initializer.expression)
+              ? node.initializer.expression.head.text
+              : '';
+        if (value.trim()) findings.push(value);
+      }
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const callee = node.expression;
+      if (ts.isIdentifier(callee.expression) && callee.expression.text === 'toast' && toastMethods.has(callee.name.text)) {
+        const arg = node.arguments[0];
+        if (arg && ts.isStringLiteralLike(arg)) findings.push(arg.text);
+        if (arg && ts.isTemplateExpression(arg)) findings.push(arg.head.text);
+      }
+    }
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
+      && arabic.test(node.text)
+      && !isTechnicalText(node)) {
+      findings.push(node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  assert.deepEqual(findings, [], `نصوص واجهة ثابتة متبقية في CallManager: ${findings.join(' | ')}`);
+});
+
 test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
   const files = [
     '../pages/AuthPage.tsx',
@@ -392,6 +458,7 @@ test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة
     '../components/ReelSlide.tsx',
     '../components/StoriesBar.tsx',
     '../components/PopularityGiftsSheet.tsx',
+    '../components/CallManager.tsx',
     '../components/error-boundary.tsx',
   ];
   for (const file of files) {
