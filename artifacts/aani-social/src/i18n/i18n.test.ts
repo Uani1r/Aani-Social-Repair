@@ -382,6 +382,7 @@ test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة
     '../pages/SearchPage.tsx',
     '../pages/ReelsPage.tsx',
     '../pages/MessagesPage.tsx',
+    '../pages/ProfilePage.tsx',
     '../components/NotificationsModal.tsx',
     '../components/auth/ProfileFormFields.tsx',
     '../components/SettingsModal.tsx',

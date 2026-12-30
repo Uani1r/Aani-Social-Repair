@@ -49,7 +49,7 @@ import { useSeenStoryIds } from '@/lib/seenStories';
 import { uploadMedia } from '@/lib/storyUpload';
 import ProfileHighlightsManager, { ProfileHighlightViewer, type ProfileHighlight, type ProfileHighlightCollection, type ProfileHighlightCollectionSummary } from '@/components/ProfileHighlightsManager';
 import { cleanUsername, displayName, getPostCoverUrl, getPostDestination, normalizePostMetadata, type Post, type Profile } from '@/lib/types';
-import { useTranslation } from '@/i18n';
+import { currentLanguage, t as translate, useTranslation } from '@/i18n';
 import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
 import { useCoreAccount } from '@/features/core-accounts/hooks/useCoreAccount';
 import { coreHasPermissionServer } from '@/features/core-accounts/services/rbac';
@@ -206,7 +206,7 @@ async function decodePickedImage(file: File): Promise<DecodedPickedImage> {
     element.onload = () => resolve(element);
     element.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      reject(new Error('تعذر فتح الصورة على هذا الجهاز. اختر صورة JPEG أو PNG.'));
+      reject(new Error(translate('profile.imageOpenFailed')));
     };
     element.src = objectUrl;
   });
@@ -237,7 +237,7 @@ async function normalizePickedImage(file: File): Promise<File> {
   const timeout = new Promise<never>((_, reject) => {
     timer = window.setTimeout(() => {
       timedOut = true;
-      reject(new Error('استغرق تجهيز الصورة وقتاً طويلاً. جرّب صورة JPEG أو PNG أصغر.'));
+      reject(new Error(translate('profile.imagePrepareTimeout')));
     }, PICKED_IMAGE_TIMEOUT_MS);
   });
 
@@ -256,11 +256,11 @@ async function normalizePickedImage(file: File): Promise<File> {
       canvas.width = Math.max(1, Math.round(decoded.width * scale));
       canvas.height = Math.max(1, Math.round(decoded.height * scale));
       const context = canvas.getContext('2d');
-      if (!context) throw new Error('تعذر تجهيز الصورة.');
+      if (!context) throw new Error(translate('profile.imagePrepareFailed'));
       context.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise<Blob>((resolve, reject) => {
         canvas.toBlob(
-          value => value ? resolve(value) : reject(new Error('تعذر تجهيز الصورة.')),
+          value => value ? resolve(value) : reject(new Error(translate('profile.imagePrepareFailed'))),
           'image/jpeg',
           0.92,
         );
@@ -287,6 +287,7 @@ const AVATAR_PRESS_MOVE_TOLERANCE = 10;
  * المشترك ويُعاد إلى حالته السابقة عند الإغلاق.
  */
 function ProfileAvatarLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  const { t } = useTranslation();
   useModalBodyScrollLock();
   const [closing, setClosing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
@@ -331,19 +332,19 @@ function ProfileAvatarLightbox({ src, alt, onClose }: { src: string; alt: string
       className={`profile-avatar-lightbox${closing ? ' is-closing' : ''}`}
       role="dialog"
       aria-modal="true"
-      aria-label={`صورة ${alt}`}
+      aria-label={t('profile.photoAlt', { name: alt })}
       onClick={event => { if (event.target === event.currentTarget) requestCloseRef.current(); }}
     >
       <div className="profile-avatar-lightbox-backdrop" aria-hidden="true">
         <img src={src} alt="" draggable={false} />
       </div>
       <figure className="profile-avatar-lightbox-frame">
-        <img className="profile-avatar-lightbox-image" src={src} alt={`صورة ${alt}`} draggable={false} />
+        <img className="profile-avatar-lightbox-image" src={src} alt={t('profile.photoAlt', { name: alt })} draggable={false} />
       </figure>
       <button
         type="button"
         className="profile-avatar-lightbox-close"
-        aria-label="إغلاق معاينة الصورة"
+        aria-label={t('profile.closePhotoPreview')}
         onClick={() => requestCloseRef.current()}
       >
         <X size={22} aria-hidden="true" />
@@ -358,10 +359,11 @@ function ProfileTabs({ activeTab, onChange }: {
   activeTab: ProfileContentTab;
   onChange: (tab: ProfileContentTab) => void;
 }) {
+  const { t } = useTranslation();
   const tabs = [
     {
       id: 'posts' as const,
-      label: 'المنشورات',
+      label: t('profile.posts'),
       icon: (active: boolean) => (
         <svg className={`h-[26px] w-[26px] ${active ? 'text-white' : 'text-[#71767B]'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="3" y="3" width="7" height="7" rx="1" strokeWidth="1.5" />
@@ -373,7 +375,7 @@ function ProfileTabs({ activeTab, onChange }: {
     },
     {
       id: 'videos' as const,
-      label: 'الفيديو',
+      label: t('profile.videos'),
       icon: (active: boolean) => (
         <svg className={`h-[26px] w-[26px] ${active ? 'text-white' : 'text-[#71767B]'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <rect x="2" y="2" width="20" height="20" rx="5" strokeWidth="1.5" />
@@ -383,7 +385,7 @@ function ProfileTabs({ activeTab, onChange }: {
     },
     {
       id: 'reposts' as const,
-      label: 'إعادات النشر',
+      label: t('profile.reposts'),
       icon: (active: boolean) => (
         <svg className={`h-[26px] w-[26px] ${active ? 'text-white' : 'text-[#71767B]'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -392,7 +394,7 @@ function ProfileTabs({ activeTab, onChange }: {
     },
     {
       id: 'tagged' as const,
-      label: 'المنشورات المشار فيها',
+      label: t('profile.taggedPosts'),
       icon: (active: boolean) => (
         <svg className={`h-[26px] w-[26px] ${active ? 'text-white' : 'text-[#71767B]'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
@@ -403,7 +405,7 @@ function ProfileTabs({ activeTab, onChange }: {
   ];
 
   return (
-    <div className="mt-4 flex items-center justify-around border-b border-[#2F3336] profile-page-reveal" aria-label="تبويبات الملف الشخصي">
+    <div className="mt-4 flex items-center justify-around border-b border-[#2F3336] profile-page-reveal" aria-label={t('profile.tabsAria')}>
       {tabs.map(({ id, label, icon }) => (
         <button
           key={id}
@@ -441,7 +443,7 @@ function formatProfileBirthDate(value?: string | null): string {
   const day = Number(match[3]);
   const date = new Date(year, month - 1, day);
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return '';
-  return new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'long', year: 'numeric' }).format(date);
+  return new Intl.DateTimeFormat(currentLanguage(), { day: 'numeric', month: 'long', year: 'numeric' }).format(date);
 }
 
 // أنواع إعادة الترتيب: المنشورات، مجموعات أبرز القصص، والقصص داخل مجموعة.
@@ -456,9 +458,9 @@ const MAX_PAGES = 400;
 
 // تسمية نوع العنصر في إعلان قارئ الشاشة بعد التحريك.
 const PROFILE_REORDER_LABELS: Record<ProfileReorderKind, string> = {
-  posts: 'المنشور',
-  highlights: 'المجموعة',
-  stories: 'القصة',
+  posts: 'profile.reorderKindPost',
+  highlights: 'profile.reorderKindCollection',
+  stories: 'profile.reorderKindStory',
 };
 
 type ProfileReorderGesture = {
@@ -512,6 +514,7 @@ export default function ProfilePage({
   onOpenComments: (postId: string) => void;
 }) {
   const activeUserId = targetUserId || currentUserId;
+  const { t } = useTranslation();
   const own = activeUserId === currentUserId;
   // استحقاق حركة الدخول: يُقرأ مرة واحدة عند Mount، ولا تُعاد الحركة عند تحديث
   // بيانات الحساب. أي فشل في القراءة = false = الواجهة الأصلية بلا حركة.
@@ -603,7 +606,7 @@ export default function ProfilePage({
   // الحفظ من صاحب الحساب وحده، وبعد تأكيد الخادم فقط.
   const saveRoseBadgePlacement = useCallback(async (next: RoseBadgePlacement) => {
     if (!currentUserId) {
-      toast.error('لا جلسة؛ لم يُحفظ موضع الوردة.');
+      toast.error(t('profile.roseSavedNoSession'));
       return false;
     }
     const result = await saveMyRoseBadgePlacement(currentUserId, next);
@@ -615,7 +618,7 @@ export default function ProfilePage({
       enabled: current?.enabled === true,
       placement: result.placement,
     }));
-    toast.success('حُفظ موضع الوردة وحجمها.');
+    toast.success(t('profile.roseSaved'));
     return true;
   }, [currentUserId]);
   const roseEditor = useRoseBadgeEditor({
@@ -901,7 +904,6 @@ export default function ProfilePage({
 
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const pageDirection = typeof document !== 'undefined' && document.documentElement.dir === 'ltr' ? 'ltr' : 'rtl';
-  const { t } = useTranslation();
   const { posts, loading, refresh, error, repostsError } = usePosts('profile', activeUserId, currentUserId);
   // جلب بيانات الملف نفسه (المتابعون والأبرز والوسام): يُحفظ هنا ليُعاد تنفيذه ضمن
   // دورة التحديث الموحّدة مع usePosts عند السحب للتحديث — بلا إعادة تهيئة الصفحة
@@ -977,7 +979,7 @@ export default function ProfilePage({
       setTaggedLoading(true);
       setTaggedError(null);
       try {
-        if (!activeUserId) throw new Error('معرف المستخدم غير متوفر');
+        if (!activeUserId) throw new Error(t('profile.userIdMissing'));
         const ownerUsername = cleanUsername(person?.username);
         // فلتر JSONB آمن: containment لكائن واحد (وليس مصفوفة).
         // عامل cs ضد عمود jsonb مصفوفة يطابق أي عنصر فيه هو
@@ -1028,7 +1030,7 @@ export default function ProfilePage({
         const failedCount = [taggedColumnResult, mentionResult, captionResult]
           .filter(result => Boolean(result) && typeof result === 'object' && (result as { error?: unknown }).error)
           .length;
-        if (failedCount === 3) throw new Error('تعذر جلب المنشورات المشار فيها');
+        if (failedCount === 3) throw new Error('tagged-fetch-failed');
 
         const merged = new Map<string, Record<string, unknown>>();
         const addRows = (queryRows: Record<string, unknown>[]) => {
@@ -1083,7 +1085,7 @@ export default function ProfilePage({
         // الواجهة أو تظهر شاشة التعطل عند أي فشل استعلام.
         if (active) {
           setTaggedPosts([]);
-          setTaggedError('تعذر تحميل المنشورات المشار فيها. أعد المحاولة.');
+          setTaggedError(t('profile.taggedLoadFailed'));
         }
       } finally {
         if (active) setTaggedLoading(false);
@@ -1150,9 +1152,9 @@ export default function ProfilePage({
       ]);
       if (!active) return;
       if (newHide.error && newHide.error.code !== 'PGRST205' && newHide.error.code !== '42P01') {
-        console.warn('[profile] تعذر تحميل إعداد إخفاء الستوري:', newHide.error);
+        console.warn('[profile] story-hide-load-failed:', newHide.error);
       }
-      if (legacyHide.error) console.warn('[profile] تعذر تحميل إعداد إخفاء الستوري القديم:', legacyHide.error);
+      if (legacyHide.error) console.warn('[profile] legacy-story-hide-load-failed:', legacyHide.error);
       setStoryHiddenFromTarget(Boolean(newHide.data || legacyHide.data));
     })();
 
@@ -1187,7 +1189,7 @@ export default function ProfilePage({
       .then(({ data, error }) => {
         if (!active) return;
         if (error) {
-          console.warn('[profile stories] تعذر تحميل قصص الملف الشخصي:', error);
+          console.warn('[profile stories] stories-load-failed:', error);
           setProfileStoryIds([]);
           return;
         }
@@ -1196,7 +1198,7 @@ export default function ProfilePage({
       })
       .catch(error => {
         if (!active) return;
-        console.warn('[profile stories] تعذر تحميل قصص الملف الشخصي:', error);
+        console.warn('[profile stories] stories-load-failed:', error);
         setProfileStoryIds([]);
       });
 
@@ -1359,7 +1361,7 @@ export default function ProfilePage({
       const { data, error } = await supabase.auth.getUser();
       if (!active) return;
       if (error) {
-        toast.error('تعذر تحميل بيانات الحساب.');
+        toast.error(t('profile.accountLoadFailed'));
         return;
       }
       const user = data.user;
@@ -1405,7 +1407,7 @@ export default function ProfilePage({
         } else {
           const legacy = await supabase.from('user_blocks').select('blocked_id').eq('blocker_id', currentUserId);
           if (!legacy.error) rows = (legacy.data || []) as Array<Record<string, unknown>>;
-          else console.error('[profile settings] تعذر تحميل قائمة الحظر:', modern.error);
+          else console.error('[profile settings] blocked-list-load-failed:', modern.error);
         }
         rows.forEach(row => {
           const id = row.blocked_user_id ?? row.blocked_id;
@@ -1417,9 +1419,9 @@ export default function ProfilePage({
           supabase.from('story_hidden_users').select('hidden_user_id').eq('story_owner_id', currentUserId),
         ]);
         if (!storyHides.error) (storyHides.data || []).forEach(row => hiddenStoryIds.add(row.hidden_user_id));
-        else if (storyHides.error.code !== 'PGRST205' && storyHides.error.code !== '42P01') console.warn('[profile settings] تعذر تحميل الحسابات المخفية عن القصص:', storyHides.error);
+        else if (storyHides.error.code !== 'PGRST205' && storyHides.error.code !== '42P01') console.warn('[profile settings] story-hidden-load-failed:', storyHides.error);
         if (!legacyStoryHides.error) (legacyStoryHides.data || []).forEach(row => hiddenStoryIds.add(row.hidden_user_id));
-        else console.warn('[profile settings] تعذر تحميل الحسابات المخفية القديمة:', legacyStoryHides.error);
+        else console.warn('[profile settings] legacy-story-hidden-load-failed:', legacyStoryHides.error);
         hiddenStoryIds.forEach(id => ids.add(id));
       }
       if (!active) return;
@@ -1436,8 +1438,8 @@ export default function ProfilePage({
         .in('id', [...ids]);
       if (!active) return;
       if (error) {
-        console.error('[profile settings] تعذر تحميل الحسابات:', error);
-        toast.error('تعذر تحميل بيانات الحسابات.');
+        console.error('[profile settings] accounts-load-failed:', error);
+        toast.error(t('profile.accountsLoadFailed'));
       } else {
         const nextProfiles = (data || []) as Profile[];
         if (isBlockedScreen) setBlockedProfiles(nextProfiles);
@@ -1541,12 +1543,12 @@ export default function ProfilePage({
             rows.push(...page);
             if (page.length < PAGE_SIZE) return { data: rows, error: null };
             if (offset >= PAGE_SIZE * MAX_PAGES) {
-              return { data: null, error: { message: 'عدد المجموعات أكبر من الحد الذي يمكن تحميله.' } };
+              return { data: null, error: { message: t('profile.collectionsLimit') } };
             }
             offset += PAGE_SIZE;
           }
         }
-        return { data: null, error: { message: 'تعذر تحميل مجموعات أبرز القصص كاملة.' } };
+        return { data: null, error: { message: t('profile.collectionsLoadFailed') } };
       };
 
       const loadHighlightStories = async (): Promise<PageResult<ProfileHighlight>> => {
@@ -1565,7 +1567,7 @@ export default function ProfilePage({
           rows.push(...page);
           if (page.length < PAGE_SIZE) return { data: rows, error: null };
           if (offset >= PAGE_SIZE * MAX_PAGES) {
-            return { data: null, error: { message: 'عدد قصص أبرز القصص أكبر من الحد الذي يمكن تحميله.' } };
+            return { data: null, error: { message: t('profile.highlightsStoriesLimit') } };
           }
           offset += PAGE_SIZE;
         }
@@ -1585,12 +1587,12 @@ export default function ProfilePage({
 
       if (!active) return;
       if (collectionsError) {
-        console.error('[profile highlights] تعذر تحميل المجموعات:', collectionsError);
-        toast.error(`تعذر تحميل مجموعات القصص: ${collectionsError.message}`);
+        console.error('[profile highlights] collections-load-failed:', collectionsError);
+        toast.error(t('profile.collectionsLoadFailedWithReason', { reason: collectionsError.message }));
       }
       if (highlightsError) {
-        console.error('[profile highlights] تعذر تحميل قصص أبرز القصص:', highlightsError);
-        toast.error(`تعذر تحميل قصص أبرز القصص: ${highlightsError.message}`);
+        console.error('[profile highlights] highlights-load-failed:', highlightsError);
+        toast.error(t('profile.highlightsLoadFailedWithReason', { reason: highlightsError.message }));
       }
 
       if (prof) {
@@ -1698,10 +1700,10 @@ export default function ProfilePage({
       if (error) throw error;
       setStoryHiddenFromTarget(!storyHiddenFromTarget);
       setShowProfileMenu(false);
-      toast.success(storyHiddenFromTarget ? 'سيتمكن هذا الحساب من رؤية قصصك مجدداً.' : 'لن يتمكن هذا الحساب من رؤية قصصك.');
+      toast.success(t(storyHiddenFromTarget ? 'profile.storyVisibleAgainToast' : 'profile.storyHiddenToast'));
     } catch (error) {
-      console.error('[profile] تعذر تحديث إخفاء الستوري:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر تحديث إعداد إخفاء الستوري. شغّل سكريبت إعدادات الملف الشخصي في Supabase ثم أعد المحاولة.');
+      console.error('[profile] story-hide-update-failed:', error);
+      toast.error(error instanceof Error ? error.message : t('profile.storyHideUpdateFailed'));
     } finally {
       setProfileActionBusy(false);
     }
@@ -1709,7 +1711,7 @@ export default function ProfilePage({
 
   const blockProfile = async () => {
     if (!supabaseConfigured || own || !currentUserId || profileActionBusy) return;
-    if (!window.confirm(`هل تريد حظر ${displayName(person)}؟ سيؤدي ذلك إلى إلغاء المتابعة ومنع التواصل.`)) return;
+    if (!window.confirm(t('profile.blockConfirm', { name: displayName(person) }))) return;
     setProfileActionBusy(true);
     try {
       const { error } = await supabase.rpc('aani_block_user', { p_blocked_user_id: activeUserId });
@@ -1721,11 +1723,11 @@ export default function ProfilePage({
       setFollowState(activeUserId, { following: false, requestSent: false });
       notifyBlockChanged({ actorId: currentUserId, targetId: activeUserId, blocked: true });
       setShowProfileMenu(false);
-      toast.success('تم حظر الحساب وإلغاء المتابعة.');
+      toast.success(t('profile.blockedToast'));
       setLocation('/');
     } catch (error) {
-      console.error('[profile] تعذر حظر الحساب:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر حظر الحساب. تأكد من تطبيق تحديث الحظر في Supabase.');
+      console.error('[profile] block-account-failed:', error);
+      toast.error(error instanceof Error ? error.message : t('profile.blockFailed'));
     } finally {
       setProfileActionBusy(false);
     }
@@ -1743,11 +1745,11 @@ export default function ProfilePage({
       setBlockRelationship('none');
       setFollowState(activeUserId, { following: false, requestSent: false });
       notifyBlockChanged({ actorId: currentUserId, targetId: activeUserId, blocked: false });
-      toast.success('تم إلغاء الحظر.');
+      toast.success(t('profile.unblockedToast'));
       void profileLoaderRef.current?.();
     } catch (error) {
-      console.error('[profile] تعذر إلغاء الحظر:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر إلغاء الحظر. حاول مرة أخرى.');
+      console.error('[profile] unblock-account-failed:', error);
+      toast.error(error instanceof Error ? error.message : t('profile.unblockFailed'));
     } finally {
       setProfileActionBusy(false);
     }
@@ -1771,13 +1773,13 @@ export default function ProfilePage({
         category: profileReportCategory,
         details: profileReportDetails.trim(),
       });
-      if (error?.code === '23505') throw new Error('سبق أن أبلغت عن هذا الحساب.');
+      if (error?.code === '23505') throw new Error(t('profile.alreadyReported'));
       if (error) throw error;
       setShowProfileReportDialog(false);
-      toast.success('تم إرسال البلاغ لمراجعته.');
+      toast.success(t('profile.reportSent'));
     } catch (error) {
-      console.error('[profile] تعذر إرسال بلاغ الحساب:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر إرسال البلاغ. تأكد من تطبيق جداول البلاغات في Supabase.');
+      console.error('[profile] account-report-send-failed:', error);
+      toast.error(error instanceof Error ? error.message : t('profile.reportFailed'));
     } finally {
       setProfileReportSubmitting(false);
     }
@@ -1789,7 +1791,7 @@ export default function ProfilePage({
     setPrivacySaving(true);
     const { error } = await supabase.from('profiles').update({ is_private: isPrivate }).eq('id', currentUserId);
     if (error) {
-      toast.error('تعذر تحديث خصوصية الحساب');
+      toast.error(t('profile.privacyUpdateFailed'));
       setPrivacySaving(false);
       return;
     }
@@ -1797,7 +1799,7 @@ export default function ProfilePage({
     const updatedProfile = { ...person, is_private: isPrivate };
     setPerson(updatedProfile);
     onProfileUpdate(updatedProfile);
-    toast.success(isPrivate ? 'أصبح الحساب خاصاً' : 'أصبح الحساب عاماً');
+    toast.success(t(isPrivate ? 'profile.becamePrivate' : 'profile.becamePublic'));
     setPrivacySaving(false);
   };
 
@@ -1807,7 +1809,7 @@ export default function ProfilePage({
     setPostViewsPrivacySaving(true);
     const { error } = await supabase.from('profiles').update({ show_post_views: nextShow }).eq('id', currentUserId);
     if (error) {
-      toast.error('تعذر تحديث خيار إظهار المشاهدات');
+      toast.error(t('profile.viewsUpdateFailed'));
       setPostViewsPrivacySaving(false);
       return;
     }
@@ -1815,7 +1817,7 @@ export default function ProfilePage({
     const updatedProfile = { ...person, show_post_views: nextShow };
     setPerson(updatedProfile);
     onProfileUpdate(updatedProfile);
-    toast.success(nextShow ? 'تم تفعيل إظهار المشاهدات' : 'تم إخفاء المشاهدات');
+    toast.success(t(nextShow ? 'profile.viewsEnabled' : 'profile.viewsHidden'));
     setPostViewsPrivacySaving(false);
   };
 
@@ -1882,7 +1884,7 @@ export default function ProfilePage({
       setPerson(prev => (prev && prev.id === activeUserId ? { ...prev, ...result.fields } : prev));
     } else {
       setConditionalFieldsStatus('error');
-      toast.error('تعذر تحميل رقم الهاتف والموقع الإلكتروني. حاول مرة أخرى.');
+      toast.error(t('profile.phoneWebsiteLoadFailed'));
     }
   };
 
@@ -2006,7 +2008,7 @@ export default function ProfilePage({
       setPhoneAliasState({ status: 'present', phone: result.phone });
       setPhoneDraft('');
       setShowPhoneModal(false);
-      toast.success('حُفظ رقم الدخول بالهاتف. يمكنك الدخول به مع كلمة مرور الحساب — بلا رمز SMS.');
+      toast.success(t('profile.phoneAliasSaved'));
     } finally {
       phoneAliasInFlightRef.current = false;
       setAccountSettingsBusy(false);
@@ -2032,7 +2034,7 @@ export default function ProfilePage({
       setPhoneAliasState({ status: 'absent' });
       setPhoneDraft('');
       setShowPhoneModal(false);
-      toast.success('حُذف رقم الدخول بالهاتف. يمكنك إضافته مجدداً في أي وقت.');
+      toast.success(t('profile.phoneAliasDeleted'));
     } finally {
       phoneAliasInFlightRef.current = false;
       setAccountSettingsBusy(false);
@@ -2047,7 +2049,7 @@ export default function ProfilePage({
   const sendPasswordResetLink = async () => {
     if (accountSettingsBusy) return;
     if (!authEmail) {
-      toast.error('لا يوجد بريد مؤكد لهذا الحساب لإرسال رابط التحقق.');
+      toast.error(t('profile.noConfirmedEmail'));
       return;
     }
     setAccountSettingsBusy(true);
@@ -2057,9 +2059,9 @@ export default function ProfilePage({
       });
       if (error) throw error;
       setPasswordReauthSent(true);
-      toast.success('أرسلنا رابط تحقق إلى بريد الحساب. افتح الرابط لتعيين كلمة المرور.');
+      toast.success(t('profile.verificationLinkSent'));
     } catch (error) {
-      toast.error(accountAuthErrorMessage(error, 'تعذر إرسال رابط التحقق. حاول مرة أخرى.'));
+      toast.error(accountAuthErrorMessage(error, t('profile.verificationLinkFailed')));
     } finally {
       setAccountSettingsBusy(false);
     }
@@ -2080,15 +2082,15 @@ export default function ProfilePage({
     event.preventDefault();
     if (accountSettingsBusy || !hasPassword) return;
     if (passwordDraft.length < MIN_PASSWORD_LENGTH) {
-      toast.error(`اختر كلمة مرور من ${MIN_PASSWORD_LENGTH} أحرف على الأقل.`);
+      toast.error(t('profile.passwordMinLength', { count: MIN_PASSWORD_LENGTH }));
       return;
     }
     if (passwordDraft !== passwordConfirmDraft) {
-      toast.error('كلمتا المرور الجديدتان غير متطابقتين.');
+      toast.error(t('profile.passwordsMismatch'));
       return;
     }
     if (!currentPasswordDraft) {
-      toast.error('أدخل كلمة المرور الحالية للتحقق.');
+      toast.error(t('profile.currentPasswordRequired'));
       return;
     }
     const credentials = authEmail
@@ -2097,7 +2099,7 @@ export default function ProfilePage({
         ? { phone: authPhone, password: currentPasswordDraft }
         : null;
     if (!credentials) {
-      toast.error('تعذر تحديد طريقة التحقق من الحساب.');
+      toast.error(t('profile.verificationMethodUnknown'));
       return;
     }
 
@@ -2107,12 +2109,12 @@ export default function ProfilePage({
       if (verifyError) throw verifyError;
       // نفس هوية المستخدم فقط: لا تُغيَّر كلمة مرور حساب آخر إن تغيّرت الجلسة.
       if (!signInData.user || signInData.user.id !== currentUserId) {
-        throw new Error('تعذر التحقق من هوية الحساب نفسه. لم تُغيَّر كلمة المرور.');
+        throw new Error(t('profile.sameIdentityFailed'));
       }
       const { data: currentUserData, error: currentUserError } = await supabase.auth.getUser();
       if (currentUserError) throw currentUserError;
       if (currentUserData.user?.id !== currentUserId) {
-        throw new Error('تعذر تأكيد الجلسة الحالية. لم تُغيَّر كلمة المرور.');
+        throw new Error(t('profile.sessionConfirmFailed'));
       }
       const { error: updateError } = await supabase.auth.updateUser({ password: passwordDraft });
       if (updateError) throw updateError;
@@ -2120,9 +2122,9 @@ export default function ProfilePage({
       setPasswordDraft('');
       setPasswordConfirmDraft('');
       await refreshAccountAuthIdentity();
-      toast.success('تم تحديث كلمة المرور. جلستك ما زالت قائمة.');
+      toast.success(t('profile.passwordUpdated'));
     } catch (error) {
-      toast.error(accountAuthErrorMessage(error, 'تعذر تحديث كلمة المرور. تحقق من كلمة المرور الحالية.'));
+      toast.error(accountAuthErrorMessage(error, t('profile.passwordUpdateFailed')));
     } finally {
       setAccountSettingsBusy(false);
     }
@@ -2134,39 +2136,39 @@ export default function ProfilePage({
     try {
       // التعطيل عبر الدالة المعتمدة وحدها: لا كتابة مباشرة على is_deactivated.
       const { error } = await supabase.rpc('aani_deactivate_account');
-      if (error) throw new Error('تعذر تعطيل الحساب الآن. لم يتغيّر شيء؛ حاول مجددًا.');
+      if (error) throw new Error(t('profile.deactivateUnavailable'));
 
       // تعطيل ناجح على الخادم. ثم إلغاء رمز هذا الجهاز أولاً وإنهاء الجلسة:
       // فشل الإلغاء لا يُعرض كنجاح، والجلسة لا تُنهى قبله كي يمكن إعادة المحاولة.
       const outcome = await signOutThisDevice(deviceSignOutDeps(() => supabase.auth.signOut({ scope: 'local' })));
       if (!outcome.ok) {
         throw new Error(outcome.step === 'revoke'
-          ? 'تم تعطيل الحساب مؤقتاً، لكن تعذر إلغاء تسجيل هذا الجهاز من الإشعارات ولم تُنهَ الجلسة. أعد المحاولة.'
+          ? t('profile.deactivateRevokeFailed')
           : outcome.message);
       }
 
       setShowDeactivateAccountConfirmation(false);
       setShowSettingsOverlay(false);
-      toast.success('تم تعطيل الحساب مؤقتاً وإنهاء الجلسات الأخرى. سجّل الدخول مجدداً لإعادة تفعيله.');
+      toast.success(t('profile.deactivatedToast'));
       setLocation('/login');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'تعذر تعطيل الحساب مؤقتاً.');
+      toast.error(error instanceof Error ? error.message : t('profile.deactivateFailed'));
     } finally {
       setAccountSettingsBusy(false);
     }
   };
 
   const deleteAccountPermanently = async () => {
-    if (deleteAccountConfirmation.trim() !== 'حذف' || accountSettingsBusy) return;
+    if (deleteAccountConfirmation.trim() !== t('profile.deleteConfirmWord') || accountSettingsBusy) return;
     setAccountSettingsBusy(true);
     try {
       // الهوية من الجلسة على الخادم، ولا مسّ للوسائط من الواجهة.
       const { data, error } = await supabase.functions.invoke('delete-account', {
         body: { confirmation: 'delete' },
       });
-      if (error) throw new Error('تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم.');
+      if (error) throw new Error(t('profile.deleteFailed'));
       if (!data || (data as { success?: unknown }).success !== true) {
-        throw new Error('تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم.');
+        throw new Error(t('profile.deleteFailed'));
       }
 
       // سجلات أجهزة الحساب حُذفت بالتسلسل مع صف الحساب (on delete cascade)،
@@ -2174,16 +2176,16 @@ export default function ProfilePage({
       const { ok: sessionEnded } = await endSessionAfterAccountDeletion({
         endSession: () => supabase.auth.signOut({ scope: 'local' }),
       });
-      if (!sessionEnded) throw new Error('تم حذف الحساب، لكن تعذر إنهاء الجلسة المحلية. أعد تحميل الصفحة.');
+      if (!sessionEnded) throw new Error(t('profile.deleteSessionEndFailed'));
 
       setShowDeleteAccountConfirmation(false);
       setShowSettingsOverlay(false);
-      toast.success('تم حذف الحساب نهائياً وإدراج وسائطه في طابور الحذف.');
+      toast.success(t('profile.deletedToast'));
       setLocation('/login');
     } catch (error) {
       toast.error(error instanceof Error
         ? error.message
-        : 'تعذر حذف الحساب. لم يُحذف الحساب ولم تُحذف وسائطه؛ حاول مجددًا أو تواصل مع الدعم.');
+        : t('profile.deleteFailed'));
     } finally {
       setAccountSettingsBusy(false);
     }
@@ -2200,10 +2202,10 @@ export default function ProfilePage({
       writeLocalBlockedUserIds(currentUserId, ids);
       notifyBlockChanged({ actorId: currentUserId, targetId: blockedUserId, blocked: false });
       setBlockedProfiles(current => current.filter(item => item.id !== blockedUserId));
-      toast.success('تم إلغاء حظر الحساب.');
+      toast.success(t('profile.unblockedAccountToast'));
     } catch (error) {
-      console.error('[profile settings] تعذر إلغاء الحظر:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر إلغاء الحظر. طبّق تحديث إعدادات الخصوصية في Supabase ثم حاول مجدداً.');
+      console.error('[profile settings] unblock-account-failed:', error);
+      toast.error(error instanceof Error ? error.message : t('profile.unblockFailedPrivacy'));
     } finally {
       setManagedProfileBusyId(null);
     }
@@ -2226,10 +2228,10 @@ export default function ProfilePage({
       ids.delete(mutedUserId);
       writeLocalMutedUserIds(currentUserId, ids);
       setMutedProfiles(current => current.filter(item => item.id !== mutedUserId));
-      toast.success(storyHiddenUserIds.has(mutedUserId) ? 'تم إلغاء إخفاء القصص عن الحساب.' : 'تم إلغاء كتم المحادثة.');
+      toast.success(t(storyHiddenUserIds.has(mutedUserId) ? 'profile.storyUnhiddenToast' : 'profile.unmutedToast'));
     } catch (error) {
-      console.error('[profile settings] تعذر إلغاء كتم/إخفاء الحساب:', error);
-      toast.error(error instanceof Error ? error.message : 'تعذر إلغاء إخفاء القصص. حاول مرة أخرى.');
+      console.error('[profile settings] unmute-unhide-failed:', error);
+      toast.error(error instanceof Error ? error.message : t('profile.unhideStoriesFailed'));
     } finally {
       setManagedProfileBusyId(null);
     }
@@ -2246,7 +2248,7 @@ export default function ProfilePage({
       closeSettingsOverlay();
       setLocation('/login');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'تعذر تسجيل الخروج من هذا الجهاز.');
+      toast.error(error instanceof Error ? error.message : t('profile.signOutDeviceFailed'));
     } finally {
       setAccountSettingsBusy(false);
     }
@@ -2259,25 +2261,25 @@ export default function ProfilePage({
     event.preventDefault();
     if (supportReportBusy) return;
     if (supportReportSent) {
-      setSupportReportNotice({ tone: 'error', message: 'أُرسل هذا البلاغ؛ غيّر الوصف لإرسال بلاغ جديد.' });
+      setSupportReportNotice({ tone: 'error', message: t('profile.reportAlreadySentNotice') });
       return;
     }
     const description = supportReport.trim();
     if (description.length < 5) {
-      setSupportReportNotice({ tone: 'error', message: 'اكتب وصفاً للمشكلة (5 أحرف على الأقل).' });
+      setSupportReportNotice({ tone: 'error', message: t('profile.reportDescriptionShort') });
       return;
     }
     if (description.length > 2000) {
-      setSupportReportNotice({ tone: 'error', message: 'الوصف أطول من 2000 حرف.' });
+      setSupportReportNotice({ tone: 'error', message: t('profile.reportDescriptionTooLong') });
       return;
     }
     const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (supportReportImage && !allowedTypes.includes(supportReportImage.type)) {
-      setSupportReportNotice({ tone: 'error', message: 'صيغة الصورة غير مدعومة (JPEG أو PNG أو WebP فقط).' });
+      setSupportReportNotice({ tone: 'error', message: t('profile.reportImageType') });
       return;
     }
     if (supportReportImage && supportReportImage.size > 5 * 1024 * 1024) {
-      setSupportReportNotice({ tone: 'error', message: 'حجم الصورة يتجاوز 5 ميغابايت.' });
+      setSupportReportNotice({ tone: 'error', message: t('profile.reportImageTooLarge') });
       return;
     }
     setSupportReportBusy(true);
@@ -2285,7 +2287,7 @@ export default function ProfilePage({
     let imagePath: string | null = null;
     try {
       if (supportReportImage) {
-        if (!currentUserId) throw new Error('يلزم تسجيل الدخول لإرسال بلاغ.');
+        if (!currentUserId) throw new Error(t('profile.reportLoginRequired'));
         const extension = supportReportImage.type === 'image/png'
           ? 'png'
           : supportReportImage.type === 'image/webp'
@@ -2298,7 +2300,7 @@ export default function ProfilePage({
             upsert: false,
             contentType: supportReportImage.type,
           });
-        if (uploadError) throw new Error('تعذّر رفع الصورة؛ لم يُرسل البلاغ.');
+        if (uploadError) throw new Error(t('profile.reportImageUploadFailed'));
       }
       const { data, error } = await supabase.rpc('aani_problem_report_submit', {
         p_description: description,
@@ -2306,14 +2308,14 @@ export default function ProfilePage({
       });
       const result = data as { ok?: unknown } | null;
       if (error || !result || result.ok !== true) {
-        throw new Error('تعذّر إرسال البلاغ؛ أعد المحاولة.');
+        throw new Error(t('profile.reportSubmitFailed'));
       }
       setSupportReportSent(true);
-      setSupportReportNotice({ tone: 'ok', message: 'أُرسل البلاغ، وحالته الآن: جديد.' });
+      setSupportReportNotice({ tone: 'ok', message: t('profile.reportSentNewStatus') });
     } catch (error) {
       setSupportReportNotice({
         tone: 'error',
-        message: error instanceof Error ? error.message : 'تعذّر إرسال البلاغ.',
+        message: error instanceof Error ? error.message : t('profile.reportSendFailedShort'),
       });
     } finally {
       setSupportReportBusy(false);
@@ -2344,7 +2346,7 @@ export default function ProfilePage({
     input.value = '';
     if (!file || !own || !isEditingProfile || profileSaving) return;
     if (!isPickedImage(file)) {
-      toast.error('اختر صورة بصيغة JPEG أو PNG أو HEIC.');
+      toast.error(t('profile.chooseImageType'));
       return;
     }
 
@@ -2369,7 +2371,7 @@ export default function ProfilePage({
     } catch (error) {
       if (avatarPickRequestRef.current !== pickId) return;
       restoreAvatarPreviewAfterCancel();
-      toast.error(error instanceof Error ? error.message : 'تعذر تجهيز الصورة. جرّب صورة أخرى.');
+      toast.error(error instanceof Error ? error.message : t('profile.imagePrepareOther'));
     } finally {
       if (avatarPickRequestRef.current === pickId) setAvatarProcessing(false);
     }
@@ -2419,15 +2421,15 @@ export default function ProfilePage({
     if (!own || !person || !isEditingProfile || profileSaving) return;
     // لا حفظ قبل اعتماد القصاصة: الصورة المختارة لا تُرفع إلا بعد «تم» في القص.
     if (avatarProcessing) {
-      toast.error('انتظر انتهاء تجهيز الصورة قبل الحفظ.');
+      toast.error(t('profile.waitImageProcessing'));
       return;
     }
     if (avatarCropFile) {
-      toast.error('اعتمد قصاصة الصورة الشخصية أو ألغِها قبل الحفظ.');
+      toast.error(t('profile.confirmCropBeforeSave'));
       return;
     }
     if (!supabaseConfigured) {
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profile.dbUnavailable'));
       return;
     }
 
@@ -2435,7 +2437,7 @@ export default function ProfilePage({
     // قواعد اسم المستخدم المشتركة (1–32): لا نسخة ثالثة للقاعدة هنا.
     const usernameValidation = validateUsername(usernameDraft);
     if (!name || name.length > 120) {
-      toast.error('أدخل اسماً لا يتجاوز 120 حرفاً.');
+      toast.error(t('profile.nameLengthInvalid'));
       return;
     }
     if (!usernameValidation.ok) {
@@ -2444,7 +2446,7 @@ export default function ProfilePage({
     }
     const normalizedUsername = usernameValidation.username;
     if (birthDateDraft && !formatProfileBirthDate(birthDateDraft)) {
-      toast.error('أدخل تاريخ ميلاد صالحاً.');
+      toast.error(t('profile.invalidBirthDate'));
       return;
     }
 
@@ -2505,7 +2507,9 @@ export default function ProfilePage({
         const uploadedUrl = await uploadMedia({ file, path, preset: kind === 'avatar' ? 'avatar' : 'cover' });
         // لا يُحفظ إلا رابط https حقيقي عاد من خدمة الرفع.
         if (typeof uploadedUrl !== 'string' || !uploadedUrl.startsWith('https://')) {
-          throw new Error(`لم يُرجِع رفع ${kind === 'avatar' ? 'الصورة الشخصية' : 'الغلاف'} رابطاً صالحاً للملف.`);
+          const invalidUrlError = new Error(translate('profile.uploadNoValidUrl', { kind: translate(kind === 'avatar' ? 'profile.kindAvatar' : 'profile.kindCover') }));
+          invalidUrlError.name = 'ProfileImageInvalidUrlError';
+          throw invalidUrlError;
         }
         uploadedPaths.push(path);
         if (kind === 'avatar') patch.avatar_url = uploadedUrl;
@@ -2524,18 +2528,20 @@ export default function ProfilePage({
           coverUrl = await uploadPendingImage('cover', pendingCoverFile);
         }
       } catch (uploadError) {
-        console.error('[profile] فشل رفع الصورة:', uploadError);
-        const msg = uploadError instanceof Error ? uploadError.message : 'خطأ غير معروف';
-        if (/تجهيز توقيع|imagekit-auth|تسجيل الدخول/i.test(msg)) {
-          toast.error('تعذر الاتصال بخدمة الرفع. تأكد من تسجيل الدخول وحاول مرة أخرى.');
+        console.error('[profile] image-upload-failed:', uploadError);
+        const msg = uploadError instanceof Error ? uploadError.message : t('profile.unknownError');
+        if ((uploadError as { name?: string }).name === 'ProfileImageInvalidUrlError') {
+          toast.error(t('profile.uploadNoUrlReceived'));
+        } else if (/تجهيز توقيع|imagekit-auth|تسجيل الدخول/i.test(msg)) {
+          toast.error(t('profile.uploadServiceUnreachable'));
         } else if (/فشل رفع|upload|imagekit/i.test(msg)) {
-          toast.error('فشل رفع الصورة إلى خدمة التخزين. تحقق من اتصالك وحاول مرة أخرى.');
+          toast.error(t('profile.uploadStorageFailed'));
         } else if (/حجم|كبيرة|large/i.test(msg)) {
-          toast.error('حجم الصورة يتجاوز الحد المسموح. اختر صورة أصغر.');
+          toast.error(t('profile.uploadTooLarge'));
         } else if (/رابط صالح/i.test(msg)) {
-          toast.error('فشل الرفع: لم يُستلم رابط صحيح من خدمة التخزين.');
+          toast.error(t('profile.uploadNoUrlReceived'));
         } else {
-          toast.error(`فشل رفع الصورة: ${msg}`);
+          toast.error(t('profile.uploadFailedReason', { reason: msg }));
         }
         throw uploadError;
       }
@@ -2575,13 +2581,19 @@ export default function ProfilePage({
 
       // التحقق من رجوع الصف والرابط الصحيح
       if (!updatedRow || updatedRow.id !== currentUserId) {
-        throw new Error('لم يتم تحديث ملفك الشخصي في قاعدة البيانات.');
+        const confirmError = new Error(t('profile.profileRowMissing'));
+        confirmError.name = 'ProfileSaveConfirmError';
+        throw confirmError;
       }
       if (avatarUrl && updatedRow.avatar_url !== avatarUrl) {
-        throw new Error('لم يتم تأكيد حفظ رابط الصورة الشخصية.');
+        const confirmError = new Error(t('profile.avatarUrlNotConfirmed'));
+        confirmError.name = 'ProfileSaveConfirmError';
+        throw confirmError;
       }
       if (coverUrl && updatedRow.cover_url !== coverUrl) {
-        throw new Error('لم يتم تأكيد حفظ رابط الغلاف.');
+        const confirmError = new Error(t('profile.coverUrlNotConfirmed'));
+        confirmError.name = 'ProfileSaveConfirmError';
+        throw confirmError;
       }
 
       // تحديث الحالة المحلية من الصف المحفوظ فعلياً
@@ -2598,9 +2610,9 @@ export default function ProfilePage({
       setShowProfileMenu(false);
       uploadedPaths.length = 0;
       if (coverPositionSaved) {
-        toast.success('تم حفظ تعديلات الملف الشخصي.');
+        toast.success(t('profile.profileSaved'));
       } else {
-        toast.info('تم حفظ بقية التعديلات، لكن موضع الغلاف لم يُحفظ لعدم توفر أعمدته في قاعدة البيانات.');
+        toast.info(t('profile.profileSavedWithoutCoverPosition'));
       }
     } catch (error) {
       // فشل الرفع/التحديث: تُعرض الصورة المحفوظة فعلاً في person، وتبقى الملفات
@@ -2610,19 +2622,20 @@ export default function ProfilePage({
       // لا حذف عبر supabase.storage: الملفات مرفوعة إلى ImageKit لا إلى bucket،
       // ولا معرّف تخزين لها هنا. كل رفع مسجَّل في Upload Ledger، وكنس اليتامى
       // على الخادم يحذف ما لا مرجع له بعد فترة السماح.
-      console.error('[profile] تعذر حفظ تعديلات الملف الشخصي:', error);
-      const saveError = error as { code?: string; message?: string };
+      console.error('[profile] profile-save-failed:', error);
+      const saveError = error as { code?: string; message?: string; name?: string };
       // تجنب رسالة خطأ مكررة إن كان الفشل في الرفع (تم إظهاره أعلاه)
-      const isUploadError = saveError.message && /تجهيز توقيع|imagekit-auth|تسجيل الدخول|فشل رفع|upload|imagekit|حجم.*كبيرة|large|رابط صالح/i.test(saveError.message);
+      const isUploadError = saveError.name === 'ProfileImageInvalidUrlError'
+        || (saveError.message && /تجهيز توقيع|imagekit-auth|تسجيل الدخول|فشل رفع|upload|imagekit|حجم.*كبيرة|large|رابط صالح/i.test(saveError.message));
       if (!isUploadError) {
         if (saveError.code === '23505') {
-          toast.error('اسم المستخدم مستخدم بالفعل.');
+          toast.error(t('profile.usernameTaken'));
         } else if ((saveError.code === 'PGRST204' || saveError.code === '42703') && /city|job|birth_date|show_city|show_job|show_birth_date|phone|website|founder/i.test(saveError.message || '')) {
-          toast.error('تعذر حفظ بيانات الملف الجديدة. طبّق ترحيل بيانات الملف الشخصي في Supabase ثم حاول مجدداً.');
-        } else if (/لم يتم (تحديث|تأكيد حفظ)/.test(saveError.message || '')) {
+          toast.error(t('profile.profileFieldsMigrationRequired'));
+        } else if (saveError.name === 'ProfileSaveConfirmError') {
           toast.error(saveError.message);
         } else {
-          toast.error('تعذر حفظ تعديلات الملف الشخصي. حاول مرة أخرى.');
+          toast.error(t('profile.profileSaveFailed'));
         }
       }
       // لا نغلق نافذة التحرير ولا نمسح الصورة المختارة عند الفشل
@@ -2644,7 +2657,7 @@ export default function ProfilePage({
 
     if (!supabaseConfigured) {
       restorePreviousOrder();
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profile.dbUnavailable'));
       return;
     }
 
@@ -2653,17 +2666,17 @@ export default function ProfilePage({
       const { error } = await supabase.rpc('aani_reorder_profile_content', { p_kind: kind, p_ids: nextIds });
       if (error) {
         restorePreviousOrder();
-        console.error('[profile] تعذر حفظ ترتيب المحتوى:', error);
+        console.error('[profile] content-reorder-save-failed:', error);
         toast.error(error.code === 'PGRST202' || error.code === '42883'
-          ? 'طبّق ترحيل إعادة ترتيب محتوى الملف الشخصي في Supabase أولاً.'
-          : 'تعذر حفظ الترتيب الجديد. حاول مرة أخرى.');
+          ? t('profile.reorderMigrationRequired')
+          : t('profile.reorderFailed'));
       } else {
-        toast.success('تم حفظ الترتيب الجديد.');
+        toast.success(t('profile.reorderSaved'));
       }
     } catch (error) {
       restorePreviousOrder();
-      console.error('[profile] تعذر حفظ ترتيب المحتوى:', error);
-      toast.error('تعذر حفظ الترتيب الجديد. تحقق من الاتصال ثم حاول مرة أخرى.');
+      console.error('[profile] content-reorder-save-failed:', error);
+      toast.error(t('profile.reorderFailedCheckConnection'));
     } finally {
       setProfileReorderSaving(false);
     }
@@ -2687,7 +2700,7 @@ export default function ProfilePage({
     const restorePreviousOrder = () => applyHighlightStoryOrder(collectionId, previousIds);
     if (!supabaseConfigured) {
       restorePreviousOrder();
-      toast.error('اتصال قاعدة البيانات غير متاح.');
+      toast.error(t('profile.dbUnavailable'));
       return;
     }
 
@@ -2699,17 +2712,17 @@ export default function ProfilePage({
       });
       if (error) {
         restorePreviousOrder();
-        console.error('[profile] تعذر حفظ ترتيب قصص المجموعة:', error);
+        console.error('[profile] highlight-story-reorder-save-failed:', error);
         toast.error(error.code === 'PGRST202' || error.code === '42883'
-          ? 'طبّق ترحيل إعادة ترتيب قصص أبرز القصص في Supabase أولاً.'
-          : 'تعذر حفظ ترتيب القصص. حاول مرة أخرى.');
+          ? t('profile.storiesReorderMigrationRequired')
+          : t('profile.storiesReorderFailed'));
       } else {
-        toast.success('تم حفظ ترتيب القصص.');
+        toast.success(t('profile.storiesReorderSaved'));
       }
     } catch (error) {
       restorePreviousOrder();
-      console.error('[profile] تعذر حفظ ترتيب قصص المجموعة:', error);
-      toast.error('تعذر حفظ ترتيب القصص. تحقق من الاتصال ثم حاول مرة أخرى.');
+      console.error('[profile] highlight-story-reorder-save-failed:', error);
+      toast.error(t('profile.storiesReorderFailedCheckConnection'));
     } finally {
       setProfileReorderSaving(false);
     }
@@ -2719,7 +2732,7 @@ export default function ProfilePage({
   const announceReorderPosition = (kind: ProfileReorderKind, nextIds: string[], id: string) => {
     const index = nextIds.indexOf(id);
     if (index < 0) return;
-    setProfileReorderAnnouncement(`نُقل ${PROFILE_REORDER_LABELS[kind]} إلى الموضع ${index + 1} من ${nextIds.length}.`);
+    setProfileReorderAnnouncement(t('profile.reorderMovedAnnouncement', { kind: t(PROFILE_REORDER_LABELS[kind]), position: index + 1, total: nextIds.length }));
   };
 
   const beginProfileReorder = (event: ReactPointerEvent<HTMLElement>, kind: ProfileReorderKind, id: string) => {
@@ -2912,7 +2925,7 @@ export default function ProfilePage({
         dir={pageDirection}
         data-testid="profile-unavailable"
       >
-        <p className="text-center text-base font-semibold text-white">هذا المستخدم غير متوفر</p>
+        <p className="text-center text-base font-semibold text-white">{t('profile.thisUserUnavailable')}</p>
         <button
           type="button"
           onClick={() => {
@@ -2921,7 +2934,7 @@ export default function ProfilePage({
           }}
           className="rounded-full border border-white/25 px-6 py-2 text-sm font-semibold text-white"
         >
-          إغلاق
+          {t('common.close')}
         </button>
       </section>
     );
@@ -2932,7 +2945,7 @@ export default function ProfilePage({
       <section className="profile-screen mx-auto w-full max-w-[600px]" dir={pageDirection}>
         {fromSearch && (
           <div className="flex justify-start px-2 pt-2">
-            <button type="button" aria-label="العودة إلى البحث" onClick={() => setLocation('/search')} className="flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-zinc-800">
+            <button type="button" aria-label={t('profile.backToSearch')} onClick={() => setLocation('/search')} className="flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-zinc-800">
               <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 18l-6-6 6-6" /></svg>
             </button>
           </div>
@@ -2956,8 +2969,8 @@ export default function ProfilePage({
       onTouchCancel={pullRefreshHandlers.onTouchCancel}
       data-profile-cinematic-root={cinematicEntry.active ? 'active' : undefined}
     >
-      <input ref={coverInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار صورة الغلاف" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('cover', event)} />
-      <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" aria-label="اختيار الصورة الشخصية" disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('avatar', event)} />
+      <input ref={coverInputRef} type="file" accept="image/*" className="hidden" aria-label={t('profile.chooseCoverImage')} disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('cover', event)} />
+      <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" aria-label={t('profile.chooseProfileImage')} disabled={!isEditingProfile || profileSaving} onChange={event => handleProfileImageSelection('avatar', event)} />
 
       {isEditingProfile && typeof document !== 'undefined' && createPortal(
         <div className="profile-edit-overlay" role="dialog" aria-modal="true" aria-labelledby="profile-edit-title" dir={pageDirection}>
@@ -2969,9 +2982,9 @@ export default function ProfilePage({
             }}
           >
             <header className="profile-edit-header">
-              <button type="button" className="profile-edit-cancel" onClick={cancelProfileEditing} disabled={profileSaving}>إلغاء</button>
-              <h2 id="profile-edit-title">تعديل الملف الشخصي</h2>
-              <button type="submit" className="profile-edit-save" disabled={profileSaving || avatarProcessing}>{profileSaving ? 'جارٍ الحفظ…' : avatarProcessing ? 'جارٍ تجهيز الصورة…' : 'حفظ'}</button>
+              <button type="button" className="profile-edit-cancel" onClick={cancelProfileEditing} disabled={profileSaving}>{t('common.cancel')}</button>
+              <h2 id="profile-edit-title">{t('profile.editProfile')}</h2>
+              <button type="submit" className="profile-edit-save" disabled={profileSaving || avatarProcessing}>{profileSaving ? t('profile.saving') : avatarProcessing ? t('profile.preparingImage') : t('common.save')}</button>
             </header>
             <div className="profile-edit-scroll">
               <div
@@ -2982,27 +2995,27 @@ export default function ProfilePage({
                 onPointerCancel={handleCoverPointerEnd}
               >
                 {coverPreview ? (
-                  <img ref={coverImageRef} src={coverPreview} alt="معاينة صورة الغلاف" draggable={false} style={{ objectPosition: `${coverPosition.x}% ${coverPosition.y}%` }} />
+                  <img ref={coverImageRef} src={coverPreview} alt={t('profile.coverPreviewAlt')} draggable={false} style={{ objectPosition: `${coverPosition.x}% ${coverPosition.y}%` }} />
                 ) : (
                   <div className="profile-edit-cover-placeholder" aria-hidden="true"><Camera size={30} /></div>
                 )}
-                <button type="button" className="profile-edit-media-button" aria-label={coverPreview ? 'تغيير صورة الغلاف' : 'إضافة صورة غلاف'} onClick={() => coverInputRef.current?.click()} disabled={profileSaving}>
+                <button type="button" className="profile-edit-media-button" aria-label={coverPreview ? t('profile.changeCoverImage') : t('profile.addCoverImage')} onClick={() => coverInputRef.current?.click()} disabled={profileSaving}>
                   <Camera size={22} />
                 </button>
               </div>
               <div className="profile-edit-avatar">
-                {avatarPreview ? <img src={avatarPreview} alt="معاينة الصورة الشخصية" /> : <DefaultAvatar className="h-full w-full" />}
-                <button type="button" className="profile-edit-media-button" aria-label={avatarPreview ? 'تغيير الصورة الشخصية' : 'إضافة صورة شخصية'} onClick={() => avatarInputRef.current?.click()} disabled={profileSaving}>
+                {avatarPreview ? <img src={avatarPreview} alt={t('profile.avatarPreviewAlt')} /> : <DefaultAvatar className="h-full w-full" />}
+                <button type="button" className="profile-edit-media-button" aria-label={avatarPreview ? t('profile.changeProfileImage') : t('profile.addProfileImage')} onClick={() => avatarInputRef.current?.click()} disabled={profileSaving}>
                   <Camera size={21} />
                 </button>
               </div>
               <div className="profile-edit-fields">
                 <div className="profile-edit-field">
-                  <label htmlFor="profile-edit-name">الاسم الظاهر</label>
-                  <input id="profile-edit-name" value={nameDraft} onChange={event => setNameDraft(event.target.value)} maxLength={120} autoComplete="name" required dir="auto" placeholder="أدخل اسمك" />
+                  <label htmlFor="profile-edit-name">{t('profile.displayNameLabel')}</label>
+                  <input id="profile-edit-name" value={nameDraft} onChange={event => setNameDraft(event.target.value)} maxLength={120} autoComplete="name" required dir="auto" placeholder={t('profile.enterName')} />
                 </div>
                 <div className="profile-edit-field">
-                  <label htmlFor="profile-edit-username">اسم المستخدم</label>
+                  <label htmlFor="profile-edit-username">{t('profile.usernameLabel')}</label>
                   <div className="profile-edit-username-input">
                     <span aria-hidden="true">@</span>
                     <input id="profile-edit-username" value={usernameDraft} onChange={event => setUsernameDraft(event.target.value)} minLength={1} maxLength={32} autoCapitalize="none" autoCorrect="off" spellCheck={false} required aria-describedby="profile-edit-username-hint" />
@@ -3010,48 +3023,48 @@ export default function ProfilePage({
                   <span id="profile-edit-username-hint" className="text-xs text-white/45">{USERNAME_HINT}</span>
                 </div>
                 <div className="profile-edit-field">
-                  <label htmlFor="profile-edit-bio">السيرة الذاتية</label>
-                  <textarea id="profile-edit-bio" value={bioDraft} onChange={event => setBioDraft(event.target.value)} rows={5} dir="auto" placeholder="اكتب نبذة عنك..." />
+                  <label htmlFor="profile-edit-bio">{t('profile.bioLabel')}</label>
+                  <textarea id="profile-edit-bio" value={bioDraft} onChange={event => setBioDraft(event.target.value)} rows={5} dir="auto" placeholder={t('profile.bioPlaceholder')} />
                 </div>
                 <div className="profile-edit-metadata-row">
-                  <label htmlFor="profile-edit-job">الوظيفة</label>
-                  <input id="profile-edit-job" value={jobDraft} onChange={event => setJobDraft(event.target.value)} maxLength={120} dir="auto" placeholder="أضف وظيفتك" />
-                  <button type="button" role="switch" aria-checked={showJobDraft} aria-label="إظهار الوظيفة في الملف الشخصي العام" onClick={() => setShowJobDraft(value => !value)} className={`profile-edit-visibility-toggle${showJobDraft ? ' is-enabled' : ''}`}>
+                  <label htmlFor="profile-edit-job">{t('profile.jobLabel')}</label>
+                  <input id="profile-edit-job" value={jobDraft} onChange={event => setJobDraft(event.target.value)} maxLength={120} dir="auto" placeholder={t('profile.jobPlaceholder')} />
+                  <button type="button" role="switch" aria-checked={showJobDraft} aria-label={t('profile.showJobInProfile')} onClick={() => setShowJobDraft(value => !value)} className={`profile-edit-visibility-toggle${showJobDraft ? ' is-enabled' : ''}`}>
                     {showJobDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
                 <div className="profile-edit-metadata-row">
-                  <label htmlFor="profile-edit-city">الموقع الجغرافي</label>
-                  <input id="profile-edit-city" value={cityDraft} onChange={event => setCityDraft(event.target.value)} maxLength={100} dir="auto" placeholder="أضف مدينتك" />
-                  <button type="button" role="switch" aria-checked={showCityDraft} aria-label="إظهار المدينة في الملف الشخصي العام" onClick={() => setShowCityDraft(value => !value)} className={`profile-edit-visibility-toggle${showCityDraft ? ' is-enabled' : ''}`}>
+                  <label htmlFor="profile-edit-city">{t('profile.cityLabel')}</label>
+                  <input id="profile-edit-city" value={cityDraft} onChange={event => setCityDraft(event.target.value)} maxLength={100} dir="auto" placeholder={t('profile.cityPlaceholder')} />
+                  <button type="button" role="switch" aria-checked={showCityDraft} aria-label={t('profile.showCityInProfile')} onClick={() => setShowCityDraft(value => !value)} className={`profile-edit-visibility-toggle${showCityDraft ? ' is-enabled' : ''}`}>
                     {showCityDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
                 <div className="profile-edit-metadata-row">
-                  <label htmlFor="profile-edit-birth-date">تاريخ الميلاد</label>
+                  <label htmlFor="profile-edit-birth-date">{t('profile.birthDateLabel')}</label>
                   <input id="profile-edit-birth-date" type="date" value={birthDateDraft} onChange={event => setBirthDateDraft(event.target.value)} max={new Date().toISOString().slice(0, 10)} />
-                  <button type="button" role="switch" aria-checked={showBirthDateDraft} aria-label="إظهار تاريخ الميلاد في الملف الشخصي العام" onClick={() => setShowBirthDateDraft(value => !value)} className={`profile-edit-visibility-toggle${showBirthDateDraft ? ' is-enabled' : ''}`}>
+                  <button type="button" role="switch" aria-checked={showBirthDateDraft} aria-label={t('profile.showBirthDateInProfile')} onClick={() => setShowBirthDateDraft(value => !value)} className={`profile-edit-visibility-toggle${showBirthDateDraft ? ' is-enabled' : ''}`}>
                     {showBirthDateDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
                 <div className="profile-edit-metadata-row">
-                  <label htmlFor="profile-edit-phone">رقم الهاتف</label>
-                  <input id="profile-edit-phone" type="tel" value={profilePhoneDraft} onChange={event => setProfilePhoneDraft(event.target.value)} maxLength={40} dir="ltr" placeholder="أضف رقم هاتفك" disabled={conditionalFieldsStatus !== 'ready'} />
-                  <button type="button" role="switch" aria-checked={showPhoneDraft} aria-label="إظهار رقم الهاتف في الملف الشخصي العام" onClick={() => setShowPhoneDraft(value => !value)} className={`profile-edit-visibility-toggle${showPhoneDraft ? ' is-enabled' : ''}`}>
+                  <label htmlFor="profile-edit-phone">{t('profile.phoneLabel')}</label>
+                  <input id="profile-edit-phone" type="tel" value={profilePhoneDraft} onChange={event => setProfilePhoneDraft(event.target.value)} maxLength={40} dir="ltr" placeholder={t('profile.phonePlaceholder')} disabled={conditionalFieldsStatus !== 'ready'} />
+                  <button type="button" role="switch" aria-checked={showPhoneDraft} aria-label={t('profile.showPhoneInProfile')} onClick={() => setShowPhoneDraft(value => !value)} className={`profile-edit-visibility-toggle${showPhoneDraft ? ' is-enabled' : ''}`}>
                     {showPhoneDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
                 <div className="profile-edit-metadata-row">
-                  <label htmlFor="profile-edit-website">الموقع الإلكتروني</label>
+                  <label htmlFor="profile-edit-website">{t('profile.websiteLabel')}</label>
                   <input id="profile-edit-website" type="url" value={websiteDraft} onChange={event => setWebsiteDraft(event.target.value)} maxLength={200} dir="ltr" placeholder="https://example.com" disabled={conditionalFieldsStatus !== 'ready'} />
-                  <button type="button" role="switch" aria-checked={showWebsiteDraft} aria-label="إظهار الموقع الإلكتروني في الملف الشخصي العام" onClick={() => setShowWebsiteDraft(value => !value)} className={`profile-edit-visibility-toggle${showWebsiteDraft ? ' is-enabled' : ''}`}>
+                  <button type="button" role="switch" aria-checked={showWebsiteDraft} aria-label={t('profile.showWebsiteInProfile')} onClick={() => setShowWebsiteDraft(value => !value)} className={`profile-edit-visibility-toggle${showWebsiteDraft ? ' is-enabled' : ''}`}>
                     {showWebsiteDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
                 <div className="profile-edit-metadata-row">
-                  <label htmlFor="profile-edit-founder-number">الرقم التأسيسي</label>
+                  <label htmlFor="profile-edit-founder-number">{t('profile.founderNumber')}</label>
                   <span id="profile-edit-founder-number" dir="rtl" className="profile-edit-founder-number-value"># {person?.founder_number ?? 0}</span>
-                  <button type="button" role="switch" aria-checked={showFounderNumberDraft} aria-label="إظهار الرقم التأسيسي في الملف الشخصي العام" onClick={() => setShowFounderNumberDraft(value => !value)} className={`profile-edit-visibility-toggle${showFounderNumberDraft ? ' is-enabled' : ''}`}>
+                  <button type="button" role="switch" aria-checked={showFounderNumberDraft} aria-label={t('profile.showFounderNumberInProfile')} onClick={() => setShowFounderNumberDraft(value => !value)} className={`profile-edit-visibility-toggle${showFounderNumberDraft ? ' is-enabled' : ''}`}>
                     {showFounderNumberDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
@@ -3059,15 +3072,15 @@ export default function ProfilePage({
                   <div className="profile-edit-fields-load-state" role="alert" data-testid="conditional-fields-load-state">
                     <span>
                       {conditionalFieldsStatus === 'loading'
-                        ? 'جارٍ تحميل رقم الهاتف والموقع الإلكتروني…'
-                        : 'تعذر تحميل رقم الهاتف والموقع الإلكتروني. لا يمكن تعديلهما الآن حفاظاً على القيم المحفوظة.'}
+                        ? t('profile.phoneWebsiteLoading')
+                        : t('profile.phoneWebsiteEditUnavailable')}
                     </span>
                     <button
                       type="button"
                       onClick={() => void retryConditionalProfileFields()}
                       disabled={conditionalFieldsStatus === 'loading'}
                     >
-                      إعادة المحاولة
+                      {t('common.retry')}
                     </button>
                   </div>
                 )}
@@ -3080,17 +3093,17 @@ export default function ProfilePage({
                   onClick={() => setShowProfileReorder(open => !open)}
                   disabled={profileReorderSaving}
                 >
-                  {showProfileReorder ? 'إخفاء الترتيب' : 'تعديل المنشورات'}
+                  {showProfileReorder ? t('profile.hideReorder') : t('profile.editPosts')}
                 </button>
               </div>
               {showProfileReorder && (
-                <section className="profile-reorder-panel profile-reorder-preview" aria-label="إعادة ترتيب القصص والمنشورات">
-                  <p className="profile-reorder-hint">اضغط مطولاً على أي مكان في المنشور أو دائرة القصة، ثم اسحب العنصر إلى موضعه الجديد. يُحفظ الترتيب فوراً ويظهر في ملفك الشخصي.</p>
+                <section className="profile-reorder-panel profile-reorder-preview" aria-label={t('profile.reorderAria')}>
+                  <p className="profile-reorder-hint">{t('profile.reorderHint')}</p>
                   <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{profileReorderAnnouncement}</div>
 
                   <div className="profile-reorder-section-head">
-                    <h3>أبرز القصص</h3>
-                    <button type="button" className="profile-reorder-manage" onClick={() => setShowHighlightsManager(true)}>إدارة المجموعات</button>
+                    <h3>{t('profile.highlights')}</h3>
+                    <button type="button" className="profile-reorder-manage" onClick={() => setShowHighlightsManager(true)}>{t('profile.manageCollections')}</button>
                   </div>
                   {profileHighlights.length ? (
                     <ProfileHighlightsRow
@@ -3101,12 +3114,12 @@ export default function ProfilePage({
                   ) : <EmptyState className="py-6" />}
 
                   {reorderStoriesCollection && (
-                    <div className="profile-reorder-stories" aria-label={`قصص ${reorderStoriesCollection.title}`}>
+                    <div className="profile-reorder-stories" aria-label={t('profile.storiesAria', { title: reorderStoriesCollection.title })}>
                       <div className="profile-reorder-section-head">
-                        <h3>{reorderStoriesCollection.title} — القصص</h3>
-                        <button type="button" className="profile-reorder-manage" onClick={() => setReorderStoriesCollectionId(null)}>إغلاق</button>
+                        <h3>{t('profile.storiesHeading', { title: reorderStoriesCollection.title })}</h3>
+                        <button type="button" className="profile-reorder-manage" onClick={() => setReorderStoriesCollectionId(null)}>{t('common.close')}</button>
                       </div>
-                      <p className="profile-reorder-hint">اضغط مطولاً على دائرة القصة ثم اسحبها لإعادة ترتيبها داخل المجموعة.</p>
+                      <p className="profile-reorder-hint">{t('profile.reorderStoriesHint')}</p>
                       <ProfileHighlightStoryStrip
                         collection={reorderStoriesCollection}
                         reorder={profileReorderBinding('stories')}
@@ -3115,7 +3128,7 @@ export default function ProfilePage({
                   )}
 
                   <div className="profile-reorder-section-head">
-                    <h3>المنشورات</h3>
+                    <h3>{t('profile.posts')}</h3>
                   </div>
                   {reorderPreviewPosts.length ? (
                     <ProfileMediaGrid
@@ -3126,7 +3139,7 @@ export default function ProfilePage({
                     />
                   ) : <EmptyState className="py-6" />}
 
-                  {profileReorderSaving && <p className="profile-reorder-saving" role="status">جارٍ حفظ الترتيب…</p>}
+                  {profileReorderSaving && <p className="profile-reorder-saving" role="status">{t('profile.savingOrder')}</p>}
                 </section>
               )}
             </div>
@@ -3143,7 +3156,7 @@ export default function ProfilePage({
           {popularity !== null && supabaseConfigured && (
             <button
               type="button"
-              aria-label="وسم الشعبية"
+              aria-label={t('profile.popularityBadge')}
               onClick={() => setShowPopularitySheet(true)}
               className="shrink-0 w-fit inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/15 shadow-sm hover:bg-black/60 transition"
             >
@@ -3181,13 +3194,13 @@ export default function ProfilePage({
           </div>
           <button
             type="button"
-            aria-label={isEditingProfile ? 'حفظ تعديلات الملف الشخصي' : 'المزيد من خيارات الملف الشخصي'}
+            aria-label={isEditingProfile ? t('profile.saveProfileEditsAria') : t('profile.profileOptionsAria')}
             aria-expanded={!isEditingProfile && (own ? showSettingsOverlay : showProfileMenu)}
             onClick={() => isEditingProfile ? void saveProfileEdits() : own ? openSettingsOverlay() : setShowProfileMenu(open => !open)}
             disabled={profileSaving}
             className={`shrink-0 flex h-9 items-center justify-center rounded-full transition disabled:opacity-60 ${isEditingProfile ? 'min-w-12 bg-white px-4 py-1.5 text-sm font-bold text-black shadow-sm hover:bg-neutral-200' : 'w-9 bg-black/50 text-white hover:bg-black/70'}`}
           >
-            {isEditingProfile ? profileSaving ? 'جارٍ الحفظ...' : 'تم' : (
+            {isEditingProfile ? profileSaving ? t('profile.saving') : t('common.done') : (
               <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="5" r="1.75" />
                 <circle cx="12" cy="12" r="1.75" />
@@ -3196,25 +3209,25 @@ export default function ProfilePage({
             )}
           </button>
           {!isEditingProfile && showProfileMenu && !own && (
-            <div role="menu" aria-label="خيارات الملف الشخصي" className="absolute left-4 top-full z-[60] max-h-[70dvh] w-[min(340px,calc(100vw-32px))] overflow-y-auto rounded-2xl border border-[#2F3336] bg-[#111] p-3 text-white shadow-xl">
+            <div role="menu" aria-label={t('profile.profileMenuAria')} className="absolute left-4 top-full z-[60] max-h-[70dvh] w-[min(340px,calc(100vw-32px))] overflow-y-auto rounded-2xl border border-[#2F3336] bg-[#111] p-3 text-white shadow-xl">
               <Link href={`/messages/${activeUserId}`} onClick={() => setShowProfileMenu(false)} role="menuitem" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm hover:bg-white/10">
                 <MessageCircle size={17} aria-hidden="true" />
-                <span>إرسال رسالة</span>
+                <span>{t('profile.sendMessage')}</span>
               </Link>
               <button type="button" role="menuitem" onClick={() => void toggleStoryVisibilityForProfile()} disabled={profileActionBusy} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm hover:bg-white/10 disabled:opacity-50">
                 {storyHiddenFromTarget ? <Eye size={17} aria-hidden="true" /> : <EyeOff size={17} aria-hidden="true" />}
-                <span>{storyHiddenFromTarget ? 'إلغاء إخفاء الستوري' : 'إخفاء الستوري عن هذا الشخص'}</span>
+                <span>{storyHiddenFromTarget ? t('profile.unhideStory') : t('profile.hideStoryFromPerson')}</span>
               </button>
               <div role="separator" className="my-2 border-t border-[#2F3336]" />
               {blockRelationship !== 'blocked' && (
                 <button type="button" role="menuitem" onClick={() => void blockProfile()} disabled={profileActionBusy} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm text-red-400 hover:bg-red-500/10 disabled:opacity-50">
                   <Ban size={17} aria-hidden="true" />
-                  <span>حظر</span>
+                  <span>{t('profile.block')}</span>
                 </button>
               )}
               <button type="button" role="menuitem" onClick={openProfileReportDialog} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-right text-sm hover:bg-white/10">
                 <Flag size={17} aria-hidden="true" />
-                <span>الإبلاغ</span>
+                <span>{t('profile.report')}</span>
               </button>
             </div>
           )}
@@ -3224,27 +3237,27 @@ export default function ProfilePage({
       <Dialog open={showProfileReportDialog} onOpenChange={open => { if (!profileReportSubmitting) setShowProfileReportDialog(open); }}>
         <DialogContent dir={pageDirection} className="border-[#2F3336] bg-[#111] text-white sm:max-w-md">
           <DialogHeader className="text-right">
-            <DialogTitle>الإبلاغ عن {displayName(person)}</DialogTitle>
-            <DialogDescription className="text-right text-zinc-400">اختر سبب البلاغ. سيُرسل إلى فريق المراجعة.</DialogDescription>
+            <DialogTitle>{t('profile.reportAbout', { name: displayName(person) })}</DialogTitle>
+            <DialogDescription className="text-right text-zinc-400">{t('profile.reportDialogDescription')}</DialogDescription>
           </DialogHeader>
           <form onSubmit={event => void submitProfileReport(event)} className="space-y-4">
             <label htmlFor="profile-report-category" className="block space-y-2 text-sm">
-              <span>سبب الإبلاغ</span>
+              <span>{t('profile.reportReasonLabel')}</span>
               <select id="profile-report-category" value={profileReportCategory} onChange={event => setProfileReportCategory(event.target.value as ProfileReportCategory)} className="w-full rounded-lg border border-[#2F3336] bg-[#191919] px-3 py-2.5 text-white">
-                <option value="other">محتوى غير لائق أو سبب آخر</option>
-                <option value="fake_account">انتحال شخصية</option>
-                <option value="spam">سبام أو محتوى مزعج</option>
-                <option value="harassment">مضايقة أو تنمّر</option>
-                <option value="hate">خطاب كراهية</option>
+                <option value="other">{t('profile.reportReasonInappropriate')}</option>
+                <option value="fake_account">{t('profile.reportReasonImpersonation')}</option>
+                <option value="spam">{t('profile.reportReasonSpam')}</option>
+                <option value="harassment">{t('profile.reportReasonHarassment')}</option>
+                <option value="hate">{t('profile.reportReasonHate')}</option>
               </select>
             </label>
             <label htmlFor="profile-report-details" className="block space-y-2 text-sm">
-              <span>تفاصيل إضافية (اختياري)</span>
-              <textarea id="profile-report-details" value={profileReportDetails} onChange={event => setProfileReportDetails(event.target.value)} maxLength={1000} rows={4} dir="auto" placeholder="أضف تفاصيل تساعدنا في مراجعة البلاغ" className="w-full resize-y rounded-lg border border-[#2F3336] bg-[#191919] px-3 py-2.5 text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#1D9BF0]" />
+              <span>{t('profile.reportDetailsLabel')}</span>
+              <textarea id="profile-report-details" value={profileReportDetails} onChange={event => setProfileReportDetails(event.target.value)} maxLength={1000} rows={4} dir="auto" placeholder={t('profile.reportDetailsPlaceholder')} className="w-full resize-y rounded-lg border border-[#2F3336] bg-[#191919] px-3 py-2.5 text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-[#1D9BF0]" />
             </label>
             <DialogFooter className="gap-2 sm:gap-2">
-              <button type="button" onClick={() => setShowProfileReportDialog(false)} disabled={profileReportSubmitting} className="rounded-full border border-[#53575B] px-4 py-2 text-sm font-semibold hover:bg-white/10 disabled:opacity-50">إلغاء</button>
-              <button type="submit" disabled={profileReportSubmitting} className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-neutral-200 disabled:opacity-50">{profileReportSubmitting ? 'جارٍ الإرسال…' : 'إرسال البلاغ'}</button>
+              <button type="button" onClick={() => setShowProfileReportDialog(false)} disabled={profileReportSubmitting} className="rounded-full border border-[#53575B] px-4 py-2 text-sm font-semibold hover:bg-white/10 disabled:opacity-50">{t('common.cancel')}</button>
+              <button type="submit" disabled={profileReportSubmitting} className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-neutral-200 disabled:opacity-50">{profileReportSubmitting ? t('common.sending') : t('profile.submitReport')}</button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -3443,7 +3456,7 @@ export default function ProfilePage({
                     <p className={supportReportNotice.tone === 'ok' ? 'profile-settings-success' : 'profile-settings-error'} role={supportReportNotice.tone === 'ok' ? 'status' : 'alert'}>{supportReportNotice.message}</p>
                   ) : null}
                   <form onSubmit={submitProblemReport} className="profile-settings-field">
-                    <label htmlFor="support-report-description">وصف المشكلة</label>
+                    <label htmlFor="support-report-description">{t('profile.problemDescriptionLabel')}</label>
                     <textarea
                       id="support-report-description"
                       required
@@ -3455,10 +3468,10 @@ export default function ProfilePage({
                       }}
                       rows={6}
                       maxLength={2000}
-                      placeholder="اكتب تفاصيل المشكلة هنا..."
+                      placeholder={t('profile.problemDescriptionPlaceholder')}
                       disabled={supportReportBusy}
                     />
-                    <label htmlFor="support-report-image">صورة المشكلة (اختياري)</label>
+                    <label htmlFor="support-report-image">{t('profile.problemImageLabel')}</label>
                     <input
                       id="support-report-image"
                       type="file"
@@ -3494,108 +3507,108 @@ export default function ProfilePage({
                     <p>{t('settings.faqA3')}</p>
                   </details>
                   <details className="profile-settings-support-card">
-                    <summary>هل يمكنني حذف حسابي من الإعدادات؟</summary>
-                    <p>يمكنك حذف حسابك وبياناته نهائياً من «إعدادات الحساب» بعد تأكيد رغبتك في الحذف.</p>
+                    <summary>{t('profile.faqQ4')}</summary>
+                    <p>{t('profile.faqA4')}</p>
                   </details>
                 </div>
               ) : settingsScreen === 'legal' ? (
                 <div className="profile-settings-support-screen space-y-5">
                   <section className="profile-settings-support-card">
-                    <h3>سياسة الخصوصية</h3>
-                    <p>يستخدم التطبيق بيانات الحساب والملف الشخصي والمحتوى الذي تنشئه لتقديم ميزات آني الاجتماعية، مثل المنشورات والرسائل والإشعارات. تُحفظ بيانات التطبيق المرتبطة بالحساب في خدماته السحابية، بينما قد تبقى بعض تفضيلات الاستخدام على جهازك.</p>
-                    <p>لا تشارك كلمة مرورك مع الآخرين، وتجنّب نشر معلومات شخصية لا ترغب في إتاحتها. استخدم أدوات الخصوصية والإبلاغ داخل التطبيق عند الحاجة.</p>
+                    <h3>{t('profile.privacyPolicyTitle')}</h3>
+                    <p>{t('profile.privacyPolicyP1')}</p>
+                    <p>{t('profile.privacyPolicyP2')}</p>
                   </section>
                   <section className="profile-settings-support-card">
-                    <h3>شروط الخدمة</h3>
-                    <p>باستخدام آني، توافق على احترام حقوق الآخرين وعدم نشر محتوى غير قانوني أو مضلل أو مسيء، وعدم محاولة تعطيل الخدمة أو الوصول غير المصرح به إلى الحسابات والبيانات.</p>
-                    <p>أنت مسؤول عن المحتوى الذي تنشره وعن حماية بيانات الدخول إلى حسابك. قد تتغير الميزات أو تتوقف مؤقتاً لأعمال الصيانة أو لأسباب أمنية.</p>
+                    <h3>{t('profile.termsTitle')}</h3>
+                    <p>{t('profile.termsP1')}</p>
+                    <p>{t('profile.termsP2')}</p>
                   </section>
-                  <p className="profile-settings-note">هذه معلومات عامة داخل التطبيق وليست استشارة قانونية. راجع الشروط المحدثة عند نشرها رسمياً.</p>
+                  <p className="profile-settings-note">{t('profile.legalNote')}</p>
                 </div>
               ) : settingsScreen === 'about' ? (
                 <div className="profile-settings-support-screen flex flex-col items-center justify-center text-center">
                   <AaniBrandLogo className="loading-brand-logo" background />
-                  <h3 className="mt-5 text-lg font-bold text-white">آني Aani</h3>
-                  <p className="mt-2 text-sm text-neutral-400">تواصل اجتماعي يجمعك بمن يهمك.</p>
-                  <p className="mt-6 rounded-full border border-white/10 px-4 py-2 text-xs font-semibold text-neutral-300">الإصدار v1.0.0</p>
+                  <h3 className="mt-5 text-lg font-bold text-white">{t('profile.aboutAppName')}</h3>
+                  <p className="mt-2 text-sm text-neutral-400">{t('profile.aboutTagline')}</p>
+                  <p className="mt-6 rounded-full border border-white/10 px-4 py-2 text-xs font-semibold text-neutral-300">{t('profile.aboutVersion')}</p>
                 </div>
               ) : settingsScreen === 'account' ? (
                 <>
-                  <p className="profile-settings-section-title">بيانات الدخول</p>
+                  <p className="profile-settings-section-title">{t('profile.signInDetails')}</p>
                   <div className="profile-settings-row profile-settings-email-row" aria-readonly="true">
                     <span className="profile-settings-copy">
-                      <span className="profile-settings-label">البريد الإلكتروني</span>
+                      <span className="profile-settings-label">{t('profile.emailLabel')}</span>
                       <span className="profile-settings-email-value" dir="ltr">
-                        <span className="profile-settings-description">{authEmail || 'غير مضاف'}</span>
+                        <span className="profile-settings-description">{authEmail || t('profile.notAdded')}</span>
                         {authProviderBadgeLabel && <span className="profile-settings-provider-badge">{authProviderBadgeLabel}</span>}
                       </span>
-                      <span className="profile-settings-description">البريد للعرض فقط — لا يمكن تغييره من إعدادات الحساب.</span>
+                      <span className="profile-settings-description">{t('profile.emailReadOnly')}</span>
                     </span>
                   </div>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={openPhoneAliasDialog} disabled={accountSettingsBusy}>
                     <span className="profile-settings-copy">
-                      <span className="profile-settings-label">رقم الدخول بالهاتف</span>
+                      <span className="profile-settings-label">{t('profile.phoneSignInNumber')}</span>
                       <span className="profile-settings-description" dir="ltr">
                         {phoneAliasState.status === 'idle'
-                          ? 'جارٍ التحميل...'
+                          ? t('common.loading')
                           : phoneAliasState.status === 'present'
                             ? formatPhoneForDisplay(phoneAliasState.phone)
                             : phoneAliasState.status === 'unavailable'
-                              ? 'تعذر التحميل'
-                              : 'غير مضاف'}
+                              ? t('profile.loadFailedShort')
+                              : t('profile.notAdded')}
                       </span>
-                      <span className="profile-settings-description" dir="auto">وسيلة دخول إضافية مع كلمة مرور الحساب — بلا رمز SMS.</span>
+                      <span className="profile-settings-description" dir="auto">{t('profile.phoneAliasDescription')}</span>
                       {phoneAliasState.status === 'unavailable' && (
                         <span className="profile-settings-description" dir="auto">{phoneAliasUnavailableMessage}</span>
                       )}
                       {!hasPassword && (
                         <span className="profile-settings-description" dir="auto">
-                          قبل الدخول بالهاتف، عيّن كلمة مرور للحساب من «تعيين كلمة مرور احتياطية» (حسابات Google/Apple).
+                          {t('profile.phoneAliasPasswordRequired')}
                         </span>
                       )}
                     </span>
-                    {phoneAliasState.status === 'present' && <span className="profile-settings-provider-badge">مضاف</span>}
+                    {phoneAliasState.status === 'present' && <span className="profile-settings-provider-badge">{t('profile.added')}</span>}
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('password')}>
-                    <span>{hasPassword ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور احتياطية'}</span>
+                    <span>{hasPassword ? t('profile.changePassword') : t('profile.setBackupPassword')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
-                  <p className="profile-settings-section-title">الأمان</p>
+                  <p className="profile-settings-section-title">{t('profile.securitySection')}</p>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('security')}>
-                    <span>الأمان والأجهزة</span>
+                    <span>{t('profile.securityDevices')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
-                  <p className="profile-settings-section-title">إدارة الحساب</p>
-                  <button type="button" className="profile-settings-danger" onClick={() => setShowDeactivateAccountConfirmation(true)} disabled={!own || accountSettingsBusy}>تعطيل الحساب</button>
-                  <button type="button" className="profile-settings-note" onClick={() => setLocation('/settings/account')}>إعدادات الحساب: البريد، التحقق بخطوتين، الأجهزة</button>
-                  <button type="button" className="profile-settings-danger" onClick={() => { setDeleteAccountConfirmation(''); setShowDeleteAccountConfirmation(true); }}>حذف الحساب نهائياً</button>
+                  <p className="profile-settings-section-title">{t('profile.accountManagement')}</p>
+                  <button type="button" className="profile-settings-danger" onClick={() => setShowDeactivateAccountConfirmation(true)} disabled={!own || accountSettingsBusy}>{t('profile.deactivateAccount')}</button>
+                  <button type="button" className="profile-settings-note" onClick={() => setLocation('/settings/account')}>{t('profile.accountSettingsRow')}</button>
+                  <button type="button" className="profile-settings-danger" onClick={() => { setDeleteAccountConfirmation(''); setShowDeleteAccountConfirmation(true); }}>{t('profile.deleteAccountPermanently')}</button>
                 </>
               ) : settingsScreen === 'password' ? (
                 <form onSubmit={savePasswordChange} className="space-y-4">
                   {hasPassword ? (
                     <>
-                      <p className="profile-settings-note">أدخل كلمة المرور الحالية للتحقق منها عند Supabase، ثم كلمة المرور الجديدة مرتين. لا تُخزَّن كلمات المرور في التطبيق، وجلستك تبقى قائمة.</p>
+                      <p className="profile-settings-note">{t('profile.passwordNote')}</p>
                       <div className="profile-settings-field">
-                        <label htmlFor="settings-current-password">كلمة المرور الحالية</label>
+                        <label htmlFor="settings-current-password">{t('profile.currentPasswordLabel')}</label>
                         <input id="settings-current-password" type="password" autoComplete="current-password" required value={currentPasswordDraft} onChange={event => setCurrentPasswordDraft(event.target.value)} />
                       </div>
                     </>
                   ) : (
                     <>
-                      <p className="profile-settings-note">هذا الحساب مسجّل عبر {authProvider === 'apple' ? 'Apple' : 'Google'} ولا يملك كلمة مرور محلية. سنرسل رابط تحقق إلى بريد الحساب ({authEmail || 'غير متاح'}) لتعيين كلمة مرور — بلا ربط هوية جديد وبلا حذف أزرار الدخول.</p>
-                      <button type="button" className="profile-settings-action" onClick={() => void sendPasswordResetLink()} disabled={accountSettingsBusy || !authEmail}>{accountSettingsBusy ? 'جارٍ الإرسال...' : 'إرسال رابط التحقق'}</button>
-                      {passwordReauthSent && <p className="profile-settings-note">افتح الرابط في بريدك، ثم عيّن كلمة المرور من النافذة التي ستظهر بعد التحقق.</p>}
+                      <p className="profile-settings-note">{t('profile.oauthAccountNote', { provider: authProvider === 'apple' ? 'Apple' : 'Google', email: authEmail || t('profile.emailUnavailable') })}</p>
+                      <button type="button" className="profile-settings-action" onClick={() => void sendPasswordResetLink()} disabled={accountSettingsBusy || !authEmail}>{accountSettingsBusy ? t('common.sending') : t('profile.sendVerificationLink')}</button>
+                      {passwordReauthSent && <p className="profile-settings-note">{t('profile.openEmailLinkNote')}</p>}
                     </>
                   )}
                   {hasPassword && (
                     <>
                       <div className="profile-settings-field">
-                        <label htmlFor="settings-password">كلمة المرور الجديدة</label>
+                        <label htmlFor="settings-password">{t('profile.newPasswordLabel')}</label>
                         <input id="settings-password" type="password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} required value={passwordDraft} onChange={event => setPasswordDraft(event.target.value)} />
                       </div>
                       <div className="profile-settings-field">
-                        <label htmlFor="settings-password-confirm">تأكيد كلمة المرور الجديدة</label>
+                        <label htmlFor="settings-password-confirm">{t('profile.confirmNewPasswordLabel')}</label>
                         <input id="settings-password-confirm" type="password" autoComplete="new-password" minLength={MIN_PASSWORD_LENGTH} required value={passwordConfirmDraft} onChange={event => setPasswordConfirmDraft(event.target.value)} />
                       </div>
                       <button
@@ -3603,63 +3616,63 @@ export default function ProfilePage({
                         type="submit"
                         disabled={accountSettingsBusy || !currentPasswordDraft || passwordDraft.length < MIN_PASSWORD_LENGTH || passwordDraft !== passwordConfirmDraft}
                       >
-                        {accountSettingsBusy ? 'جارٍ الحفظ...' : 'تحديث كلمة المرور'}
+                        {accountSettingsBusy ? t('profile.saving') : t('profile.updatePassword')}
                       </button>
                       {authEmail && (
                         <button type="button" className="profile-settings-secondary-action" onClick={() => void sendPasswordResetLink()} disabled={accountSettingsBusy}>
-                          لا تملك كلمة المرور الحالية؟ أرسل رابط تحقق إلى البريد
+                          {t('profile.noCurrentPasswordPrompt')}
                         </button>
                       )}
-                      {passwordReauthSent && <p className="profile-settings-note">افتح رابط التحقق في بريدك، ثم عيّن كلمة المرور من النافذة التي ستظهر بعد التحقق.</p>}
+                      {passwordReauthSent && <p className="profile-settings-note">{t('profile.openVerificationLinkNote')}</p>}
                     </>
                   )}
                 </form>
               ) : settingsScreen === 'security' ? (
                 <>
-                  <p className="profile-settings-section-title">الجلسة الحالية</p>
+                  <p className="profile-settings-section-title">{t('profile.currentSession')}</p>
                   <div className="profile-settings-row profile-settings-privacy">
                     <div className="profile-settings-copy">
-                      <span className="profile-settings-label">هذا الجهاز</span>
-                      <span className="profile-settings-description">{currentSessionLoading ? 'جارٍ تحميل الجلسة...' : currentSessionExpiry ? `الجلسة صالحة حتى ${new Date(currentSessionExpiry * 1000).toLocaleString('ar')}` : 'تعذر قراءة بيانات الجلسة الحالية.'}</span>
+                      <span className="profile-settings-label">{t('profile.thisDevice')}</span>
+                      <span className="profile-settings-description">{currentSessionLoading ? t('profile.sessionLoading') : currentSessionExpiry ? t('profile.sessionValidUntil', { date: new Date(currentSessionExpiry * 1000).toLocaleString(currentLanguage() === 'ckb' ? 'ar' : currentLanguage()) }) : t('profile.sessionReadFailed')}</span>
                     </div>
                   </div>
-                  <p className="profile-settings-note">يعرض التطبيق الجلسة الحالية فقط؛ واجهة Supabase المستخدمة لا تتيح تعداد جلسات الأجهزة الأخرى.</p>
-                  <button type="button" className="profile-settings-action" disabled={accountSettingsBusy} onClick={() => void endCurrentSession()}>{accountSettingsBusy ? 'جارٍ تسجيل الخروج...' : 'تسجيل الخروج من هذا الجهاز'}</button>
-                  <p className="profile-settings-section-title">المصادقة الثنائية</p>
-                  <p className="profile-settings-note">إدارة العامل الثاني غير مفعّلة هنا. يتطلب تشغيلها تحديث تدفق تسجيل الدخول للتحقق من مستوى المصادقة قبل فتح الحساب.</p>
+                  <p className="profile-settings-note">{t('profile.sessionOnlyNote')}</p>
+                  <button type="button" className="profile-settings-action" disabled={accountSettingsBusy} onClick={() => void endCurrentSession()}>{accountSettingsBusy ? t('profile.signingOut') : t('profile.signOutThisDevice')}</button>
+                  <p className="profile-settings-section-title">{t('profile.twoFactorTitle')}</p>
+                  <p className="profile-settings-note">{t('profile.twoFactorNote')}</p>
                 </>
               ) : settingsScreen === 'privacy' ? (
                 <>
                   <div className="profile-settings-row profile-settings-privacy">
                     <div className="profile-settings-copy">
-                      <span className="profile-settings-label">خصوصية الحساب</span>
-                      <span className="profile-settings-description">{person.is_private ? 'خاص — يتطلب متابعة مقبولة لعرض المحتوى' : 'عام — يمكن للجميع رؤية المحتوى العام'}</span>
+                      <span className="profile-settings-label">{t('profile.accountPrivacyTitle')}</span>
+                      <span className="profile-settings-description">{person.is_private ? t('profile.privateDescription') : t('profile.publicDescription')}</span>
                     </div>
-                    <button type="button" role="switch" aria-checked={Boolean(person.is_private)} aria-label="خصوصية الحساب" onClick={() => void toggleAccountPrivacy()} disabled={privacySaving} className={`profile-settings-switch${person.is_private ? ' is-private' : ''}`}>
+                    <button type="button" role="switch" aria-checked={Boolean(person.is_private)} aria-label={t('profile.accountPrivacyTitle')} onClick={() => void toggleAccountPrivacy()} disabled={privacySaving} className={`profile-settings-switch${person.is_private ? ' is-private' : ''}`}>
                       <span />
                     </button>
                   </div>
                   <div className="profile-settings-row profile-settings-privacy">
                     <div className="profile-settings-copy">
-                      <span className="profile-settings-label">إظهار المشاهدات</span>
-                      <span className="profile-settings-description">{shouldShowPostViews(person.show_post_views) ? 'أيقونة العين وعدد المشاهدات ظاهرة على منشوراتك للجميع' : 'أيقونة العين وعدد المشاهدات مخفيان عن الجميع'}</span>
+                      <span className="profile-settings-label">{t('profile.showViews')}</span>
+                      <span className="profile-settings-description">{shouldShowPostViews(person.show_post_views) ? t('profile.viewsVisibleDescription') : t('profile.viewsHiddenDescription')}</span>
                     </div>
-                    <button type="button" role="switch" aria-checked={shouldShowPostViews(person.show_post_views)} aria-label="إظهار المشاهدات" onClick={() => void toggleShowPostViews()} disabled={!own || postViewsPrivacySaving} className={`profile-settings-switch${shouldShowPostViews(person.show_post_views) ? ' is-enabled' : ''}`}>
+                    <button type="button" role="switch" aria-checked={shouldShowPostViews(person.show_post_views)} aria-label={t('profile.showViews')} onClick={() => void toggleShowPostViews()} disabled={!own || postViewsPrivacySaving} className={`profile-settings-switch${shouldShowPostViews(person.show_post_views) ? ' is-enabled' : ''}`}>
                       <span />
                     </button>
                   </div>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('blocked')}>
-                    <span>الحسابات المحظورة</span>
+                    <span>{t('settings.blockedAccounts')}</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <button type="button" className="profile-settings-row profile-settings-link" onClick={() => navigateToSettingsScreen('muted')}>
-                    <span className="profile-settings-copy"><span className="profile-settings-label">الحسابات المكتومة</span><span className="profile-settings-description">حسابات كتمت محادثاتها أو أُخفيت القصص عنها.</span></span>
+                    <span className="profile-settings-copy"><span className="profile-settings-label">{t('settings.mutedAccounts')}</span><span className="profile-settings-description">{t('profile.mutedDescription')}</span></span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                 </>
               ) : settingsScreen === 'blocked' || settingsScreen === 'muted' ? (
                 <>
-                  <p className="profile-settings-note">{settingsScreen === 'blocked' ? 'إلغاء الحظر يعيد إمكانية التواصل وفق إعدادات الحساب.' : 'تظهر هنا الحسابات المكتومة في الرسائل أو المخفية عنها قصصك.'}</p>
+                  <p className="profile-settings-note">{settingsScreen === 'blocked' ? t('profile.blockedNote') : t('profile.mutedNote')}</p>
                   {managedProfilesLoading ? <ListSkeleton count={3} compact className="px-1" /> : (settingsScreen === 'blocked' ? blockedProfiles : mutedProfiles).length ? (
                     (settingsScreen === 'blocked' ? blockedProfiles : mutedProfiles).map(managedProfile => (
                       <div key={managedProfile.id} className="profile-settings-request-card">
@@ -3669,7 +3682,7 @@ export default function ProfilePage({
                           username={managedProfile.username}
                           verified={managedProfile.is_verified === true}
                           className="min-w-0 flex-1" nameClassName="text-sm text-white" usernameClassName="text-xs text-zinc-400" />
-                        <button type="button" className="profile-settings-action bg-white text-black" disabled={Boolean(managedProfileBusyId)} onClick={() => settingsScreen === 'blocked' ? void unblockProfile(managedProfile.id) : void unmuteProfile(managedProfile.id)}>{settingsScreen === 'blocked' ? managedProfileBusyId === managedProfile.id ? 'جارٍ...' : 'إلغاء الحظر' : managedProfileBusyId === managedProfile.id ? 'جارٍ...' : 'إلغاء الكتم'}</button>
+                        <button type="button" className="profile-settings-action bg-white text-black" disabled={Boolean(managedProfileBusyId)} onClick={() => settingsScreen === 'blocked' ? void unblockProfile(managedProfile.id) : void unmuteProfile(managedProfile.id)}>{settingsScreen === 'blocked' ? managedProfileBusyId === managedProfile.id ? t('profile.busyShort') : t('profile.unblock') : managedProfileBusyId === managedProfile.id ? t('profile.busyShort') : t('profile.unmute')}</button>
                       </div>
                     ))
                   ) : (
@@ -3680,23 +3693,23 @@ export default function ProfilePage({
                 <div className="profile-settings-subscription-screen">
                   <section className="profile-settings-subscription-card">
                     <div className="profile-settings-subscription-card-heading">
-                      <span>الخطة الحالية</span>
-                      <span className="profile-settings-subscription-badge">مجاني</span>
+                      <span>{t('profile.currentPlan')}</span>
+                      <span className="profile-settings-subscription-badge">{t('settings.free')}</span>
                     </div>
-                    <p className="profile-settings-subscription-plan">الخطة المجانية</p>
-                    <p className="profile-settings-note">لا يوجد اشتراك مدفوع نشط على هذا الحساب.</p>
+                    <p className="profile-settings-subscription-plan">{t('profile.planFree')}</p>
+                    <p className="profile-settings-note">{t('profile.noActivePaidSubscription')}</p>
                   </section>
                   <section>
-                    <p className="profile-settings-section-title">الباقات والعروض المتاحة</p>
+                    <p className="profile-settings-section-title">{t('profile.availablePlans')}</p>
                     <div className="profile-settings-subscription-empty">
                       <EmptyState className="py-6" />
                     </div>
                   </section>
                   <div className="profile-settings-subscription-actions">
-                    <button type="button" className="profile-settings-action" disabled aria-disabled="true">ترقية الاشتراك</button>
-                    <button type="button" className="profile-settings-action profile-settings-secondary-action" disabled aria-disabled="true">تجديد الاشتراك</button>
+                    <button type="button" className="profile-settings-action" disabled aria-disabled="true">{t('profile.upgradeSubscription')}</button>
+                    <button type="button" className="profile-settings-action profile-settings-secondary-action" disabled aria-disabled="true">{t('profile.renewSubscription')}</button>
                   </div>
-                  <p className="profile-settings-note">خيارات الترقية والتجديد غير متاحة قبل ربط مزوّد دفع آمن.</p>
+                  <p className="profile-settings-note">{t('profile.paymentProviderUnavailable')}</p>
                 </div>
               ) : settingsScreen === 'billing' ? (
                 <div className="profile-settings-subscription-screen">
@@ -3736,11 +3749,11 @@ export default function ProfilePage({
           {showLogoutConfirmation && (
             <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-5 backdrop-blur-sm" onClick={event => { event.stopPropagation(); setShowLogoutConfirmation(false); }}>
               <section role="alertdialog" aria-modal="true" aria-labelledby="logout-confirmation-title" aria-describedby="logout-confirmation-description" className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#0a0a0a] p-5 text-white shadow-2xl" onClick={event => event.stopPropagation()}>
-                <h3 id="logout-confirmation-title" className="text-base font-bold">تأكيد تسجيل الخروج</h3>
-                <p id="logout-confirmation-description" className="mt-2 text-sm leading-6 text-neutral-400">هل تريد تسجيل الخروج من هذا الجهاز؟ ستحتاج إلى تسجيل الدخول مجدداً للعودة إلى حسابك.</p>
+                <h3 id="logout-confirmation-title" className="text-base font-bold">{t('profile.logoutConfirmTitle')}</h3>
+                <p id="logout-confirmation-description" className="mt-2 text-sm leading-6 text-neutral-400">{t('profile.logoutConfirmDescription')}</p>
                 <div className="mt-6 flex gap-3">
-                  <button type="button" className="flex-1 rounded-xl border border-white/10 bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10" onClick={() => setShowLogoutConfirmation(false)}>إلغاء</button>
-                  <button type="button" className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-red-500 disabled:cursor-wait disabled:opacity-60" disabled={accountSettingsBusy} onClick={() => void endCurrentSession()}>{accountSettingsBusy ? 'جارٍ تسجيل الخروج...' : 'تسجيل الخروج'}</button>
+                  <button type="button" className="flex-1 rounded-xl border border-white/10 bg-white/[0.06] px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/10" onClick={() => setShowLogoutConfirmation(false)}>{t('common.cancel')}</button>
+                  <button type="button" className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-red-500 disabled:cursor-wait disabled:opacity-60" disabled={accountSettingsBusy} onClick={() => void endCurrentSession()}>{accountSettingsBusy ? t('profile.signingOut') : t('settings.signOut')}</button>
                 </div>
               </section>
             </div>
@@ -3748,36 +3761,36 @@ export default function ProfilePage({
           {showPhoneModal && (
             <div className="profile-settings-dialog-backdrop" onClick={closePhoneAliasDialog}>
               <section role="dialog" aria-modal="true" aria-labelledby="phone-modal-title" className="profile-settings-dialog" onClick={event => event.stopPropagation()}>
-                <h3 id="phone-modal-title">رقم الدخول بالهاتف</h3>
+                <h3 id="phone-modal-title">{t('profile.phoneSignInNumber')}</h3>
                 {phoneAliasState.status === 'unavailable' ? (
                   <div>
                     <p className="profile-settings-note" dir="auto">{phoneAliasUnavailableMessage}</p>
-                    <p className="profile-settings-note" dir="auto">لا يُعرض الرقم من التخزين المحلي ولا يُخمَّن: الحالة تُقرأ من الخادم فقط.</p>
+                    <p className="profile-settings-note" dir="auto">{t('profile.phoneNotStoredNote')}</p>
                     <div className="profile-settings-dialog-actions">
-                      <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={closePhoneAliasDialog}>إغلاق</button>
-                      <button type="button" className="profile-settings-action" disabled={accountSettingsBusy} onClick={() => void refreshPhoneAlias()}>إعادة المحاولة</button>
+                      <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={closePhoneAliasDialog}>{t('common.close')}</button>
+                      <button type="button" className="profile-settings-action" disabled={accountSettingsBusy} onClick={() => void refreshPhoneAlias()}>{t('common.retry')}</button>
                     </div>
                   </div>
                 ) : (
                   <>
                     <form onSubmit={savePhoneAliasHandler}>
-                      <p className="profile-settings-note">أدخل الرقم محلياً أو بالصيغة الدولية — الرمز الافتراضي {DEFAULT_PHONE_COUNTRY_CODE} للعراق. يُحفظ الرقم مباشرة كوسيلة دخول مع كلمة مرور الحساب: لا رمز SMS ولا OTP.</p>
-                      <p className="profile-settings-note">رقم واحد لكل حساب، ولا يُقبل رقم مستخدم في حساب آخر. تغيير الرقم أو حذفه متاح لاحقاً دون رسالة.</p>
+                      <p className="profile-settings-note">{t('profile.phoneInputNote', { code: DEFAULT_PHONE_COUNTRY_CODE })}</p>
+                      <p className="profile-settings-note">{t('profile.phoneUniqueNote')}</p>
                       {!hasPassword && (
-                        <p className="profile-settings-note">لا يمكن الدخول بالهاتف قبل تعيين كلمة مرور للحساب (حساب Google/Apple). عيّنها من «تعيين كلمة مرور احتياطية» ثم استخدم الرقم.</p>
+                        <p className="profile-settings-note">{t('profile.phonePasswordRequiredNote')}</p>
                       )}
                       <div className="profile-settings-field">
-                        <label htmlFor="settings-phone">رقم الهاتف</label>
-                        <input id="settings-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder={`${DEFAULT_PHONE_COUNTRY_CODE} 7XX XXX XXXX`} maxLength={24} required value={phoneDraft} onChange={event => setPhoneDraft(event.target.value)} />
+                        <label htmlFor="settings-phone">{t('profile.phoneLabel')}</label>
+                        <input id="settings-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder={t('profile.phonePlaceholder', { code: DEFAULT_PHONE_COUNTRY_CODE })} maxLength={24} required value={phoneDraft} onChange={event => setPhoneDraft(event.target.value)} />
                       </div>
                       <div className="profile-settings-dialog-actions">
-                        <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={closePhoneAliasDialog}>إلغاء</button>
-                        <button className="profile-settings-action" type="submit" disabled={accountSettingsBusy || !phoneDraft.trim()}>{accountSettingsBusy ? 'جارٍ الحفظ...' : 'حفظ الرقم'}</button>
+                        <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={closePhoneAliasDialog}>{t('common.cancel')}</button>
+                        <button className="profile-settings-action" type="submit" disabled={accountSettingsBusy || !phoneDraft.trim()}>{accountSettingsBusy ? t('profile.saving') : t('profile.saveNumber')}</button>
                       </div>
                     </form>
                     {phoneAliasState.status === 'present' && (
                       <div className="profile-settings-dialog-actions">
-                        <button type="button" className="profile-settings-dialog-delete" disabled={accountSettingsBusy} onClick={() => void removePhoneAliasHandler()}>حذف الرقم</button>
+                        <button type="button" className="profile-settings-dialog-delete" disabled={accountSettingsBusy} onClick={() => void removePhoneAliasHandler()}>{t('profile.deleteNumber')}</button>
                       </div>
                     )}
                   </>
@@ -3788,11 +3801,11 @@ export default function ProfilePage({
           {showDeactivateAccountConfirmation && (
             <div className="profile-settings-dialog-backdrop" onClick={() => { if (!accountSettingsBusy) setShowDeactivateAccountConfirmation(false); }}>
               <section role="alertdialog" aria-modal="true" aria-labelledby="deactivate-account-title" aria-describedby="deactivate-account-description" className="profile-settings-dialog" onClick={event => event.stopPropagation()}>
-                <h3 id="deactivate-account-title">تعطيل الحساب مؤقتاً</h3>
-                <p id="deactivate-account-description" className="profile-settings-note">هل أنت متأكد من تعطيل حسابك مؤقتاً؟ سيتم تسجيل خروجك، ويمكنك إعادة تفعيل الحساب بتسجيل الدخول مجدداً.</p>
+                <h3 id="deactivate-account-title">{t('profile.deactivateTitle')}</h3>
+                <p id="deactivate-account-description" className="profile-settings-note">{t('profile.deactivateDescription')}</p>
                 <div className="profile-settings-dialog-actions">
-                  <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={() => setShowDeactivateAccountConfirmation(false)}>إلغاء</button>
-                  <button type="button" className="profile-settings-action" disabled={accountSettingsBusy} onClick={() => void deactivateAccountTemporarily()}>{accountSettingsBusy ? 'جارٍ التعطيل...' : 'تعطيل مؤقتاً'}</button>
+                  <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={() => setShowDeactivateAccountConfirmation(false)}>{t('common.cancel')}</button>
+                  <button type="button" className="profile-settings-action" disabled={accountSettingsBusy} onClick={() => void deactivateAccountTemporarily()}>{accountSettingsBusy ? t('profile.deactivating') : t('profile.deactivateTemporary')}</button>
                 </div>
               </section>
             </div>
@@ -3800,15 +3813,15 @@ export default function ProfilePage({
           {showDeleteAccountConfirmation && (
             <div className="profile-settings-dialog-backdrop" onClick={() => { if (!accountSettingsBusy) setShowDeleteAccountConfirmation(false); }}>
               <section role="alertdialog" aria-modal="true" aria-labelledby="delete-account-title" aria-describedby="delete-account-description" className="profile-settings-dialog" onClick={event => event.stopPropagation()}>
-                <h3 id="delete-account-title">حذف الحساب نهائياً</h3>
-                <p id="delete-account-description" className="profile-settings-note">سيؤدي هذا إلى حذف حسابك وبياناته ومحتواه وملفاته نهائياً. لا يمكن التراجع عن هذا الإجراء.</p>
+                <h3 id="delete-account-title">{t('profile.deleteAccountPermanently')}</h3>
+                <p id="delete-account-description" className="profile-settings-note">{t('profile.deleteAccountDescription')}</p>
                 <div className="profile-settings-field">
-                  <label htmlFor="delete-account-confirmation">اكتب «حذف» للتأكيد</label>
+                  <label htmlFor="delete-account-confirmation">{t('profile.deleteConfirmLabel', { word: t('profile.deleteConfirmWord') })}</label>
                   <input id="delete-account-confirmation" type="text" autoComplete="off" value={deleteAccountConfirmation} onChange={event => setDeleteAccountConfirmation(event.target.value)} />
                 </div>
                 <div className="profile-settings-dialog-actions">
-                  <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={() => setShowDeleteAccountConfirmation(false)}>إلغاء</button>
-                  <button type="button" className="profile-settings-dialog-delete" disabled={accountSettingsBusy || deleteAccountConfirmation.trim() !== 'حذف'} onClick={() => void deleteAccountPermanently()}>{accountSettingsBusy ? 'جارٍ الحذف...' : 'حذف نهائياً'}</button>
+                  <button type="button" className="profile-settings-dialog-cancel" disabled={accountSettingsBusy} onClick={() => setShowDeleteAccountConfirmation(false)}>{t('common.cancel')}</button>
+                  <button type="button" className="profile-settings-dialog-delete" disabled={accountSettingsBusy || deleteAccountConfirmation.trim() !== t('profile.deleteConfirmWord')} onClick={() => void deleteAccountPermanently()}>{accountSettingsBusy ? t('profile.deleting') : t('profile.deletePermanently')}</button>
                 </div>
               </section>
             </div>
@@ -3874,13 +3887,13 @@ export default function ProfilePage({
             <button
               type="button"
               disabled={profileSaving}
-              aria-label={coverPreview ? 'اختيار صورة غلاف جديدة' : 'إضافة صورة غلاف'}
+              aria-label={coverPreview ? t('profile.changeCoverImage') : t('profile.addCoverImage')}
               onClick={() => coverInputRef.current?.click()}
               className="absolute left-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/40 p-2 text-white backdrop-blur-md transition hover:bg-black/60 disabled:opacity-50"
             >
               <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
             </button>
-            {coverPreview && <span className="pointer-events-none absolute bottom-2 right-3 rounded-full bg-black/40 px-3 py-1 text-xs text-white/90 backdrop-blur-sm">اسحب لضبط موضع الغلاف</span>}
+            {coverPreview && <span className="pointer-events-none absolute bottom-2 right-3 rounded-full bg-black/40 px-3 py-1 text-xs text-white/90 backdrop-blur-sm">{t('profile.dragCover')}</span>}
           </>
         )}
       </div>
@@ -3897,7 +3910,7 @@ export default function ProfilePage({
             className={`relative -mt-11 h-[92px] w-[92px] shrink-0 profile-story-ring ${profileStoryState ?? ''}`}
             role={profileStoryIds.length ? 'button' : undefined}
             tabIndex={profileStoryIds.length ? 0 : undefined}
-            aria-label={profileStoryIds.length ? `عرض قصص ${displayName(person)}` : undefined}
+            aria-label={profileStoryIds.length ? t('profile.viewStories', { name: displayName(person) }) : undefined}
             onClick={handleAvatarClick}
             onPointerDown={handleAvatarPointerDown}
             onPointerMove={handleAvatarPointerMove}
@@ -3941,7 +3954,7 @@ export default function ProfilePage({
               <button
                 type="button"
                 disabled={profileSaving}
-                aria-label={avatarPreview ? 'تغيير الصورة الشخصية' : 'إضافة صورة شخصية'}
+                aria-label={avatarPreview ? t('profile.changeProfileImage') : t('profile.addProfileImage')}
                 onClick={() => avatarInputRef.current?.click()}
                 className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm disabled:cursor-default disabled:opacity-50"
               >
@@ -3998,7 +4011,7 @@ export default function ProfilePage({
                   disabled={profileActionBusy}
                   className="relative inline-flex h-9 min-w-[100px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-semibold text-black transition hover:bg-neutral-200 disabled:opacity-50"
                 >
-                  {profileActionBusy ? 'جارٍ...' : 'إلغاء الحظر'}
+                  {profileActionBusy ? t('profile.busyShort') : t('profile.unblock')}
                 </button>
               ) : (
                 <FollowButton
@@ -4014,7 +4027,7 @@ export default function ProfilePage({
                   }}
                 />
               )}
-              <Link href={`/messages/${activeUserId}`} aria-label="إرسال رسالة" className="flex h-9 w-9 items-center justify-center rounded-full border border-[#53575B] text-white transition hover:bg-white/10">
+              <Link href={`/messages/${activeUserId}`} aria-label={t('profile.sendMessage')} className="flex h-9 w-9 items-center justify-center rounded-full border border-[#53575B] text-white transition hover:bg-white/10">
                 <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
                 </svg>
@@ -4025,20 +4038,20 @@ export default function ProfilePage({
               فلا يبقى سوى المعلومات العامة وزر «طلب متابعة». */}
           {!isPrivateLocked && (
             <div dir="rtl" className="flex items-center gap-2 text-xs sm:gap-3 sm:text-sm">
-              <div className="whitespace-nowrap"><span className="font-bold text-white">{formattedPostCount}</span> <span className="text-[#71767B]">المنشورات</span></div>
+              <div className="whitespace-nowrap"><span className="font-bold text-white">{formattedPostCount}</span> <span className="text-[#71767B]">{t('profile.posts')}</span></div>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('aani:open-follow-list', { detail: { kind: 'following', targetUserId: activeUserId } }))}
                 className="cursor-pointer whitespace-nowrap transition hover:opacity-80"
               >
-                <span className="font-bold text-white">{formattedFollowing}</span> <span className="text-[#71767B]">متابع</span>
+                <span className="font-bold text-white">{formattedFollowing}</span> <span className="text-[#71767B]">{t('profile.statFollowing')}</span>
               </button>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('aani:open-follow-list', { detail: { kind: 'followers', targetUserId: activeUserId } }))}
                 className="cursor-pointer whitespace-nowrap transition hover:opacity-80"
               >
-                <span className="font-bold text-white">{formattedFollowers}</span> <span className="text-[#71767B]">المتابعون</span>
+                <span className="font-bold text-white">{formattedFollowers}</span> <span className="text-[#71767B]">{t('profile.followers')}</span>
               </button>
             </div>
           )}
@@ -4049,7 +4062,7 @@ export default function ProfilePage({
         </div>
 
         {(showPublicCity && profileCity || showPublicJob || showPublicBirthDate || showPublicWebsite || showPublicPhone || showPublicFounderNumber) && (
-          <div className="profile-public-meta profile-info-reveal" aria-label="معلومات الملف الشخصي">
+          <div className="profile-public-meta profile-info-reveal" aria-label={t('profile.profileInfoAria')}>
             {showPublicJob && (
               <span className="profile-public-meta-item"><Briefcase aria-hidden="true" />{profileJob}</span>
             )}
@@ -4077,7 +4090,7 @@ export default function ProfilePage({
             )}
             {showPublicFounderNumber && (
               <span className="profile-public-meta-item">
-                <span className="founder-number-row" dir="rtl" aria-label="الرقم التأسيسي">
+                <span className="founder-number-row" dir="rtl" aria-label={t('profile.founderNumber')}>
                   <svg
                     className="founder-number-icon"
                     viewBox="0 0 24 24"
@@ -4103,7 +4116,8 @@ export default function ProfilePage({
       {!isPrivateLocked && (own || profileHighlights.length > 0) && (
         <div className="mb-2 mt-6 px-4 profile-highlights-reveal">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title profile-info-reveal">أبرز القصص</h2>
+            {/* النص الأصلي لهذا العنوان: <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title profile-info-reveal">أبرز القصص</h2> */}
+            <h2 className="text-sm font-bold text-[#F7F9F9] profile-highlights-title profile-info-reveal">{t('profile.highlights')}</h2>
           </div>
           <ProfileHighlightsRow
             collections={profileHighlights}
@@ -4120,9 +4134,9 @@ export default function ProfilePage({
             <span aria-hidden="true" className="grid h-14 w-14 place-items-center rounded-full border border-[#53575B] text-white">
               <Lock size={26} strokeWidth={1.8} />
             </span>
-            <p className="text-[15px] font-bold text-white">هذا الحساب خاص</p>
+            <p className="text-[15px] font-bold text-white">{t('profile.accountPrivateTitle')}</p>
             <p className="max-w-xs text-[13px] leading-6 text-[#71767B]">
-              لا تُعرض المنشورات والريلز والقصص وأبرز القصص إلا للمتابعين الذين وافق صاحب الحساب على طلبهم.
+              {t('profile.accountPrivateDescription')}
             </p>
           </div>
         </div>
@@ -4140,7 +4154,7 @@ export default function ProfilePage({
         <div className="mt-4 px-4 profile-page-reveal">
           <div role="alert" className="rounded-xl border border-[#2F3336] bg-neutral-900 p-5 text-center text-sm text-zinc-300">
             <p>{error}</p>
-            <button type="button" onClick={() => void refresh()} className="mt-3 rounded-full bg-white px-4 py-2 font-semibold text-black">إعادة المحاولة</button>
+            <button type="button" onClick={() => void refresh()} className="mt-3 rounded-full bg-white px-4 py-2 font-semibold text-black">{t('common.retry')}</button>
           </div>
         </div>
       )}
@@ -4169,7 +4183,7 @@ export default function ProfilePage({
                 onClick={() => void refresh()}
                 className="mt-3 rounded-full bg-white px-4 py-2 text-sm font-semibold text-black"
               >
-                إعادة المحاولة
+                {t('common.retry')}
               </button>
             </div>
           );
@@ -4274,7 +4288,7 @@ export default function ProfilePage({
       {avatarCropFile && typeof document !== 'undefined' && createPortal(
         <HighlightCoverCropper
           file={avatarCropFile}
-          title="اقتصاص الصورة الشخصية"
+          title={t('profile.cropperTitle')}
           outputSuffix="-avatar"
           onCancel={() => {
             restoreAvatarPreviewAfterCancel();
