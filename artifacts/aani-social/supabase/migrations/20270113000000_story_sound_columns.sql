@@ -59,12 +59,31 @@ begin
 
   if normalized_original_story_id is not null
      and not public.aani_story_exists(normalized_original_story_id) then
+
     normalized_original_story_id := null;
     normalized_share_type := 'original';
+
   elsif normalized_original_story_id is null then
+
     normalized_share_type := 'original';
-  elsif normalized_share_type <> 'reshare' then
-    raise exception 'A story with an original reference must be a reshare' using errcode = '22023';
+
+  else
+
+    if normalized_share_type <> 'reshare' then
+      raise exception 'A story with an original reference must be a reshare'
+        using errcode = '22023';
+    end if;
+
+    if not public.aani_can_reshare_story(
+      normalized_original_story_id,
+      auth.uid(),
+      p_media_url,
+      p_media_type
+    ) then
+      raise exception 'The original story is not available for resharing'
+        using errcode = '42501';
+    end if;
+
   end if;
 
   insert into public.stories (
