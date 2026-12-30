@@ -806,7 +806,7 @@ export default function CallManager({
       }
     };
     return connection;
-  }, [finishCall, sendSignal, setActiveCall]);
+  }, [finishCall, sendSignal, setActiveCall, t]);
 
   // ملف المتصل من قاعدة البيانات وحدها: لا تُقرأ حالة التوثيق من إشارة المكالمة.
   // الفشل يعيد null فتُعرض الشارة بلا توثيق مع الاسم/المعرّف الاحتياطيين.
@@ -1330,7 +1330,7 @@ export default function CallManager({
       await new Promise(resolve => window.setTimeout(resolve, 80));
     }
     if (!inboxReadyRef.current) throw new Error(t('calls.serviceUnavailable'));
-  }, []);
+  }, [t]);
 
   const requestLocalMedia = useCallback(async (mode: CallMode): Promise<MediaStream> => {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('MEDIA_ACCESS_UNAVAILABLE');
@@ -1484,7 +1484,7 @@ export default function CallManager({
       }
       if (callRef.current?.callId === callId) finishCall('setup-failed', false);
     }
-  }, [createCallSessionOnServer, createPeerConnection, currentUserId, finishCall, flushPendingLocalCandidates, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, waitForInbox]);
+  }, [createCallSessionOnServer, createPeerConnection, currentUserId, finishCall, flushPendingLocalCandidates, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, waitForInbox, t]);
 
   const acceptCall = useCallback(async () => {
     const incomingCall = callRef.current;
@@ -1626,7 +1626,7 @@ export default function CallManager({
     } finally {
       releaseAcceptGuard();
     }
-  }, [acceptCallSessionOnServer, applyStoredRemoteCandidates, createPeerConnection, finishCall, flushEarlyCandidates, flushPendingLocalCandidates, releaseAudioRoute, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, showTerminalStatus, stopRingtone]);
+  }, [acceptCallSessionOnServer, applyStoredRemoteCandidates, createPeerConnection, finishCall, flushEarlyCandidates, flushPendingLocalCandidates, releaseAudioRoute, requestLocalMedia, resetAudioOutput, sendSignal, setActiveCall, showTerminalStatus, stopRingtone, t]);
 
   const rejectOrEndCall = useCallback((reason = 'declined') => {
     const activeCall = callRef.current;

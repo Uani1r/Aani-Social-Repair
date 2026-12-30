@@ -440,6 +440,35 @@ test('CallManager يستخدم مفاتيح الترجمة ولا يترك نص�
   assert.deepEqual(findings, [], `نصوص واجهة ثابتة متبقية في CallManager: ${findings.join(' | ')}`);
 });
 
+test('CallManager: دوال useCallback الأربع تتضمن t في dependency array', () => {
+  const source = readFileSync(new URL('../components/CallManager.tsx', import.meta.url), 'utf8');
+  const sf = ts.createSourceFile('CallManager.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const targetNames = new Set(['createPeerConnection', 'waitForInbox', 'startCall', 'acceptCall']);
+  const depsByName = new Map<string, ts.ArrayLiteralExpression>();
+
+  const visit = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name)
+      && targetNames.has(node.name.text)
+      && node.initializer
+      && ts.isCallExpression(node.initializer)
+      && ts.isIdentifier(node.initializer.expression)
+      && node.initializer.expression.text === 'useCallback') {
+      const deps = node.initializer.arguments[1];
+      if (deps && ts.isArrayLiteralExpression(deps)) depsByName.set(node.name.text, deps);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  for (const name of targetNames) {
+    const deps = depsByName.get(name);
+    assert.ok(deps, `${name} ليست useCallback بمصفوفة اعتماد ArrayLiteralExpression`);
+    const hasT = deps.elements.some(element => ts.isIdentifier(element) && element.text === 't');
+    assert.ok(hasT, `${name}: dependency array لا تتضمن t`);
+  }
+});
+
 test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
   const files = [
     '../pages/AuthPage.tsx',
