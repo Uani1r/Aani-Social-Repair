@@ -1921,6 +1921,110 @@ jobs:
       - name: Assert follow list RPC privileges, search limits, RLS, counts, hide/unhide and audit
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_hide_follow_lists.test.sql
 
+  # تحقق أمني وتوافقي لـPR #356 على PostgreSQL مؤقت (بلا Supabase إنتاجي):
+  #   * توافق أعمدة user_blocks في الترحيل 20270204000000 (الحالات الأربع
+  #     والمزامنة عند الكتابة بأي من الاسمين).
+  #   * RLS وaani_record_story_view وstory_viewer_entries على الترحيلات الفعلية.
+  #   * مسارا وجود دوال Profile Highlights وغيابها (has_function_privilege وaclexplode).
+  #   * سلوك aani_create_story وإعادة المشاركة، وACL دالة الإشعار عند غيابها ووجودها.
+  aani-pr356-security-sql:
+    name: PR 356 security verification SQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_pr356_security_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: aani_pr356_security_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure psql
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Run the user_blocks compatibility scenarios
+        run: bash artifacts/aani-social/supabase/tests/aani_user_blocks_compat.sh
+
+      - name: Build the story_views security harness
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -c "drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;"
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_story_views_security_schema.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261108000000_story_followers_reshare_security.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261109000000_story_views.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261116000000_story_view_recording.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270215000000_harden_story_viewer_entries_and_notification_emit.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270227000000_fix_aani_record_story_view_viewer_id_ambiguity.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280202000000_aani_blocking_system.sql
+
+      - name: Assert story_views RLS, recording RPC and the security_invoker view
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_story_views_security.test.sql
+
+      - name: Assert Profile Highlights ACL when the functions exist
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -c "drop schema if exists public cascade; create schema public;"
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/profile_highlights_acl_present_schema.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124214847_profile_highlights_anon_rpc_acl_hardening.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124220323_profile_highlight_trigger_acl_hardening.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/profile_highlights_acl_present.test.sql
+
+      - name: Assert Profile Highlights ACL when the functions are absent
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -c "drop schema if exists public cascade; create schema public;"
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/profile_highlights_acl_absent_schema.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124214847_profile_highlights_anon_rpc_acl_hardening.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261124220323_profile_highlight_trigger_acl_hardening.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/profile_highlights_acl_absent.test.sql
+
+      - name: Build the story create, reshare and emit ACL harness
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -c "drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;"
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_story_reshare_schema.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261108000000_story_followers_reshare_security.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261113000000_story_create_security_definer.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270113000000_story_sound_columns.sql
+
+      - name: Assert aani_create_story and reshare behavior
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_story_reshare.test.sql
+
+      - name: Assert the emit function absent path creates no dummy function
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270215000000_harden_story_viewer_entries_and_notification_emit.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_emit_notification_absent.test.sql
+
+      - name: Assert the emit function present path sets its ACL
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_emit_notification_presence.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20270215000000_harden_story_viewer_entries_and_notification_emit.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_emit_notification_acl.test.sql
+
   # ترتيب الترحيلات من قاعدة فارغة: لا قائمة انتقائية ولا ترتيب يدوي، بل مشروع
   # Supabase محلي حقيقي (Docker + supabase start) بإعداد المشروع الفعلي
   # config.toml ومجلد migrations كاملاً، ثم المخطط الأساسي السابق لأول ترحيل
