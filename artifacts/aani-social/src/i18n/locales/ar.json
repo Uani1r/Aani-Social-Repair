@@ -602,6 +602,12 @@
     "locationUnavailable": "الموقع غير متاح على هذا الجهاز. أدخل المكان يدوياً.",
     "currentLocation": "موقعي الحالي",
     "locationDetectionFailed": "تعذر تحديد موقعك. أدخل اسم المكان يدوياً.",
+    "closeCreatePost": "إغلاق إنشاء المنشور",
+    "createPost": "إنشاء منشور",
+    "selectedImagePreview": "معاينة الصورة المحددة",
+    "removeSelectedFile": "إزالة الملف",
+    "imageCountLabel": "صور",
+    "videoCountLabel": "مقاطع",
     "publish": "نشر"
   },
   "comments": {

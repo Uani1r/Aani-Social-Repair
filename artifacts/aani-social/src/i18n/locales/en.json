@@ -602,6 +602,12 @@
     "locationUnavailable": "Location is unavailable on this device. Enter the place manually.",
     "currentLocation": "My current location",
     "locationDetectionFailed": "Could not determine your location. Enter the place name manually.",
+    "closeCreatePost": "Close post creation",
+    "createPost": "Create post",
+    "selectedImagePreview": "Selected image preview",
+    "removeSelectedFile": "Remove file",
+    "imageCountLabel": "images",
+    "videoCountLabel": "clips",
     "publish": "Publish"
   },
   "comments": {

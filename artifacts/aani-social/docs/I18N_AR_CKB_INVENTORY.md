@@ -19,12 +19,12 @@
 
 - ملفات المصدر المفحوصة (AST): 546
 - الملفات التي تستورد i18n: 51
-- مفاتيح i18n مستخدمة فعلياً في الكود: 1244 (موضع استدعاء: 1486)
-- إجمالي المفاتيح في ar.json: 1427 / ckb.json: 1427 / en.json: 1427
+- مفاتيح i18n مستخدمة فعلياً في الكود: 1250 (موضع استدعاء: 1493)
+- إجمالي المفاتيح في ar.json: 1433 / ckb.json: 1433 / en.json: 1433
 - مفاتيح غير مستخدمة في الكود: 183
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4063 (عربية: 4057، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4056 (عربية: 4050، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
@@ -54,7 +54,7 @@
 | [components/comments/CommentMediaPreview.tsx](../src/components/comments/CommentMediaPreview.tsx) | 2 | نعم | 0 |
 | [components/comments/CommentMentionSuggestions.tsx](../src/components/comments/CommentMentionSuggestions.tsx) | 1 | نعم | 0 |
 | [components/CommentsDrawer.tsx](../src/components/CommentsDrawer.tsx) | 57 | نعم | 0 |
-| [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | 9 | نعم | 51 |
+| [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | 16 | نعم | 44 |
 | [components/DefaultAvatar.tsx](../src/components/DefaultAvatar.tsx) | 1 | نعم | 0 |
 | [components/EarnFreeAdButton.tsx](../src/components/EarnFreeAdButton.tsx) | 1 | نعم | 0 |
 | [components/EmptyState.tsx](../src/components/EmptyState.tsx) | 2 | نعم | 0 |
@@ -113,7 +113,6 @@
 | [features/admin-panel/components/console/ContentSection.tsx](../src/features/admin-panel/components/console/ContentSection.tsx) | admin | 55 | لا |
 | [lib/storyFonts.ts](../src/lib/storyFonts.ts) | common | 55 | لا |
 | [components/account/AccountSettingsPanel.tsx](../src/components/account/AccountSettingsPanel.tsx) | common | 52 | لا |
-| [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | common | 51 | نعم (جزئياً) |
 | [modules/notification-diagnostics/NotificationDiagnostics.tsx](../src/modules/notification-diagnostics/NotificationDiagnostics.tsx) | notifications | 51 | لا |
 | [components/ImagePreviewModal.jsx](../src/components/ImagePreviewModal.jsx) | common | 49 | لا |
 | [modules/notification-diagnostics/diagnostics.config.ts](../src/modules/notification-diagnostics/diagnostics.config.ts) | notifications | 48 | لا |
@@ -121,6 +120,7 @@
 | [features/admin-panel/components/console/UsernamesSection.tsx](../src/features/admin-panel/components/console/UsernamesSection.tsx) | admin | 47 | لا |
 | [components/ChatMediaPicker.tsx](../src/components/ChatMediaPicker.tsx) | messages | 45 | لا |
 | [components/ChatVideoRecorder.tsx](../src/components/ChatVideoRecorder.tsx) | messages | 44 | لا |
+| [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | common | 44 | نعم (جزئياً) |
 | [lib/storyFilters.ts](../src/lib/storyFilters.ts) | common | 44 | لا |
 | [features/admin-panel/permissions/catalog.ts](../src/features/admin-panel/permissions/catalog.ts) | admin | 42 | لا |
 | [features/qi-payments/components/QiPurchasesScreen.tsx](../src/features/qi-payments/components/QiPurchasesScreen.tsx) | payments | 41 | لا |
@@ -349,7 +349,7 @@
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>4063 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>4056 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
@@ -557,13 +557,6 @@
 | components/CloseFriendsSheet.tsx | 211 | ابحث عن الأصدقاء المتبادلين | common | سمة JSX | الملف غير محوَّل |
 | components/CloseFriendsSheet.tsx | 215 | تظهر هنا الحسابات التي تتابعك وتتابعها. لا يُرسل إشعار عند تعديل القائمة. | common | JSX | الملف غير محوَّل |
 | components/CloseFriendsSheet.tsx | 222 | تعذر تحميل القائمة. حاول مرة أخرى. | common | JSX | الملف غير محوَّل |
-| components/CreatePostModal.tsx | 303 | إغلاق إنشاء المنشور | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 310 | إنشاء منشور | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 328 | إغلاق إنشاء المنشور | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 342 | معاينة الصورة المحددة | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 355 | إزالة الملف | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 369 | صور | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 369 | مقاطع | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
 | components/CreatePostModal.tsx | 381 | اكتب وصفاً للمنشور... | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
 | components/CreatePostModal.tsx | 382 | اكتب وصفاً للمنشور | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
 | components/CreatePostModal.tsx | 390 | نوع المنشور | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |

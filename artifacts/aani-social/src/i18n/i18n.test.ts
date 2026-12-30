@@ -561,6 +561,46 @@ test('CreatePostModal يستخدم مفاتيح رسائل الإشارات وا
   assert.deepEqual(findings, [], `نصوص رسائل الإشارات والموقع ما زالت ثابتة في CreatePostModal: ${findings.join(' | ')}`);
 });
 
+test('CreatePostModal: نصوص العنوان والإغلاق ومعاينة الوسائط تستخدم مفاتيح posts', () => {
+  const source = readFileSync(new URL('../components/CreatePostModal.tsx', import.meta.url), 'utf8');
+  for (const key of [
+    'closeCreatePost',
+    'createPost',
+    'selectedImagePreview',
+    'removeSelectedFile',
+    'imageCountLabel',
+    'videoCountLabel',
+  ]) {
+    assert.ok(source.includes(`t('posts.${key}'`), `CreatePostModal لا يستخدم المفتاح posts.${key}`);
+  }
+
+  const sf = ts.createSourceFile('CreatePostModal.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const targets = new Set([
+    'إغلاق إنشاء المنشور',
+    'إنشاء منشور',
+    'معاينة الصورة المحددة',
+    'إزالة الملف',
+    'صور',
+    'مقاطع',
+  ]);
+  const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const findings: string[] = [];
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node)) {
+      const text = normalize(node.getText(sf));
+      if (targets.has(text)) findings.push(text);
+    }
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node)) {
+      const text = normalize(node.text);
+      if (targets.has(text)) findings.push(text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  assert.deepEqual(findings, [], `نصوص العنوان والإغلاق ومعاينة الوسائط ما زالت ثابتة في CreatePostModal: ${findings.join(' | ')}`);
+});
+
 test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
   const files = [
     '../pages/AuthPage.tsx',

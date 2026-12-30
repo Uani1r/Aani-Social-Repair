@@ -300,14 +300,14 @@ export default function CreatePostModal({
     <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="إغلاق إنشاء المنشور"
+        aria-label={t('posts.closeCreatePost')}
         onClick={onClose}
         className="absolute inset-0 h-full w-full bg-black/65 backdrop-blur-[15px] animate-in fade-in-0 duration-200"
       />
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="إنشاء منشور"
+        aria-label={t('posts.createPost')}
         dir="rtl"
         onClick={event => event.stopPropagation()}
         className="relative z-10 flex max-h-[94dvh] w-full max-w-[450px] flex-col gap-3 overflow-hidden rounded-[32px] border border-white/10 bg-[#1d1b21]/95 text-white shadow-[0_24px_90px_rgba(0,0,0,0.55)] backdrop-blur-2xl animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-4 duration-300"
@@ -325,7 +325,7 @@ export default function CreatePostModal({
           </div>
           <button
             type="button"
-            aria-label="إغلاق إنشاء المنشور"
+            aria-label={t('posts.closeCreatePost')}
             onClick={onClose}
             className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/[0.08] text-white transition hover:bg-white/[0.14]"
           >
@@ -339,7 +339,7 @@ export default function CreatePostModal({
               {filePreviews.map((preview, index) => (
                 <div key={preview.url} className="relative h-full w-full shrink-0 snap-center">
                   {fileType === 'image' ? (
-                    <img src={preview.url} alt="معاينة الصورة المحددة" className="h-full w-full object-cover" />
+                    <img src={preview.url} alt={t('posts.selectedImagePreview')} className="h-full w-full object-cover" />
                   ) : (
                     <PostVideoPreview
                       src={buildVideoMediaUrl(preview.url, videoTrim, videoCrop)}
@@ -352,7 +352,7 @@ export default function CreatePostModal({
                   )}
                   <button
                     type="button"
-                    aria-label="إزالة الملف"
+                    aria-label={t('posts.removeSelectedFile')}
                     onClick={() => onRemoveFile(index)}
                     className="absolute left-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-black/70 text-white backdrop-blur transition hover:bg-black/85"
                   >
@@ -366,7 +366,7 @@ export default function CreatePostModal({
                 className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur"
                 dir="ltr"
               >
-                {filePreviews.length} {fileType === 'image' ? 'صور' : 'مقاطع'}
+                {filePreviews.length} {fileType === 'image' ? t('posts.imageCountLabel') : t('posts.videoCountLabel')}
               </span>
             )}
           </div>

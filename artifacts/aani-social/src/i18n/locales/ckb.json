@@ -602,6 +602,12 @@
     "locationUnavailable": "شوێن لەم ئامێرەدا بەردەست نییە. شوێنەکە بە دەستی بنووسە.",
     "currentLocation": "شوێنی ئێستام",
     "locationDetectionFailed": "نەتوانرا شوێنەکەت دیاری بکرێت. ناوی شوێنەکە بە دەستی بنووسە.",
+    "closeCreatePost": "داخستنی دروستکردنی بابەت",
+    "createPost": "دروستکردنی بابەت",
+    "selectedImagePreview": "پێشبینینی وێنەی هەڵبژێردراو",
+    "removeSelectedFile": "لابردنی فایل",
+    "imageCountLabel": "وێنە",
+    "videoCountLabel": "کلیپ",
     "publish": "بڵاوکردنەوە"
   },
   "comments": {
