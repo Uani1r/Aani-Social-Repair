@@ -1,77 +1,105 @@
 #!/usr/bin/env bash
 # =====================================================================
-# ترتيب الترحيلات من قاعدة فارغة (PostgreSQL 17 — لا Supabase سحابي ولا إنتاج).
+# اختبار ترتيب الترحيلات الحقيقي: Supabase CLI يطبّق كل ملفات migrations/
+# من قاعدة محلية جديدة وفارغة (لا قائمة انتقائية ولا ترتيب يدوي).
 #
-# Supabase CLI يُطبّق ملفات migrations/ بترتيب إصدارها (أول 14 رقماً) كما هي في
-# المجلد، ويسجّل كل إصدار مفتاحاً أساسياً في supabase_migrations.schema_migrations.
-# هذا المشغّل يفعل الشيء نفسه من قاعدة فارغة تماماً، بلا ترتيب يدوي يتجاوز
-# ترتيب المجلد:
-#   1. متطلبات Supabase المحلية اللازمة (sandbox_bootstrap.sql): الأدوار
-#      anon/authenticated/service_role، ومخططات auth/storage/extensions/realtime
-#      ودوال auth.uid()/auth.role()/realtime.topic().
-#   2. مخطط التطبيق الأساسي (fresh_schema_cloudflare_r2.sql): الجداول التي سبقت
-#      سجل الترحيلات (profiles، follows، posts ...).
-#   3. supabase_migrations.schema_migrations كما ينشئها CLI: version مفتاح أساسي.
-#   4. المرور على ملفات migrations/ بترتيب المجلد (الإصدار تصاعدياً) وتطبيق
-#      الترحيلات المطلوبة لهذه الميزة بذلك الترتيب نفسه: ملف التوافق 20261230082052
-#      (تعليقات فقط)، ثم اعتماديات الإدارة الأربعة، ثم ملف التنفيذ الفعلي
-#      20280208000000_aani_hide_follow_lists_apply.sql.
-#   5. إثبات أن ترتيب المجلد يضع التنفيذ الفعلي بعد اعتمادياته، وأنه يُطبَّق بنجاح
-#      وأن إصداراته سُجّلت بلا تكرار.
+# كيف يعمل:
+#   1. يتحقق من المتطلبات: supabase CLI + Docker + psql + config.toml + migrations.
+#   2. يتحقق أن كل الملفات لها إصدار 14 رقماً فريداً (أي تكرار يفشل).
+#   3. يتحقق أن 20261230082052_aani_hide_follow_lists.sql ملف توافق بلا SQL
+#      تنفيذي، وأن جسم الترحيل موجود في 20280208000000_aani_hide_follow_lists_apply.sql.
+#   4. ينشئ مشروع Supabase محلي مؤقت خارج المستودع: ينسخ config.toml الفعلي
+#      للمشروع ومجلد migrations كاملاً (ومجلد functions). يضيف project_id المحلي
+#      فقط إن غاب، وهو المعرّف الذي ينشئه supabase init عادة ولا يغيّر أي إعداد آخر.
+#   5. supabase start ثم تطبيق المخطط الأساسي للمشروع
+#      fresh_schema_cloudflare_r2.sql (profiles/follows/posts التي تفترضها أول
+#      ترحيل) عبر psql على القاعدة المحلية الفارغة.
+#   6. supabase db push — محرك الترحيلات الفعلي في Supabase CLI: ينشئ
+#      supabase_migrations.schema_migrations بنفسه ويطبّق كل الملفات غير المسجلة
+#      بترتيب إصداراتها (14 رقماً) حتى نهاية المجلد، ويسجّل كل إصدار.
+#   7. يتحقق من السجل: إصدارات كل ملفات migrations موجودة بالضبط بلا زيادة ولا
+#      نقصان (أي ملف تُجوهل أو فُقد يُفشل الاختبار)، وأن 20280208000000 سُجّل باسمه.
+#   8. يتحقق أن 20280208000000 يأتي في ترتيب الإصدارات بعد اعتمادياته الفعلية
+#      (20271201000001 يوفّر _aani_admin_require/_aani_admin_write_audit،
+#      و20271201000000 يوفّر جداول RBAC، و20280102000000/20280120000000 يكملانها)،
+#      وأن جسمه يشترط وجودها فلا يمرّ لو تقدم عليها.
+#   9. يتحقق من وجود جدول الإخفاء ودواله وسياسة RLS والمنح وغياب القراءة المباشرة.
 #
-# أي فشل في أي خطوة => خروج غير صفري (لا || true ولا إخفاء أخطاء).
-# المتطلبات: psql، DATABASE_URL (اتصال إداري بقاعدة اختبار فارغة).
+# أي فشل => خروج غير صفري. لا اتصال بأي مشروع Supabase سحابي/إنتاج ولا شبكة.
 # =====================================================================
 set -euo pipefail
 
-: "${DATABASE_URL:?DATABASE_URL is required (admin connection to an empty test DB)}"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MIGRATIONS_DIR="$SCRIPT_DIR/../migrations"
-PSQL=(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q)
+SUPABASE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+MIGRATIONS_DIR="$SUPABASE_DIR/migrations"
 
 TARGET_VERSION="20280208000000"
 TARGET_FILE="20280208000000_aani_hide_follow_lists_apply.sql"
 COMPAT_VERSION="20261230082052"
 COMPAT_FILE="20261230082052_aani_hide_follow_lists.sql"
 
-# الترحيلات المطلوبة لهذه الميزة (الاعتماديات + التوافق + التنفيذ الفعلي).
-# الاختيار هنا فقط؛ الترتيب يأتي من المجلد في الخطوة 4.
-declare -A required=(
-  [20261230082052]="compat"
-  [20271201000000]="admin rbac"
-  [20271201000001]="admin actions and audit"
-  [20280102000000]="admin permission management"
-  [20280120000000]="admin gifts grant delegation"
-  [20280208000000]="hide follow lists apply"
+# اعتماديات الترحيل الفعلية — تُستخدم للتحقق من الترتيب فقط، لا لاختيار ملفات:
+# كل الملفات في migrations/ تُطبَّق بواسطة Supabase CLI.
+DEPENDENCY_VERSIONS=(
+  "20271201000000"
+  "20271201000001"
+  "20280102000000"
+  "20280120000000"
 )
 
-run_step() {
-  local name="$1"; shift
-  echo "===== STEP: $name ====="
-  "$@"
-  echo "===== OK: $name ====="
-}
+for tool in supabase psql docker; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "Missing required tool: $tool"
+    exit 1
+  fi
+done
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker daemon is not available"
+  exit 1
+fi
 
-# 1) متطلبات Supabase المحلية اللازمة.
-run_step "supabase local prerequisites" \
-  "${PSQL[@]}" -f "$SCRIPT_DIR/sandbox_bootstrap.sql"
+if [ ! -f "$SUPABASE_DIR/config.toml" ]; then
+  echo "Missing project config: $SUPABASE_DIR/config.toml"
+  exit 1
+fi
 
-# 2) مخطط التطبيق الأساسي (ما سبق سجل الترحيلات).
-run_step "base application schema" \
-  "${PSQL[@]}" -f "$SCRIPT_DIR/../fresh_schema_cloudflare_r2.sql"
+# 1) كل ملفات migrations/: إصدار 14 رقماً وفريد، ولا ملف يُتجاهل بلا علم.
+shopt -s nullglob
+files=("$MIGRATIONS_DIR"/*.sql)
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "No migration files found in $MIGRATIONS_DIR"
+  exit 1
+fi
+stray="$(find "$MIGRATIONS_DIR" -mindepth 1 -maxdepth 1 ! -name '*.sql' -print)"
+if [ -n "$stray" ]; then
+  echo "Unexpected non-.sql entries in $MIGRATIONS_DIR:"
+  echo "$stray"
+  exit 1
+fi
 
-# 3) سجل الترحيلات كما ينشئه Supabase CLI (version مفتاح أساسي).
-run_step "supabase_migrations.schema_migrations" \
-  "${PSQL[@]}" -c "
-    create schema if not exists supabase_migrations;
-    create table if not exists supabase_migrations.schema_migrations (
-      version text primary key,
-      statements text[],
-      name text
-    );"
+total_files="${#files[@]}"
+declare -A seen=()
+versions_file="$(mktemp)"
+trap 'rm -f "$versions_file"' EXIT
 
-# ملف التوافق التاريخي بلا SQL تنفيذي: تعليقات وأسطر فارغة فقط.
+for f in "${files[@]}"; do
+  name="$(basename "$f")"
+  version="${name%%_*}"
+  if [[ ! "$version" =~ ^[0-9]{14}$ ]]; then
+    echo "Invalid migration name (missing 14-digit version prefix): $name"
+    exit 1
+  fi
+  if [ -n "${seen[$version]:-}" ]; then
+    echo "Duplicate migration version $version: ${seen[$version]} and $name"
+    exit 1
+  fi
+  seen["$version"]="$name"
+  printf '%s\n' "$version" >> "$versions_file"
+done
+LC_ALL=C sort "$versions_file" -o "$versions_file"
+echo "Found $total_files migration files, all with unique 14-digit versions."
+
+# 2) ملف التوافق التاريخي موجود وتعليقات/فراغات فقط بلا SQL تنفيذي.
 if [ ! -f "$MIGRATIONS_DIR/$COMPAT_FILE" ]; then
   echo "Missing compatibility file: $COMPAT_FILE"
   exit 1
@@ -86,89 +114,118 @@ if awk '
   exit 1
 fi
 
-# التنفيذ الفعلي يحمل جسم الترحيل.
+# 3) جسم الترحيل الفعلي موجود في ملف التنفيذ ذي الإصدار 20280208000000.
+if [ ! -f "$MIGRATIONS_DIR/$TARGET_FILE" ]; then
+  echo "Missing target migration file: $TARGET_FILE"
+  exit 1
+fi
 if ! grep -q 'create table if not exists public\.aani_follow_list_visibility' \
   "$MIGRATIONS_DIR/$TARGET_FILE"; then
   echo "The executable body is missing from: $TARGET_FILE"
   exit 1
 fi
 
-# ترتيب المجلد نفسه: أسماء الملفات مرتبة كما يُرتّبها Supabase CLI (الإصدار).
-shopt -s nullglob
-files=("$MIGRATIONS_DIR"/*.sql)
-if [ "${#files[@]}" -eq 0 ]; then
-  echo "No migration files found in $MIGRATIONS_DIR"
+# 4) ترتيب الإصدارات (ترتيب Supabase CLI = اسم الملف/الإصدار تصاعدياً).
+target_line="$(grep -nx "$TARGET_VERSION" "$versions_file" | head -n1 | cut -d: -f1)"
+if [ -z "$target_line" ]; then
+  echo "Target migration $TARGET_VERSION is missing from $MIGRATIONS_DIR"
   exit 1
 fi
-names=()
-while IFS= read -r name; do
-  names+=("$name")
-done < <(for f in "${files[@]}"; do basename "$f"; done | LC_ALL=C sort)
-
-declare -A index_of=()
-position=0
-for name in "${names[@]}"; do
-  position=$((position + 1))
-  version="${name%%_*}"
-  if [[ ! "$version" =~ ^[0-9]{14}$ ]]; then
-    echo "Invalid migration name (missing 14-digit version prefix): $name"
+for dep in "${DEPENDENCY_VERSIONS[@]}"; do
+  if [ -z "${seen[$dep]:-}" ]; then
+    echo "Dependency migration $dep is missing from $MIGRATIONS_DIR"
     exit 1
   fi
-  index_of["$version"]=$position
-done
-
-for version in "${!required[@]}"; do
-  if [ -z "${index_of[$version]:-}" ]; then
-    echo "Required migration $version is missing from $MIGRATIONS_DIR"
+  dep_line="$(grep -nx "$dep" "$versions_file" | head -n1 | cut -d: -f1)"
+  if [ "$dep_line" -ge "$target_line" ]; then
+    echo "Migration order is wrong: $dep (line $dep_line) must come before $TARGET_VERSION (line $target_line)"
     exit 1
   fi
 done
+echo "Version order puts $TARGET_VERSION at line $target_line of $total_files, after its dependencies: ${DEPENDENCY_VERSIONS[*]}."
 
-target_index="${index_of[$TARGET_VERSION]}"
-echo "Folder order puts $TARGET_FILE at position $target_index of ${#names[@]}."
-for version in "${!required[@]}"; do
-  if [ "$version" != "$TARGET_VERSION" ] && [ "${index_of[$version]}" -ge "$target_index" ]; then
-    echo "Migration order is wrong: $version sorts at ${index_of[$version]}, after the target at $target_index"
-    exit 1
-  fi
-done
+# 5) مشروع Supabase محلي مؤقت بإعداد المشروع الفعلي وكل ملفات migrations.
+PROJECT_DIR="$(mktemp -d)"
+cleanup() {
+  (cd "$PROJECT_DIR" && supabase stop --no-backup) >/dev/null 2>&1 || true
+  rm -rf "$PROJECT_DIR"
+}
+trap 'cleanup; rm -f "$versions_file"' EXIT
 
-# 4) التطبيق بترتيب المجلد (وليس بترتيب مكتوب في هذا الملف).
-applied=0
-position=0
-for name in "${names[@]}"; do
-  position=$((position + 1))
-  version="${name%%_*}"
-  if [ -z "${required[$version]:-}" ]; then
-    continue
-  fi
-  stem="${name%.sql}"
-  migration_name="${stem#*_}"
-  echo "===== APPLY (folder position $position): $name ====="
-  "${PSQL[@]}" -f "$MIGRATIONS_DIR/$name"
-  "${PSQL[@]}" -c "insert into supabase_migrations.schema_migrations (version, name) values ('$version', '$migration_name');"
-  applied=$((applied + 1))
-done
-echo "Applied $applied migrations in folder order."
+mkdir -p "$PROJECT_DIR/supabase"
+cp "$SUPABASE_DIR/config.toml" "$PROJECT_DIR/supabase/config.toml"
+if ! grep -qE '^[[:space:]]*project_id[[:space:]]*=' "$PROJECT_DIR/supabase/config.toml"; then
+  {
+    printf 'project_id = "aani-social-migration-order-ci"\n\n'
+    cat "$PROJECT_DIR/supabase/config.toml"
+  } > "$PROJECT_DIR/supabase/config.toml.tmp"
+  mv "$PROJECT_DIR/supabase/config.toml.tmp" "$PROJECT_DIR/supabase/config.toml"
+fi
+cp -R "$MIGRATIONS_DIR" "$PROJECT_DIR/supabase/migrations"
+if [ -d "$SUPABASE_DIR/functions" ]; then
+  cp -R "$SUPABASE_DIR/functions" "$PROJECT_DIR/supabase/functions"
+fi
+echo "Using project config: $SUPABASE_DIR/config.toml (copied to $PROJECT_DIR/supabase/config.toml)."
 
-# 5) إثبات النتيجة: الإصدارات مسجّلة بلا تكرار، والتنفيذ الفعلي أنشأ كائناً فعلياً.
-recorded="$("${PSQL[@]}" -At -c "select string_agg(version, ',' order by version) from supabase_migrations.schema_migrations")"
-expected="20261230082052,20271201000000,20271201000001,20280102000000,20280120000000,20280208000000"
+echo "===== STEP: supabase start (local stack) ====="
+(cd "$PROJECT_DIR" && supabase start --ignore-health-check)
+echo "===== OK: supabase start ====="
+
+DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+PSQL=(psql "$DB_URL" -v ON_ERROR_STOP=1 -q)
+
+# 6) القاعدة المحلية جديدة وفارغة من مخطط التطبيق، ثم المخطط الأساسي للمشروع
+#    (fresh_schema_cloudflare_r2.sql هو مخطط المشروع الجديد الموثّق في
+#    docs/R2_MIGRATION_AR.md، وأول ترحيل يفترض profiles/posts/follows منه).
+empty_check="$("${PSQL[@]}" -At -c "select to_regclass('public.profiles') is null")"
+if [ "$empty_check" != "t" ]; then
+  echo "The local Supabase database is not empty: public.profiles already exists"
+  exit 1
+fi
+echo "===== STEP: base application schema (fresh_schema_cloudflare_r2.sql) ====="
+"${PSQL[@]}" -f "$SUPABASE_DIR/fresh_schema_cloudflare_r2.sql"
+echo "===== OK: base application schema ====="
+
+# 7) Supabase CLI يطبّق كل migrations/ بنفسه (ينشئ سجل schema_migrations ويديره).
+echo "===== STEP: supabase db push --yes (all migrations, CLI order) ====="
+(cd "$PROJECT_DIR" && supabase db push --yes)
+echo "===== OK: supabase db push ====="
+
+# 8) سجل الترحيلات يطابق ملفات migrations/ بالضبط: لا ملف مُتجاوَز ولا زائد.
+recorded="$("${PSQL[@]}" -At -c "select version from supabase_migrations.schema_migrations order by version")"
+expected="$(cat "$versions_file")"
 if [ "$recorded" != "$expected" ]; then
-  echo "Recorded migration versions are unexpected: $recorded (expected $expected)"
+  echo "Recorded migration versions do not match the migration files."
+  echo "--- expected ($total_files) ---"
+  echo "$expected"
+  echo "--- recorded ---"
+  echo "$recorded"
   exit 1
 fi
-
+recorded_count="$("${PSQL[@]}" -At -c "select count(*) from supabase_migrations.schema_migrations")"
+distinct_count="$("${PSQL[@]}" -At -c "select count(distinct version) from supabase_migrations.schema_migrations")"
+if [ "$recorded_count" != "$total_files" ] || [ "$distinct_count" != "$total_files" ]; then
+  echo "Migration history count mismatch: recorded=$recorded_count distinct=$distinct_count files=$total_files"
+  exit 1
+fi
 target_name="$("${PSQL[@]}" -At -c "select name from supabase_migrations.schema_migrations where version = '$TARGET_VERSION'")"
 if [ "$target_name" != "aani_hide_follow_lists_apply" ]; then
   echo "Unexpected migration name recorded for $TARGET_VERSION: $target_name"
   exit 1
 fi
+echo "supabase_migrations.schema_migrations records all $recorded_count migration files (no gaps, no duplicates)."
 
-echo "===== STEP: assert the hide-follow-lists objects exist ====="
+# 9) النتيجة الفعلية في القاعدة: الاعتماديات والترحيل الفعلي موجودة وصحيحة.
+echo "===== STEP: assert dependencies and the hide-follow-lists objects exist ====="
 "${PSQL[@]}" <<'SQL'
 do $$
 begin
+  if to_regprocedure('public._aani_admin_require(text)') is null then
+    raise exception '_aani_admin_require(text) is missing after the ordered migrations';
+  end if;
+  if to_regprocedure('public._aani_admin_write_audit(text,text,uuid,text,text,text,text,boolean)') is null then
+    raise exception '_aani_admin_write_audit(...) is missing after the ordered migrations';
+  end if;
   if to_regclass('public.aani_follow_list_visibility') is null then
     raise exception 'aani_follow_list_visibility is missing after the ordered migrations';
   end if;
@@ -199,6 +256,6 @@ begin
   end if;
 end $$;
 SQL
-echo "===== OK: assert the hide-follow-lists objects exist ====="
+echo "===== OK: assert dependencies and the hide-follow-lists objects exist ====="
 
-echo "RESULT: PASS (migrations applied from an empty database in folder order)"
+echo "RESULT: PASS ($total_files migration files applied from an empty local Supabase database by supabase db push; schema_migrations has $recorded_count versions)"

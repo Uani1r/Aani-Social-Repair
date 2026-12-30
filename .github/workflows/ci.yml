@@ -1921,35 +1921,18 @@ jobs:
       - name: Assert follow list RPC privileges, search limits, RLS, counts, hide/unhide and audit
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_hide_follow_lists.test.sql
 
-  # ترتيب الترحيلات من قاعدة فارغة على PostgreSQL 17: لا بيئة مصغّرة ولا ترتيب
-  # مكتوب يدوياً، بل قاعدة فارغة + متطلبات Supabase المحلية + المخطط الأساسي، ثم
-  # المرور على مجلد migrations/ بترتيبه (الإصدار تصاعدياً كما يفعل Supabase CLI)
-  # مع تسجيل كل إصدار مفتاحاً أساسياً في supabase_migrations.schema_migrations.
-  # يثبت أن 20280208000000_aani_hide_follow_lists_apply.sql يأتي بعد اعتمادياته
-  # (RBAC ثم actions/audit ثم إدارة الصلاحيات ثم تفويض منح الهدايا) وأنه يُطبَّق
-  # بنجاح، وأن 20261230082052 ملف توافق تعليقات فقط بلا SQL تنفيذي.
-  # لا Supabase حقيقي ولا شبكة ولا إنتاج.
+  # ترتيب الترحيلات من قاعدة فارغة: لا قائمة انتقائية ولا ترتيب يدوي، بل مشروع
+  # Supabase محلي حقيقي (Docker + supabase start) بإعداد المشروع الفعلي
+  # config.toml ومجلد migrations كاملاً، ثم المخطط الأساسي للمشروع
+  # (fresh_schema_cloudflare_r2.sql)، ثم `supabase db push` يطبّق كل ملفات
+  # migrations/ بترتيب إصداراتها كما يفعل في الإنتاج ويسجّل سجل
+  # supabase_migrations.schema_migrations بنفسه. يثبت أن 20280208000000 يأتي بعد
+  # اعتمادياته وأن كل ملف عُولج بلا تكرار أو تجاوز، وأن 20261230082052 ملف توافق
+  # تعليقات فقط. لا Supabase سحابي ولا إنتاج ولا شبكة خارجية.
   migration-order-empty-db:
-    name: Migration order from an empty database (PostgreSQL 17)
+    name: Migration order from an empty database (Supabase CLI)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: aani_migration_order_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
-
-    env:
-      DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/aani_migration_order_test"
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -1962,8 +1945,24 @@ jobs:
             sudo apt-get install -y postgresql-client
           fi
 
-      - name: Apply the migrations from an empty database in folder order
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+          github-token: ${{ github.token }}
+
+      - name: Apply all migrations from an empty local Supabase database
         run: bash artifacts/aani-social/supabase/tests/run_migration_order_ci.sh
+
+      - name: Dump local Supabase logs on failure
+        if: failure()
+        run: |
+          set +e
+          docker ps -a
+          for name in $(docker ps -aq --filter name=supabase); do
+            echo "===== logs: $name ====="
+            docker logs "$name" 2>&1 | tail -n 60
+          done
 
   # منصة مكافأة الويب في جلسة المكافأة: الترحيل 20280112 يُطبَّق فعلياً على
   # PostgreSQL مؤقت، ثم يُعاد تطبيقه (idempotency)، ثم يُنفَّذ اختباره.
