@@ -7,6 +7,16 @@
 -- بأن النتيجة ثابتة داخل الاستعلام الواحد.
 begin;
 
+-- جدول الأصوات يُنشأ في الترحيل 20270110000000؛ إنشاؤه هنا إن غاب يجعل الدالة
+-- قابلة للإنشاء من قاعدة فارغة بلا تغيير شكل الجدول النهائي.
+create table if not exists public.sounds (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  source_video_url text,
+  creator_id uuid references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
 create or replace function public.random_trending_sounds(pool_size integer default 10)
 returns table (id uuid, title text, source_video_url text)
 language sql
