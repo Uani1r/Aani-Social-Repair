@@ -3,6 +3,7 @@ import { Play, Repeat, SendHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLocation } from 'wouter';
 
+import { useTranslation } from '@/i18n';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resolveMediaUrl } from '@/lib/mediaAccess';
 import { postShareUrl } from '@/lib/interactions';
@@ -55,6 +56,7 @@ export default function SharedPostPreview({
   variant?: 'message' | 'gallery' | 'preview';
   onPreview?: () => void;
 }) {
+  const { t } = useTranslation();
   const match = (content || '').match(/^\[post:(\S+)\]([\s\S]*)$/);
   const resolvedId = postId || match?.[1] || '';
   const caption = (match?.[2] || '').trim();
@@ -146,11 +148,11 @@ export default function SharedPostPreview({
     const url = postShareUrl(resolvedId);
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'منشور على آني', url });
+        await navigator.share({ title: t('messages.postOnAani'), url });
         return;
       }
       await navigator.clipboard.writeText(url);
-      toast.success('تم نسخ رابط المنشور');
+      toast.success(t('messages.postLinkCopied'));
     } catch {
       /* ألغى المستخدم المشاركة */
     }
@@ -168,7 +170,7 @@ export default function SharedPostPreview({
       <button
         type="button"
         className={`messages-shared-post-tile${loading ? ' is-loading' : ''}`}
-        aria-label={isGalleryVideo ? 'معاينة ريل مشترك' : hasMedia ? 'معاينة منشور مصور' : 'معاينة منشور نصي'}
+        aria-label={isGalleryVideo ? t('messages.sharedReelPreviewAria') : hasMedia ? t('messages.sharedPhotoPostPreviewAria') : t('messages.sharedTextPostPreviewAria')}
         onClick={onPreview}
       >
         {loading ? (
@@ -176,14 +178,14 @@ export default function SharedPostPreview({
         ) : hasMedia && isGalleryVideo ? (
           <video src={info?.media} muted playsInline preload="metadata" aria-hidden="true" />
         ) : hasMedia ? (
-          <img src={info?.media} alt="معاينة منشور مشترك" loading="lazy" />
+          <img src={info?.media} alt={t('messages.sharedPostPreviewAlt')} loading="lazy" />
         ) : (
-          <span className="messages-shared-post-tile-text">{info?.text || caption || 'منشور نصي على آني'}</span>
+          <span className="messages-shared-post-tile-text">{info?.text || caption || t('messages.textPostOnAani')}</span>
         )}
         {!loading && (
           <span className="messages-shared-post-tile-badge">
             {isGalleryVideo ? <Play size={13} fill="currentColor" /> : <Repeat size={13} />}
-            <span>{isGalleryVideo ? 'ريل' : hasMedia ? 'منشور' : 'نص'}</span>
+            <span>{isGalleryVideo ? t('messages.reelBadge') : hasMedia ? t('messages.postBadge') : t('messages.textBadge')}</span>
           </span>
         )}
       </button>
@@ -207,12 +209,12 @@ export default function SharedPostPreview({
               data-name-row="true"
             >
               <FitSingleLineName
-                text={info?.author ? displayName(info.author) : 'منشور على آني'}
+                text={info?.author ? displayName(info.author) : t('messages.postOnAani')}
                 className={`min-w-0 max-w-full${info?.author?.is_verified === true ? ' user-identity-name' : ''}`}
                 contentClassName="text-[14px] font-bold text-[#f5f5f5]"
                 keepBadgeInline={info?.author?.is_verified === true}
               >
-                {info?.author ? displayName(info.author) : 'منشور على آني'}
+                {info?.author ? displayName(info.author) : t('messages.postOnAani')}
               </FitSingleLineName>
               {info?.author?.is_verified === true ? (
                 <span className="user-identity-badge">
@@ -228,15 +230,15 @@ export default function SharedPostPreview({
             <SkeletonLine width="w-2/3" className="h-2.5 opacity-60" />
           </div>
         ) : !info ? (
-          <div className="messages-shared-post-preview-copy">هذا المنشور لم يعد متاحاً.</div>
+          <div className="messages-shared-post-preview-copy">{t('messages.postUnavailable')}</div>
         ) : (
           <>
             {info.mediaUrls.length > 0 && (
               <div className="messages-shared-post-preview-media">
                 {info.mediaUrls.map((url, index) => isGalleryVideo ? (
-                  <video key={`${url}-${index}`} src={url} controls playsInline preload="metadata" aria-label="فيديو من المشاركة" />
+                  <video key={`${url}-${index}`} src={url} controls playsInline preload="metadata" aria-label={t('messages.sharedVideoAria')} />
                 ) : (
-                  <img key={`${url}-${index}`} src={url} alt="صورة من المشاركة" />
+                  <img key={`${url}-${index}`} src={url} alt={t('messages.sharedImageAria')} />
                 ))}
               </div>
             )}
@@ -244,7 +246,7 @@ export default function SharedPostPreview({
               {info.text && <p>{info.text}</p>}
               {caption && <p>{caption}</p>}
               <PostMetadataChips tags={info.metadata} />
-              {!info.text && !caption && info.mediaUrls.length === 0 && <p>منشور نصي على آني</p>}
+              {!info.text && !caption && info.mediaUrls.length === 0 && <p>{t('messages.textPostOnAani')}</p>}
             </div>
           </>
         )}
@@ -307,14 +309,14 @@ export default function SharedPostPreview({
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-pink-600/25 to-violet-600/25 p-3">
               <p className="line-clamp-5 text-center text-[11px] leading-5 text-zinc-100">
-                {info?.text || 'منشور على آني'}
+                {info?.text || t('messages.postOnAani')}
               </p>
             </div>
           )}
 
           {/* شعار/أيقونة أعلى الزاوية */}
           <span className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-black/55 px-1.5 py-0.5 text-[9px] font-bold text-white backdrop-blur">
-            <Repeat size={10} /> آني
+            <Repeat size={10} /> {t('messages.aaniLabel')}
           </span>
 
           {/* زر التشغيل في منتصف الوسائط */}
@@ -338,7 +340,7 @@ export default function SharedPostPreview({
                 event.stopPropagation();
                 setMuted(current => !current);
               }}
-              aria-label={muted ? 'إلغاء الكتم' : 'كتم الصوت'}
+              aria-label={muted ? t('messages.unmuteSound') : t('messages.muteSound')}
               className="absolute bottom-1.5 left-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/75"
             >
               {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
@@ -369,7 +371,7 @@ export default function SharedPostPreview({
               )}
               <PostMetadataChips tags={info?.metadata || []} className="gap-1" />
               {!info && (
-                <p className="text-right text-[11px] text-zinc-400">هذا المنشور لم يعد متاحاً.</p>
+                <p className="text-right text-[11px] text-zinc-400">{t('messages.postUnavailable')}</p>
               )}
             </>
           )}
@@ -381,7 +383,7 @@ export default function SharedPostPreview({
       <button
         type="button"
         onClick={() => void shareLink()}
-        aria-label="مشاركة المنشور"
+        aria-label={t('messages.sharePostAria')}
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-zinc-700 text-zinc-300 transition hover:border-pink-500/60 hover:text-white"
       >
         <SendHorizontal size={14} className="rotate-180" />

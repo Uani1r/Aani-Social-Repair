@@ -1,3 +1,4 @@
+import { useTranslation } from '@/i18n';
 import { defaultSoundTitle, openSoundDetail, useExistingSound, type SoundTrimRange } from '@/lib/sounds';
 
 export type PostAudioBadgeProps = {
@@ -25,10 +26,11 @@ export default function PostAudioBadge({
   soundTrim,
   className = '',
 }: PostAudioBadgeProps) {
+  const { t } = useTranslation();
   const safeSoundId = (soundId || '').trim();
   const safeTitle = (title || '').trim();
   const safeCreator = (creatorName || '').trim() || null;
-  const label = safeTitle || (safeSoundId ? defaultSoundTitle(safeCreator) : (sourceVideoUrl ? 'الصوت الأصلي' : ''));
+  const label = safeTitle || (safeSoundId ? defaultSoundTitle(safeCreator) : (sourceVideoUrl ? t('posts.originalSound') : ''));
   if (!label && !safeSoundId) return null;
 
   const openDetail = () => {
@@ -59,7 +61,7 @@ export default function PostAudioBadge({
       dir="rtl"
       data-testid="post-audio-badge"
       data-audio-badge-layout="flow"
-      aria-label="شريط الصوت"
+      aria-label={t('posts.audioBadgeAria')}
       className={`flex h-5 min-h-5 max-w-full min-w-0 items-center justify-between gap-1.5 ${className}`}
     >
       {safeSoundId ? (
@@ -80,11 +82,11 @@ export default function PostAudioBadge({
         <button
           type="button"
           onClick={useSound}
-          aria-label={`استخدام الصوت ${label}`}
+          aria-label={t('posts.useSoundAria', { label })}
           data-testid="post-audio-use"
           className="inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#f1a17f] px-1.5 text-[10px] font-bold leading-none text-black transition hover:brightness-110"
         >
-          ♪ استخدام
+          {t('posts.useSound')}
         </button>
       ) : null}
     </div>

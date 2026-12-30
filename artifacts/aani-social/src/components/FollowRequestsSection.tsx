@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, UserPlus, X } from 'lucide-react';
 import ProfileAvatar from '@/components/ProfileAvatar';
 
+import { useTranslation } from '@/i18n';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { subscribeBlockChanged } from '@/lib/blockState';
 import { displayName, type Profile } from '@/lib/types';
@@ -77,6 +78,7 @@ export default function FollowRequestsSection({
   openInitially?: boolean;
   onOpenInitiallyHandled?: () => void;
 }) {
+  const { t } = useTranslation();
   const [requests, setRequests] = useState<FollowRequestEntry[]>([]);
   const [mockRequests, setMockRequests] = useState<FollowRequestEntry[]>([]);
   const [mockVisible, setMockVisible] = useState(false);
@@ -156,7 +158,7 @@ export default function FollowRequestsSection({
       if (!active) return;
       if (requestsError) {
         console.warn('[notifications] تعذر تحميل طلبات المتابعة:', requestsError);
-        setError('تعذر تحميل طلبات المتابعة. حاول مرة أخرى.');
+        setError(t('followRequests.loadFailed'));
         setRequests([]);
         setLoading(false);
         return;
@@ -241,7 +243,7 @@ export default function FollowRequestsSection({
         .eq('is_read', false);
       if (updateError) {
         console.warn('[notifications] تعذر تحديد طلبات المتابعة كمقروءة:', updateError);
-        setError('تعذر حفظ طلبات المتابعة كمقروءة.');
+        setError(t('followRequests.markReadFailed'));
         refreshUnreadCountRef.current?.();
       }
     })();
@@ -277,10 +279,10 @@ export default function FollowRequestsSection({
         || respondError.code === 'PGRST202'
         || /could not find the function|function .* does not exist/i.test(respondError.message || '');
       setError(missingFunction
-        ? 'تعذر الرد على طلب المتابعة: دالة القبول غير مثبّتة في قاعدة البيانات. طبّق ملف الترحيل 20270204000000.'
+        ? t('followRequests.acceptFunctionMissing')
         : accept
-          ? 'تعذر قبول طلب المتابعة. حاول مرة أخرى.'
-          : 'تعذر رفض طلب المتابعة. حاول مرة أخرى.');
+          ? t('followRequests.acceptFailed')
+          : t('followRequests.rejectFailed'));
       setBusyRequestId(null);
       return;
     }
@@ -317,13 +319,13 @@ export default function FollowRequestsSection({
           type="button"
           onClick={openRequests}
           className="flex w-full items-center justify-between rounded-[20px] border border-[#c98a66]/[0.2] bg-[#141414] px-4 py-4 text-right transition active:scale-[0.98] active:bg-[#1a1a1a]"
-          aria-label={`فتح طلبات المتابعة${totalUnreadCount ? `، ${totalUnreadCount} طلب جديد` : ''}`}
+          aria-label={totalUnreadCount ? t('followRequests.openAriaNewCount', { count: totalUnreadCount }) : t('followRequests.openAria')}
         >
           <span className="flex items-center gap-3">
             <span className="grid h-11 w-11 place-items-center rounded-full bg-[#222] text-[#c98a66]">
               <UserPlus size={22} strokeWidth={2} />
             </span>
-            <span className="text-[15px] font-bold text-[#f0f0f0]">طلبات المتابعة</span>
+            <span className="text-[15px] font-bold text-[#f0f0f0]">{t('followRequests.title')}</span>
           </span>
           {totalUnreadCount > 0 && (
             <span className="grid h-6 min-w-6 place-items-center rounded-full bg-[#c98a66] px-1.5 text-[13px] font-extrabold text-black">
@@ -347,17 +349,17 @@ export default function FollowRequestsSection({
             onClick={() => setOverlayOpen(false)}
             tabIndex={overlayOpen ? 0 : -1}
             className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[#f0f0f0]"
-            aria-label="العودة إلى الإشعارات"
+            aria-label={t('followRequests.backToNotificationsAria')}
           >
             <ChevronLeft size={24} />
           </button>
-          <h2 id="aani-follow-requests-title" className="text-[20px] font-bold">طلبات المتابعة</h2>
+          <h2 id="aani-follow-requests-title" className="text-[20px] font-bold">{t('followRequests.title')}</h2>
           <button
             type="button"
             onClick={() => setOverlayOpen(false)}
             tabIndex={overlayOpen ? 0 : -1}
             className="mr-auto grid h-9 w-9 place-items-center rounded-lg text-[#888]"
-            aria-label="إغلاق طلبات المتابعة"
+            aria-label={t('followRequests.closeAria')}
           >
             <X size={22} />
           </button>
@@ -401,13 +403,13 @@ export default function FollowRequestsSection({
                     disabled={!overlayOpen || Boolean(busyRequestId)}
                     onClick={() => void respondToRequest(request.requester_id, true)}
                     className="rounded-[10px] bg-[#c98a66] px-4 py-2 text-[14px] font-bold text-black transition active:opacity-70 disabled:opacity-50"
-                  >قبول</button>
+                  >{t('followRequests.accept')}</button>
                   <button
                     type="button"
                     disabled={!overlayOpen || Boolean(busyRequestId)}
                     onClick={() => void respondToRequest(request.requester_id, false)}
                     className="rounded-[10px] bg-[#222] px-4 py-2 text-[14px] font-bold text-[#f0f0f0] transition active:opacity-70 disabled:opacity-50"
-                  >رفض</button>
+                  >{t('followRequests.reject')}</button>
                 </span>
               </article>
             );

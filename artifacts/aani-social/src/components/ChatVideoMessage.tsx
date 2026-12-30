@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 
+import { useTranslation } from '@/i18n';
 import { SignedImage } from '@/components/SignedMedia';
 import EmojiText from '@/components/TwemojiText';
 import type { ChatVideoPayload } from '@/lib/chatVideo';
@@ -39,6 +40,7 @@ export default function ChatVideoMessage({
   isMine: boolean;
   createdAt: string;
 }) {
+  const { t } = useTranslation();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const releaseClaimRef = useRef<(() => void) | null>(null);
   const [started, setStarted] = useState(false);
@@ -200,11 +202,11 @@ export default function ChatVideoMessage({
           <button
             type="button"
             className="messages-chat-video-cover"
-            aria-label="تشغيل الفيديو"
+            aria-label={t('messages.playVideoAria')}
             onClick={onPressPlay}
             disabled={!src}
           >
-            {poster ? <SignedImage src={payload.posterUrl} alt="معاينة الفيديو" loading="lazy" /> : <span className="messages-chat-video-placeholder" />}
+            {poster ? <SignedImage src={payload.posterUrl} alt={t('messages.videoPreview')} loading="lazy" /> : <span className="messages-chat-video-placeholder" />}
             <span className="messages-chat-video-play"><Play size={22} fill="currentColor" /></span>
             <span className="messages-chat-video-duration" dir="ltr">{formatChatVideoTime(payload.durationMs)}</span>
           </button>
@@ -215,7 +217,7 @@ export default function ChatVideoMessage({
         <button
           type="button"
           className="messages-chat-video-button"
-          aria-label={playing ? 'إيقاف مؤقت' : failed ? 'إعادة المحاولة' : 'تشغيل'}
+          aria-label={playing ? t('messages.pause') : failed ? t('messages.retry') : t('messages.play')}
           onClick={onPressPlay}
         >
           {loading ? <span className="messages-voice-spinner" aria-hidden="true" />
@@ -231,23 +233,23 @@ export default function ChatVideoMessage({
           value={Math.min(currentMs, totalMs)}
           onChange={event => seek(event.target.value)}
           disabled={!started || !totalMs || failed}
-          aria-label="موضع الفيديو"
+          aria-label={t('messages.videoPosition')}
         />
         <time className="messages-chat-video-time" dir="ltr">
           {formatChatVideoTime(currentMs)} / {formatChatVideoTime(totalMs)}
         </time>
-        <button type="button" className="messages-chat-video-button" aria-label={muted ? 'إلغاء الكتم' : 'كتم الصوت'} onClick={toggleMute}>
+        <button type="button" className="messages-chat-video-button" aria-label={muted ? t('messages.unmuteSound') : t('messages.muteSound')} onClick={toggleMute}>
           {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
         </button>
         {isChatVideoFullscreenSupported(videoRef.current) && (
-          <button type="button" className="messages-chat-video-button" aria-label="ملء الشاشة" onClick={requestFullscreen}>
+          <button type="button" className="messages-chat-video-button" aria-label={t('messages.fullscreen')} onClick={requestFullscreen}>
             <Maximize2 size={16} />
           </button>
         )}
       </div>
 
       {failed && (
-        <span className="messages-chat-video-failed" role="alert">تعذر تشغيل الفيديو. اضغط إعادة المحاولة.</span>
+        <span className="messages-chat-video-failed" role="alert">{t('messages.videoPlayFailed')}</span>
       )}
       {payload.caption && (
         <div className={`messages-image-caption messages-bubble ${isMine ? 'is-mine' : 'is-theirs'}`}>

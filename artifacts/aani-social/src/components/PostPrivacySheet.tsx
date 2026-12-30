@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import CustomAllowedCommentersModal from '@/components/CustomAllowedCommentersModal';
+import { useTranslation } from '@/i18n';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import type { CommentPrivacy, Post } from '@/lib/types';
@@ -43,6 +44,7 @@ function PrivacySwitch({ checked, disabled, onChange, title }: PrivacySwitchProp
 }
 
 export default function PostPrivacySheet({ open, post, currentUserId, onClose, onSaved }: PostPrivacySheetProps) {
+  const { t } = useTranslation();
   const [hideLikes, setHideLikes] = useState(post.hide_likes ?? false);
   const [hideComments, setHideComments] = useState(post.hide_comments ?? false);
   const [commentPrivacy, setCommentPrivacy] = useState<CommentPrivacy>(post.comment_privacy ?? 'public');
@@ -81,7 +83,7 @@ export default function PostPrivacySheet({ open, post, currentUserId, onClose, o
   const save = async () => {
     if (saving) return;
     if (!supabaseConfigured) {
-      toast.error('قاعدة البيانات غير مهيأة.');
+      toast.error(t('errors.supabaseNotConfigured'));
       return;
     }
 
@@ -107,12 +109,12 @@ export default function PostPrivacySheet({ open, post, currentUserId, onClose, o
       .eq('user_id', currentUserId);
 
     if (error) {
-      toast.error('تعذر حفظ الخصوصية. تأكد من تطبيق ترحيل خصوصية المنشورات في Supabase.');
+      toast.error(t('privacy.saveFailed'));
       setSaving(false);
       return;
     }
 
-    toast.success('تم حفظ إعدادات الخصوصية');
+    toast.success(t('privacy.saved'));
     setSaving(false);
     onSaved();
     onClose();
@@ -140,8 +142,8 @@ export default function PostPrivacySheet({ open, post, currentUserId, onClose, o
             {...dismissHandlers}
           >
             <header className="flex items-center justify-between border-b border-white/10 pb-4">
-              <DialogPrimitive.Title className="text-base font-bold">تعديل الخصوصية</DialogPrimitive.Title>
-              <button type="button" onClick={onClose} aria-label="إغلاق تعديل الخصوصية" className="rounded-full bg-white/[0.07] p-2 text-white/65 transition hover:bg-white/10 hover:text-white">
+              <DialogPrimitive.Title className="text-base font-bold">{t('privacy.editTitle')}</DialogPrimitive.Title>
+              <button type="button" onClick={onClose} aria-label={t('privacy.closeEditAria')} className="rounded-full bg-white/[0.07] p-2 text-white/65 transition hover:bg-white/10 hover:text-white">
                 <X size={18} />
               </button>
             </header>
@@ -151,22 +153,22 @@ export default function PostPrivacySheet({ open, post, currentUserId, onClose, o
                 checked={hideLikes}
                 disabled={saving}
                 onChange={setHideLikes}
-                title="إخفاء الإعجابات"
+                title={t('privacy.hideLikes')}
               />
               <PrivacySwitch
                 checked={hideComments}
                 disabled={saving}
                 onChange={setHideComments}
-                title="إخفاء التعليقات"
+                title={t('privacy.hideComments')}
               />
 
               <section className="rounded-2xl border border-white/[0.07] bg-white/[0.035] p-4">
-                <h3 className="mb-3 text-[13px] font-semibold">من يمكنه التعليق؟</h3>
-                <div role="radiogroup" aria-label="من يمكنه التعليق؟" className="space-y-2">
+                <h3 className="mb-3 text-[13px] font-semibold">{t('privacy.whoCanComment')}</h3>
+                <div role="radiogroup" aria-label={t('privacy.whoCanComment')} className="space-y-2">
                   {([
-                    { value: 'public', title: 'الجميع' },
-                    { value: 'followers', title: 'المتابعون' },
-                    { value: 'custom', title: 'أشخاص محددون' },
+                    { value: 'public', title: t('privacy.everyone') },
+                    { value: 'followers', title: t('privacy.followers') },
+                    { value: 'custom', title: t('privacy.selectedPeople') },
                   ] as const).map(option => {
                     const selected = commentPrivacy === option.value;
                     return (
@@ -193,10 +195,10 @@ export default function PostPrivacySheet({ open, post, currentUserId, onClose, o
             <footer className="border-t border-white/10 pt-4">
               <div className="flex gap-2">
                 <button type="button" onClick={onClose} disabled={saving} className="flex-1 rounded-2xl border border-white/10 px-4 py-3 text-xs font-semibold text-white/70 transition hover:bg-white/[0.06] disabled:opacity-50">
-                  إلغاء
+                  {t('common.cancel')}
                 </button>
                 <button type="button" onClick={() => void save()} disabled={saving} className="flex-1 rounded-2xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-4 py-3 text-xs font-bold text-white shadow-lg shadow-violet-950/30 transition hover:brightness-110 disabled:opacity-50">
-                  {saving ? 'جارٍ الحفظ…' : 'حفظ الإعدادات'}
+                  {saving ? t('privacy.saving') : t('privacy.saveSettings')}
                 </button>
               </div>
             </footer>

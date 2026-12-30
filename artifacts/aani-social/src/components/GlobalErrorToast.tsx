@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { TriangleAlert, X } from 'lucide-react';
 
+import { useTranslation } from '@/i18n';
 import { dismissAppError, getAppErrorNotices, subscribeAppErrors } from '@/lib/appErrors';
 import { openPublishErrorPanel } from '@/lib/publishDiagnostics';
 
@@ -10,6 +11,7 @@ function isPublishNotice(operation: string): boolean {
 }
 
 export default function GlobalErrorToast() {
+  const { t } = useTranslation();
   const [notices, setNotices] = useState(getAppErrorNotices);
 
   useEffect(() => subscribeAppErrors(setNotices), []);
@@ -53,18 +55,18 @@ export default function GlobalErrorToast() {
                   onClick={openPublishErrorPanel}
                   className="mt-2 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-bold text-zinc-200 transition hover:bg-white/10 hover:text-white"
                 >
-                  عرض التفاصيل التقنية ونسخها
+                  {t('errors.showTechnicalDetails')}
                 </button>
               ) : import.meta.env.DEV && notice.diagnostic ? (
                 <div className="mt-2 rounded-xl border border-white/[0.07] bg-black/30 px-2.5 py-2">
-                  <p className="mb-1 text-[10px] font-semibold text-amber-300">التشخيص التقني</p>
+                  <p className="mb-1 text-[10px] font-semibold text-amber-300">{t('errors.technicalDiagnostics')}</p>
                   <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-4 text-zinc-400">{notice.diagnostic}</pre>
                 </div>
               ) : null}
             </div>
             <button
               type="button"
-              aria-label="إغلاق التنبيه"
+              aria-label={t('errors.dismissAlertAria')}
               onClick={() => dismissAppError(notice.id)}
               className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-zinc-400 transition hover:bg-white/10 hover:text-white"
             >

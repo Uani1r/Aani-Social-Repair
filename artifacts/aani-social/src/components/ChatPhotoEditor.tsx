@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Check, Crop, Pencil, X } from 'lucide-react';
 
+import { useTranslation } from '@/i18n';
 import StoryCropOverlay from '@/components/StoryCropOverlay';
 import { StoryDrawingOverlay } from '@/components/StoryEditorTools';
 import { drawStoryStroke, getStoryDrawPoint, type StoryDrawStroke, type StoryDrawTool } from '@/lib/appShared';
@@ -18,6 +19,7 @@ export default function ChatPhotoEditor({
   onCancel: () => void;
   onSave: (file: File) => void;
 }) {
+  const { t } = useTranslation();
   const previewUrl = useMemo(() => URL.createObjectURL(file), [file]);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const drawingCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -138,7 +140,7 @@ export default function ChatPhotoEditor({
       onSave(edited);
     } catch (error) {
       console.error('[messages] تعذر تجهيز الصورة المعدلة:', error);
-      window.alert(error instanceof Error ? error.message : 'تعذر حفظ الصورة المعدلة.');
+      window.alert(error instanceof Error ? error.message : t('messages.editedImageSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -183,7 +185,7 @@ export default function ChatPhotoEditor({
   };
 
   return (
-    <div className="chat-photo-editor" role="dialog" aria-modal="true" aria-label="تعديل الصورة" dir="rtl">
+    <div className="chat-photo-editor" role="dialog" aria-modal="true" aria-label={t('messages.photoEditorTitle')} dir="rtl">
       <div ref={stageRef} className="chat-photo-editor-stage">
         <img
           src={previewUrl}
@@ -195,7 +197,7 @@ export default function ChatPhotoEditor({
         />
         <canvas
           ref={drawingCanvasRef}
-          aria-label="ارسم على الصورة"
+          aria-label={t('messages.drawOnImageAria')}
           className={`chat-photo-editor-drawing${drawingOpen ? ' is-active' : ''}`}
           onPointerDown={beginDrawing}
           onPointerMove={continueDrawing}
@@ -206,22 +208,22 @@ export default function ChatPhotoEditor({
       </div>
 
       <header className="chat-photo-editor-header">
-        <button type="button" aria-label="إلغاء التعديل" onClick={onCancel}><X size={22} /></button>
-        <span>تعديل الصورة</span>
-        <button type="button" aria-label="حفظ التعديلات" disabled={saving} onClick={() => void saveEditedImage()}>
+        <button type="button" aria-label={t('messages.cancelEditingAria')} onClick={onCancel}><X size={22} /></button>
+        <span>{t('messages.photoEditorTitle')}</span>
+        <button type="button" aria-label={t('messages.saveEditsAria')} disabled={saving} onClick={() => void saveEditedImage()}>
           {saving ? <span className="chat-photo-editor-spinner" /> : <Check size={22} />}
         </button>
       </header>
 
       {!drawingOpen && !cropOpen && (
-        <div className="chat-photo-editor-tools" aria-label="أدوات تعديل الصورة">
+        <div className="chat-photo-editor-tools" aria-label={t('messages.editorToolsAria')}>
           <button type="button" aria-pressed={drawingOpen} onClick={() => setDrawingOpen(true)}>
             <Pencil size={21} />
-            <span>رسم</span>
+            <span>{t('messages.draw')}</span>
           </button>
           <button type="button" onClick={() => setCropOpen(true)}>
             <Crop size={21} />
-            <span>قص</span>
+            <span>{t('messages.crop')}</span>
           </button>
         </div>
       )}
