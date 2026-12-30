@@ -3,9 +3,10 @@ begin;
 
 create table if not exists public.story_views (
   story_id uuid not null references public.stories(id) on delete cascade,
-  user_id uuid not null references public.profiles(id) on delete cascade,
-  viewed_at timestamptz not null default now(),
-  primary key (story_id, user_id)
+  viewer_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  viewed_at timestamptz generated always as (created_at) stored,
+  primary key (story_id, viewer_id)
 );
 
 create index if not exists aani_story_views_story_viewed_idx
@@ -22,7 +23,7 @@ create policy aani_story_views_select_story_owner on public.story_views
       select 1 from public.stories as story
       where story.id = story_views.story_id
         and story.user_id = (select auth.uid())
-        and not public.aani_is_user_blocked(story.user_id, story_views.user_id)
+        and not public.aani_is_user_blocked(story.user_id, story_views.viewer_id)
     )
   );
 
@@ -33,14 +34,14 @@ create policy aani_story_views_owner_guard on public.story_views
       select 1 from public.stories as story
       where story.id = story_views.story_id
         and story.user_id = (select auth.uid())
-        and not public.aani_is_user_blocked(story.user_id, story_views.user_id)
+        and not public.aani_is_user_blocked(story.user_id, story_views.viewer_id)
     )
   );
 
 drop policy if exists aani_story_views_insert_viewer on public.story_views;
 create policy aani_story_views_insert_viewer on public.story_views
   for insert to authenticated with check (
-    user_id = (select auth.uid())
+    viewer_id = (select auth.uid())
     and exists (
       select 1 from public.stories as story
       where story.id = story_views.story_id
@@ -52,7 +53,7 @@ create policy aani_story_views_insert_viewer on public.story_views
 drop policy if exists aani_story_views_insert_guard on public.story_views;
 create policy aani_story_views_insert_guard on public.story_views
   as restrictive for insert to authenticated with check (
-    user_id = (select auth.uid())
+    viewer_id = (select auth.uid())
     and exists (
       select 1 from public.stories as story
       where story.id = story_views.story_id
@@ -86,9 +87,9 @@ begin
     raise exception 'Story is not available to this viewer' using errcode = '42501';
   end if;
 
-  insert into public.story_views (story_id, user_id)
+  insert into public.story_views (story_id, viewer_id)
   values (p_story_id, viewer_id)
-  on conflict (story_id, user_id) do nothing;
+  on conflict (story_id, viewer_id) do nothing;
 end;
 $$;
 
