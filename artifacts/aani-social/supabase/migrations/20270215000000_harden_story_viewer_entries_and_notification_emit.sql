@@ -86,6 +86,8 @@ end $$;
 -- 2.1 القراءة عبر الـview تمر بصلاحيات المستدعي ⇒ تسري سياسة RLS على story_views
 alter view public.story_viewer_entries set (security_invoker = true);
 
+do $$
+begin
 if to_regprocedure(
   'public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb)'
 ) is not null then
@@ -98,6 +100,7 @@ if to_regprocedure(
   grant execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) to service_role;
 
 end if;
+end $$;
 
 -- ----------------------------------------------------------------------------
 -- 3) اختبارات تحقق داخلية: تفشل الترحيل (وتلغيه) إن لم يتحقق أي شرط.
