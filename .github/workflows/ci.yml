@@ -1923,8 +1923,8 @@ jobs:
 
   # ترتيب الترحيلات من قاعدة فارغة: لا قائمة انتقائية ولا ترتيب يدوي، بل مشروع
   # Supabase محلي حقيقي (Docker + supabase start) بإعداد المشروع الفعلي
-  # config.toml ومجلد migrations كاملاً، ثم المخطط الأساسي للمشروع
-  # (fresh_schema_cloudflare_r2.sql)، ثم `supabase db push` يطبّق كل ملفات
+  # config.toml ومجلد migrations كاملاً، ثم المخطط الأساسي السابق لأول ترحيل
+  # (harness/pre_migrations_base_schema.sql)، ثم `supabase db push` يطبّق كل ملفات
   # migrations/ بترتيب إصداراتها كما يفعل في الإنتاج ويسجّل سجل
   # supabase_migrations.schema_migrations بنفسه. يثبت أن 20280208000000 يأتي بعد
   # اعتمادياته وأن كل ملف عُولج بلا تكرار أو تجاوز، وأن 20261230082052 ملف توافق

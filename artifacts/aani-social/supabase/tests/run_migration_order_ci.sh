@@ -14,9 +14,12 @@
 #      يبدأ Supabase المحلي بمجلد migrations فارغ مؤقتاً لأن supabase start يطبّق
 #      ملفات migrations تلقائياً قبل أن يتاح إنشاء المخطط الأساسي؛ ثم يوضع مجلد
 #      المستودع كاملاً قبل تطبيق الترحيلات بـ supabase db push فيُطبَّق كل ملف منه.
-#   5. supabase start ثم تطبيق المخطط الأساسي للمشروع
-#      fresh_schema_cloudflare_r2.sql (profiles/follows/posts التي تفترضها أول
-#      ترحيل) عبر psql على القاعدة المحلية الفارغة.
+#   5. supabase start ثم تطبيق المخطط الأساسي السابق لأول ترحيل
+#      (harness/pre_migrations_base_schema.sql: نسخة schema.sql عند أول إيداع في
+#      المستودع 4f592ed قبل بدء سلسلة migrations؛ أول ترحيل 20261025000000 يفترض
+#      وجود profiles/posts/follows التي ينشئها) عبر psql على القاعدة المحلية.
+#      ملاحظة: fresh_schema_cloudflare_r2.sql هو الحالة النهائية، فلا يصلح أساساً
+#      لإعادة تشغيل السلسلة التاريخية (تعريفات دوال فيه تغيّر نوع إرجاعها لاحقاً).
 #   6. supabase db push — محرك الترحيلات الفعلي في Supabase CLI: ينشئ
 #      supabase_migrations.schema_migrations بنفسه ويطبّق كل الملفات غير المسجلة
 #      بترتيب إصداراتها (14 رقماً) حتى نهاية المجلد، ويسجّل كل إصدار.
@@ -181,17 +184,17 @@ cp -R "$MIGRATIONS_DIR" "$PROJECT_DIR/supabase/migrations"
 DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 PSQL=(psql "$DB_URL" -v ON_ERROR_STOP=1 -q)
 
-# 6) القاعدة المحلية جديدة وفارغة من مخطط التطبيق، ثم المخطط الأساسي للمشروع
-#    (fresh_schema_cloudflare_r2.sql هو مخطط المشروع الجديد الموثّق في
-#    docs/R2_MIGRATION_AR.md، وأول ترحيل يفترض profiles/posts/follows منه).
+# 6) القاعدة المحلية جديدة وفارغة من مخطط التطبيق، ثم المخطط الأساسي السابق
+#    لأول ترحيل (نسخة schema.sql عند أول إيداع 4f592ed قبل بدء سلسلة migrations).
 empty_check="$("${PSQL[@]}" -At -c "select to_regclass('public.profiles') is null")"
 if [ "$empty_check" != "t" ]; then
   echo "The local Supabase database is not empty: public.profiles already exists"
   exit 1
 fi
-echo "===== STEP: base application schema (fresh_schema_cloudflare_r2.sql) ====="
-"${PSQL[@]}" -f "$SUPABASE_DIR/fresh_schema_cloudflare_r2.sql"
-echo "===== OK: base application schema ====="
+BASE_SCHEMA="$SCRIPT_DIR/harness/pre_migrations_base_schema.sql"
+echo "===== STEP: base schema before the first migration ($BASE_SCHEMA) ====="
+"${PSQL[@]}" -f "$BASE_SCHEMA"
+echo "===== OK: base schema before the first migration ====="
 
 # 7) Supabase CLI يطبّق كل migrations/ بنفسه (ينشئ سجل schema_migrations ويديره).
 echo "===== STEP: supabase db push --yes (all migrations, CLI order) ====="
