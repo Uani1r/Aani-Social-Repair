@@ -15,44 +15,44 @@
 
 begin;
 
-select set_config('test.owner', 'o0000000-0000-4000-8000-0000000000o1', true);
-select set_config('test.viewer', 'v0000000-0000-4000-8000-0000000000v1', true);
-select set_config('test.other', 'x0000000-0000-4000-8000-0000000000x1', true);
-select set_config('test.blocked', 'l0000000-0000-4000-8000-0000000000l1', true);
+select set_config('test.owner', 'a1000000-0000-4000-8000-0000000000a1', true);
+select set_config('test.viewer', 'b2000000-0000-4000-8000-0000000000b2', true);
+select set_config('test.other', 'c3000000-0000-4000-8000-0000000000c3', true);
+select set_config('test.blocked', 'd4000000-0000-4000-8000-0000000000d4', true);
 
 insert into auth.users (id, email) values
-  ('o0000000-0000-4000-8000-0000000000o1', 'sv_owner@test.local'),
-  ('v0000000-0000-4000-8000-0000000000v1', 'sv_viewer@test.local'),
-  ('x0000000-0000-4000-8000-0000000000x1', 'sv_other@test.local'),
-  ('l0000000-0000-4000-8000-0000000000l1', 'sv_blocked@test.local');
+  ('a1000000-0000-4000-8000-0000000000a1', 'sv_owner@test.local'),
+  ('b2000000-0000-4000-8000-0000000000b2', 'sv_viewer@test.local'),
+  ('c3000000-0000-4000-8000-0000000000c3', 'sv_other@test.local'),
+  ('d4000000-0000-4000-8000-0000000000d4', 'sv_blocked@test.local');
 
 insert into public.profiles (id, username, is_private) values
-  ('o0000000-0000-4000-8000-0000000000o1', 'sv_owner', false),
-  ('v0000000-0000-4000-8000-0000000000v1', 'sv_viewer', false),
-  ('x0000000-0000-4000-8000-0000000000x1', 'sv_other', false),
-  ('l0000000-0000-4000-8000-0000000000l1', 'sv_blocked', false);
+  ('a1000000-0000-4000-8000-0000000000a1', 'sv_owner', false),
+  ('b2000000-0000-4000-8000-0000000000b2', 'sv_viewer', false),
+  ('c3000000-0000-4000-8000-0000000000c3', 'sv_other', false),
+  ('d4000000-0000-4000-8000-0000000000d4', 'sv_blocked', false);
 
 -- قصة عامة نشطة لصاحبها O.
 insert into public.stories (
   id, user_id, media_url, media_type, is_close_friends, created_at, expires_at
 ) values (
   '51000000-0000-4000-8000-000000000001',
-  'o0000000-0000-4000-8000-0000000000o1',
+  'a1000000-0000-4000-8000-0000000000a1',
   '/media/story-owner.jpg', 'photo', false,
   now() - interval '1 minute', now() + interval '23 hours'
 );
 
 -- O حظر L (المشاهد المحظور)، مع ملء العمودين كما في الإنتاج المتوافق.
 insert into public.user_blocks (blocker_id, blocked_id, blocked_user_id) values (
-  'o0000000-0000-4000-8000-0000000000o1',
-  'l0000000-0000-4000-8000-0000000000l1',
-  'l0000000-0000-4000-8000-0000000000l1'
+  'a1000000-0000-4000-8000-0000000000a1',
+  'd4000000-0000-4000-8000-0000000000d4',
+  'd4000000-0000-4000-8000-0000000000d4'
 );
 
 -- مشاهدتان محفوظتان: V مشاهد عادي، وL مشاهد محظور.
 insert into public.story_views (story_id, viewer_id) values
-  ('51000000-0000-4000-8000-000000000001', 'v0000000-0000-4000-8000-0000000000v1'),
-  ('51000000-0000-4000-8000-000000000001', 'l0000000-0000-4000-8000-0000000000l1');
+  ('51000000-0000-4000-8000-000000000001', 'b2000000-0000-4000-8000-0000000000b2'),
+  ('51000000-0000-4000-8000-000000000001', 'd4000000-0000-4000-8000-0000000000d4');
 
 -- ---------------------------------------------------------------------
 -- 0) الـview يعمل بصلاحيات المستدعي (security_invoker=true)
@@ -89,12 +89,12 @@ begin
 
   select viewer_id into v_viewer from public.story_views
   where story_id = '51000000-0000-4000-8000-000000000001';
-  if v_viewer <> 'v0000000-0000-4000-8000-0000000000v1' then
+  if v_viewer <> 'b2000000-0000-4000-8000-0000000000b2' then
     raise exception 'ASSERT 1: the owner must see viewer V, got %', v_viewer;
   end if;
 
   select count(*) into v_blocked_count from public.story_views
-  where viewer_id = 'l0000000-0000-4000-8000-0000000000l1';
+  where viewer_id = 'd4000000-0000-4000-8000-0000000000d4';
   if v_blocked_count <> 0 then
     raise exception 'ASSERT 4: a blocked viewer must not appear to the story owner';
   end if;
@@ -127,7 +127,7 @@ begin
   begin
     insert into public.story_views (story_id, viewer_id) values (
       '51000000-0000-4000-8000-000000000001',
-      'x0000000-0000-4000-8000-0000000000x1'
+      'c3000000-0000-4000-8000-0000000000c3'
     );
     raise exception 'ASSERT 3: inserting a view as another user must fail';
   exception
@@ -143,7 +143,7 @@ declare
   v_forged integer;
 begin
   select count(*) into v_forged from public.story_views
-  where viewer_id = 'x0000000-0000-4000-8000-0000000000x1';
+  where viewer_id = 'c3000000-0000-4000-8000-0000000000c3';
   if v_forged <> 0 then
     raise exception 'ASSERT 6: a failed unauthorized insert left % rows', v_forged;
   end if;
@@ -165,7 +165,7 @@ declare
 begin
   select viewer_id into v_viewer from public.story_views
   where story_id = '51000000-0000-4000-8000-000000000001'
-    and viewer_id = 'v0000000-0000-4000-8000-0000000000v1';
+    and viewer_id = 'b2000000-0000-4000-8000-0000000000b2';
   if v_viewer is null then
     raise exception 'ASSERT 5: aani_record_story_view must record auth.uid() as viewer_id';
   end if;
@@ -208,7 +208,7 @@ declare
 begin
   select count(*) into v_l from public.story_views
   where story_id = '51000000-0000-4000-8000-000000000001'
-    and viewer_id = 'l0000000-0000-4000-8000-0000000000l1';
+    and viewer_id = 'd4000000-0000-4000-8000-0000000000d4';
   if v_l <> 1 then
     raise exception 'ASSERT 6: the failed blocked-viewer call changed rows (got %)', v_l;
   end if;
@@ -245,7 +245,7 @@ begin
   end if;
 
   select viewer_id into v_viewer from public.story_viewer_entries;
-  if v_viewer <> 'v0000000-0000-4000-8000-0000000000v1' then
+  if v_viewer <> 'b2000000-0000-4000-8000-0000000000b2' then
     raise exception 'ASSERT 7: story_viewer_entries must respect the block filter (got %)', v_viewer;
   end if;
 end
