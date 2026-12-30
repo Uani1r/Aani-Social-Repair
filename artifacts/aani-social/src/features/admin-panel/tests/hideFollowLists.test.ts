@@ -136,7 +136,12 @@ test('FollowListView يتحقق من الإخفاء قبل التحميل ويم
 
 // ——— بيئة jsdom للاختبارات السلوكية ———
 
-const dom = new JSDOM('<!DOCTYPE html><html><body><div id="root"></div></body></html>', { url: 'http://localhost' });
+// pretendToBeVisual: document.visibilityState = 'visible' وrequestAnimationFrame
+// متاحان كما في المتصفح الحقيقي (بدونهما يبقى jsdom على 'prerender').
+const dom = new JSDOM('<!DOCTYPE html><html><body><div id="root"></div></body></html>', {
+  url: 'http://localhost',
+  pretendToBeVisual: true,
+});
 globalThis.window = dom.window as any;
 globalThis.document = dom.window.document as any;
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, writable: true, configurable: true });
@@ -218,16 +223,38 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function mount(element: any) {
-  const container = document.getElementById('root')!;
-  container.innerHTML = '';
+// كل الجذور الحية لهذا الملف: يُنظَّف ما بقي منها قبل كل تركيب جديد حتى لا
+// يتسرب مكوّن من اختبار فاشل إلى الاختبار التالي.
+const liveRoots: Array<{ unmount: () => void }> = [];
+
+function unmountEveryRoot() {
+  while (liveRoots.length > 0) {
+    const root = liveRoots.pop();
+    try {
+      act(() => { root?.unmount(); });
+    } catch {
+      /* جذر أُزيل بالفعل */
+    }
+  }
   document.body.querySelectorAll('[role="dialog"]').forEach(node => node.remove());
+  const container = document.getElementById('root');
+  if (container) container.innerHTML = '';
+}
+
+function mount(element: any) {
+  unmountEveryRoot();
+  const container = document.getElementById('root')!;
   const root = createRoot(container);
+  liveRoots.push(root);
   act(() => { root.render(element); });
   return {
     container,
     root,
-    unmount: () => act(() => { root.unmount(); }),
+    unmount: () => {
+      const index = liveRoots.indexOf(root);
+      if (index >= 0) liveRoots.splice(index, 1);
+      act(() => { root.unmount(); });
+    },
   };
 }
 
