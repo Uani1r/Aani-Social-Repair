@@ -18,13 +18,13 @@
 ## 2. أرقام الجرد الحالية
 
 - ملفات المصدر المفحوصة (AST): 546
-- الملفات التي تستورد i18n: 25
-- مفاتيح i18n مستخدمة فعلياً في الكود: 508 (موضع استدعاء: 574)
-- إجمالي المفاتيح في ar.json: 685 / ckb.json: 685 / en.json: 685
-- مفاتيح غير مستخدمة في الكود: 177
+- الملفات التي تستورد i18n: 46
+- مفاتيح i18n مستخدمة فعلياً في الكود: 533 (موضع استدعاء: 602)
+- إجمالي المفاتيح في ar.json: 709 / ckb.json: 709 / en.json: 709
+- مفاتيح غير مستخدمة في الكود: 176
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 5001 (عربية: 4994، إنجليزية: 2، أخرى بلا حروف عربية/لاتينية: 5)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4973 (عربية: 4966، إنجليزية: 2، أخرى بلا حروف عربية/لاتينية: 5)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
@@ -42,28 +42,49 @@
 | الملف | مفاتيح مستخدمة | نصوص واجهة مترجمة | نصوص واجهة متبقية |
 |---|---|---|---|
 | [App.tsx](../src/App.tsx) | 6 | نعم | 0 |
+| [components/AaniBrandLogo.tsx](../src/components/AaniBrandLogo.tsx) | 1 | نعم | 0 |
+| [components/AaniWordmark.tsx](../src/components/AaniWordmark.tsx) | 1 | نعم | 0 |
+| [components/AdPrivacyOptionsButton.tsx](../src/components/AdPrivacyOptionsButton.tsx) | 1 | نعم | 0 |
+| [components/ads/AdFailureNote.tsx](../src/components/ads/AdFailureNote.tsx) | 1 | نعم | 0 |
 | [components/auth/ProfileFormFields.tsx](../src/components/auth/ProfileFormFields.tsx) | 18 | نعم | 0 |
+| [components/ChatStickerMessage.tsx](../src/components/ChatStickerMessage.tsx) | 1 | نعم | 0 |
 | [components/CommentItem.tsx](../src/components/CommentItem.tsx) | 54 | نعم | 0 |
+| [components/comments/CommentMediaPreview.tsx](../src/components/comments/CommentMediaPreview.tsx) | 2 | نعم | 0 |
+| [components/comments/CommentMentionSuggestions.tsx](../src/components/comments/CommentMentionSuggestions.tsx) | 1 | نعم | 0 |
 | [components/CommentsDrawer.tsx](../src/components/CommentsDrawer.tsx) | 57 | نعم | 0 |
+| [components/DefaultAvatar.tsx](../src/components/DefaultAvatar.tsx) | 1 | نعم | 0 |
+| [components/EarnFreeAdButton.tsx](../src/components/EarnFreeAdButton.tsx) | 1 | نعم | 0 |
+| [components/EmptyState.tsx](../src/components/EmptyState.tsx) | 2 | نعم | 0 |
 | [components/error-boundary.tsx](../src/components/error-boundary.tsx) | 5 | نعم | 0 |
+| [components/ExpandablePostText.tsx](../src/components/ExpandablePostText.tsx) | 2 | نعم | 0 |
 | [components/FeedPostCard.tsx](../src/components/FeedPostCard.tsx) | 40 | نعم | 0 |
+| [components/FeedReelViewer.tsx](../src/components/FeedReelViewer.tsx) | 1 | نعم | 0 |
+| [components/GoldCoin.tsx](../src/components/GoldCoin.tsx) | 1 | نعم | 0 |
 | [components/NotificationsModal.tsx](../src/components/NotificationsModal.tsx) | 43 | نعم | 2 |
 | [components/PopularityGiftsSheet.tsx](../src/components/PopularityGiftsSheet.tsx) | 47 | نعم | 0 |
+| [components/ProfileReelsPlayer.tsx](../src/components/ProfileReelsPlayer.tsx) | 2 | نعم | 0 |
 | [components/ProfileSettingsPreferences.tsx](../src/components/ProfileSettingsPreferences.tsx) | 46 | نعم | 0 |
 | [components/ReelSlide.tsx](../src/components/ReelSlide.tsx) | 44 | نعم | 0 |
 | [components/SettingsModal.tsx](../src/components/SettingsModal.tsx) | 43 | نعم | 0 |
+| [components/share/ShareRecipientList.tsx](../src/components/share/ShareRecipientList.tsx) | 2 | نعم | 0 |
+| [components/shell/AaniRefreshIndicator.tsx](../src/components/shell/AaniRefreshIndicator.tsx) | 1 | نعم | 0 |
 | [components/shell/ShellBottomNav.tsx](../src/components/shell/ShellBottomNav.tsx) | 5 | نعم | 0 |
 | [components/StoriesBar.tsx](../src/components/StoriesBar.tsx) | 19 | نعم | 0 |
+| [components/StoryExpirySlider.tsx](../src/components/StoryExpirySlider.tsx) | 1 | نعم | 0 |
+| [components/StoryViewer.tsx](../src/components/StoryViewer.tsx) | 1 | نعم | 0 |
 | [components/ui/carousel.tsx](../src/components/ui/carousel.tsx) | 2 | نعم | 0 |
 | [components/ui/pagination.tsx](../src/components/ui/pagination.tsx) | 6 | نعم | 0 |
 | [components/ui/sidebar.tsx](../src/components/ui/sidebar.tsx) | 5 | نعم | 0 |
+| [components/VerifiedBadge.tsx](../src/components/VerifiedBadge.tsx) | 1 | نعم | 0 |
 | [i18n/index.ts](../src/i18n/index.ts) | 0 | — | 0 |
 | [main.tsx](../src/main.tsx) | 0 | — | 0 |
-| [pages/AuthPage.tsx](../src/pages/AuthPage.tsx) | 61 | نعم | 2 |
+| [pages/AuthPage.tsx](../src/pages/AuthPage.tsx) | 63 | نعم | 0 |
 | [pages/FeedPage.tsx](../src/pages/FeedPage.tsx) | 2 | نعم | 0 |
 | [pages/not-found.tsx](../src/pages/not-found.tsx) | 4 | نعم | 0 |
 | [pages/OnboardingPage.tsx](../src/pages/OnboardingPage.tsx) | 10 | نعم | 0 |
+| [pages/PostDetailPage.tsx](../src/pages/PostDetailPage.tsx) | 1 | نعم | 0 |
 | [pages/ProfilePage.tsx](../src/pages/ProfilePage.tsx) | 42 | نعم | 319 |
+| [pages/QiPurchasesPage.tsx](../src/pages/QiPurchasesPage.tsx) | 1 | نعم | 0 |
 | [pages/ReelsPage.tsx](../src/pages/ReelsPage.tsx) | 3 | نعم | 0 |
 | [pages/SearchPage.tsx](../src/pages/SearchPage.tsx) | 12 | نعم | 0 |
 
@@ -280,13 +301,8 @@
 | [lib/uploadLedgerQueue.ts](../src/lib/uploadLedgerQueue.ts) | common | 3 | لا |
 | [lib/userSuggestionsCore.ts](../src/lib/userSuggestionsCore.ts) | common | 3 | لا |
 | [lib/walletBalanceStore.ts](../src/lib/walletBalanceStore.ts) | common | 3 | لا |
-| [components/EmptyState.tsx](../src/components/EmptyState.tsx) | common | 2 | لا |
-| [components/ExpandablePostText.tsx](../src/components/ExpandablePostText.tsx) | common | 2 | لا |
 | [components/NotificationsModal.tsx](../src/components/NotificationsModal.tsx) | notifications | 2 | نعم (جزئياً) |
-| [components/ProfileReelsPlayer.tsx](../src/components/ProfileReelsPlayer.tsx) | profile | 2 | لا |
 | [components/ads/AdFrame.tsx](../src/components/ads/AdFrame.tsx) | ads | 2 | لا |
-| [components/comments/CommentMediaPreview.tsx](../src/components/comments/CommentMediaPreview.tsx) | comments | 2 | لا |
-| [components/share/ShareRecipientList.tsx](../src/components/share/ShareRecipientList.tsx) | common | 2 | لا |
 | [components/story/StoryCreatorModesBar.tsx](../src/components/story/StoryCreatorModesBar.tsx) | stories | 2 | لا |
 | [features/admin-panel/components/SuspensionScreen.tsx](../src/features/admin-panel/components/SuspensionScreen.tsx) | admin | 2 | لا |
 | [features/core-accounts/admin/guard.ts](../src/features/core-accounts/admin/guard.ts) | common | 2 | لا |
@@ -302,28 +318,13 @@
 | [lib/pushForeground.ts](../src/lib/pushForeground.ts) | common | 2 | لا |
 | [lib/sounds.ts](../src/lib/sounds.ts) | common | 2 | لا |
 | [modules/notification-diagnostics/diagnostics.security.ts](../src/modules/notification-diagnostics/diagnostics.security.ts) | notifications | 2 | لا |
-| [pages/AuthPage.tsx](../src/pages/AuthPage.tsx) | auth | 2 | نعم (جزئياً) |
-| [components/AaniBrandLogo.tsx](../src/components/AaniBrandLogo.tsx) | common | 1 | لا |
-| [components/AaniWordmark.tsx](../src/components/AaniWordmark.tsx) | common | 1 | لا |
-| [components/AdPrivacyOptionsButton.tsx](../src/components/AdPrivacyOptionsButton.tsx) | common | 1 | لا |
-| [components/ChatStickerMessage.tsx](../src/components/ChatStickerMessage.tsx) | messages | 1 | لا |
-| [components/DefaultAvatar.tsx](../src/components/DefaultAvatar.tsx) | common | 1 | لا |
-| [components/EarnFreeAdButton.tsx](../src/components/EarnFreeAdButton.tsx) | common | 1 | لا |
-| [components/FeedReelViewer.tsx](../src/components/FeedReelViewer.tsx) | reels | 1 | لا |
-| [components/GoldCoin.tsx](../src/components/GoldCoin.tsx) | common | 1 | لا |
-| [components/StoryExpirySlider.tsx](../src/components/StoryExpirySlider.tsx) | stories | 1 | لا |
-| [components/StoryViewer.tsx](../src/components/StoryViewer.tsx) | stories | 1 | لا |
-| [components/VerifiedBadge.tsx](../src/components/VerifiedBadge.tsx) | common | 1 | لا |
-| [components/ads/AdFailureNote.tsx](../src/components/ads/AdFailureNote.tsx) | ads | 1 | لا |
 | [components/branding/aaniWelcomeTimeline.ts](../src/components/branding/aaniWelcomeTimeline.ts) | common | 1 | لا |
-| [components/comments/CommentMentionSuggestions.tsx](../src/components/comments/CommentMentionSuggestions.tsx) | comments | 1 | لا |
 | [components/comments/CommentsList.tsx](../src/components/comments/CommentsList.tsx) | comments | 1 | لا |
 | [components/gifts/BlueGemGiftAnimation.tsx](../src/components/gifts/BlueGemGiftAnimation.tsx) | gifts | 1 | لا |
 | [components/gifts/DoubleHeartsGiftAnimation.tsx](../src/components/gifts/DoubleHeartsGiftAnimation.tsx) | gifts | 1 | لا |
 | [components/gifts/GoldenCrownGiftAnimation.tsx](../src/components/gifts/GoldenCrownGiftAnimation.tsx) | gifts | 1 | لا |
 | [components/gifts/GoldenLionGiftAnimation.tsx](../src/components/gifts/GoldenLionGiftAnimation.tsx) | gifts | 1 | لا |
 | [components/gifts/TripleStarsGiftAnimation.tsx](../src/components/gifts/TripleStarsGiftAnimation.tsx) | gifts | 1 | لا |
-| [components/shell/AaniRefreshIndicator.tsx](../src/components/shell/AaniRefreshIndicator.tsx) | common | 1 | لا |
 | [features/admin-panel/components/suspension/SuspensionIdentity.tsx](../src/features/admin-panel/components/suspension/SuspensionIdentity.tsx) | admin | 1 | لا |
 | [features/admin-panel/hooks/useMySuspension.ts](../src/features/admin-panel/hooks/useMySuspension.ts) | admin | 1 | لا |
 | [hooks/useAppSession.ts](../src/hooks/useAppSession.ts) | common | 1 | لا |
@@ -337,8 +338,6 @@
 | [lib/textLayout.ts](../src/lib/textLayout.ts) | common | 1 | لا |
 | [lib/userSuggestions.ts](../src/lib/userSuggestions.ts) | common | 1 | لا |
 | [modules/admin-broadcast/AdminBroadcastBubble.tsx](../src/modules/admin-broadcast/AdminBroadcastBubble.tsx) | common | 1 | لا |
-| [pages/PostDetailPage.tsx](../src/pages/PostDetailPage.tsx) | common | 1 | لا |
-| [pages/QiPurchasesPage.tsx](../src/pages/QiPurchasesPage.tsx) | payments | 1 | لا |
 
 ## 5. المفاتيح الناقصة أو غير المستخدمة
 
@@ -346,17 +345,14 @@
 - ناقصة من ckb (0): لا يوجد
 - ناقصة من en (0): لا يوجد
 - قيم فارغة (0): لا يوجد
-- غير مستخدمة (177): `admin.accounts`, `admin.audit`, `admin.content`, `admin.panel`, `admin.reports`, `admin.roles`, `ads.loading`, `ads.reward`, `ads.title`, `auth.createAccount`, `auth.email`, `auth.forgotPassword`, `auth.haveAccount`, `auth.login`, `auth.noAccount`, `auth.password`, `auth.signInWithApple`, `auth.signInWithGoogle`, `auth.signup`, `auth.submit`, `auth.submitting`, `auth.username`, `auth.welcomeBack`, `auth.welcomeSubtitle`, `auth.welcomeTitle`, `calls.accept`, `calls.call`, `calls.decline`, `calls.end`, `calls.incoming`, `calls.missed`, `calls.mute`, `calls.speaker`, `comments.empty`, `comments.loading`, `comments.placeholder`, `comments.profileOf`, `comments.send`, `common.appName`, `common.apply`, `common.back`, `common.close`, `common.confirm`, `common.copied`, `common.copy`, `common.default`, `common.done`, `common.error`, `common.kurdishAlphabet`, `common.noResults`, `common.now`, `common.off`, `common.on`, `common.optional`, `common.save`, `common.search`, `common.success`, `common.user`, `errors.generic`, `errors.mfaRequired`, `errors.mfaUnavailable`, `errors.network`, `errors.profileLoadFailed`, `errors.sessionRestoreFailed`, `feed.empty`, `feed.following`, `feed.forYou`, `feed.loading`, `feed.refresh`, `feed.title`, `gifts.send`, `gifts.title`, `legal.back`, `legal.privacyPolicy`, `legal.terms`, `media.camera`, `media.choose`, `media.gallery`, `media.photo`, `media.upload`, `media.uploadFailed`, `media.uploading`, `media.video`, `messages.empty`, `messages.placeholder`, `messages.searchPlaceholder`, `messages.send`, `messages.title`, `navigation.home`, `navigation.notifications`, `navigation.settings`, `notifications.all`, `notifications.empty`, `notifications.followers`, `notifications.interactions`, `notifications.loading`, `notifications.markAllRead`, `notifications.messages`, `notifications.stories`, `notifications.tabs.all`, `notifications.tabs.comments`, `notifications.tabs.follows`, `notifications.tabs.likes`, `notifications.tabs.suggestions`, `onboarding.bio`, `onboarding.completed`, `onboarding.displayName`, `onboarding.signOut`, `onboarding.subtitle`, `onboarding.title`, `payments.history`, `payments.purchase`, `payments.title`, `payments.wallet`, `posts.comment`, `posts.delete`, `posts.edit`, `posts.more`, `posts.save`, `posts.saved`, `posts.share`, `privacy.privateAccountDescription`, `privacy.title`, `profile.editProfile`, `profile.follow`, `profile.followers`, `profile.followersCount`, `profile.following`, `profile.followingCount`, `profile.loading`, `profile.message`, `profile.myProfile`, `profile.posts`, `profile.share`, `profile.verified`, `reels.empty`, `reels.title`, `search.noResults`, `search.placeholder`, `search.posts`, `search.resultsCount_few`, `search.resultsCount_many`, `search.resultsCount_one`, `search.resultsCount_other`, `search.resultsCount_two`, `search.users`, `settings.blockedAccounts`, `settings.followers`, `settings.followersDescription`, `settings.interactions`, `settings.interactionsDescription`, `settings.messages`, `settings.messagesDescription`, `settings.mutedAccounts`, `settings.password`, `settings.permissionDenied`, `settings.permissionGranted`, `settings.permissionPrompt`, `settings.permissionPromptWithRationale`, `settings.securityDevices`, `settings.stories`, `settings.storiesDescription`, `settings.title`, `stories.add`, `stories.title`, `stories.viewers`, `stories.yourStory`, `success.copied`, `success.done`, `success.languageChanged`, `success.saved`, `support.contact`, `support.title`, `validation.invalidEmail`, `validation.invalidUsername`, `validation.minLength`, `validation.required`
+- غير مستخدمة (176): `admin.accounts`, `admin.audit`, `admin.content`, `admin.panel`, `admin.reports`, `admin.roles`, `ads.loading`, `ads.reward`, `ads.title`, `auth.createAccount`, `auth.email`, `auth.forgotPassword`, `auth.haveAccount`, `auth.login`, `auth.noAccount`, `auth.password`, `auth.signInWithApple`, `auth.signInWithGoogle`, `auth.signup`, `auth.submit`, `auth.submitting`, `auth.username`, `auth.welcomeBack`, `auth.welcomeSubtitle`, `auth.welcomeTitle`, `calls.accept`, `calls.call`, `calls.decline`, `calls.end`, `calls.incoming`, `calls.missed`, `calls.mute`, `calls.speaker`, `comments.empty`, `comments.loading`, `comments.placeholder`, `comments.profileOf`, `comments.send`, `common.appName`, `common.apply`, `common.back`, `common.confirm`, `common.copied`, `common.copy`, `common.default`, `common.done`, `common.error`, `common.kurdishAlphabet`, `common.noResults`, `common.now`, `common.off`, `common.on`, `common.optional`, `common.save`, `common.search`, `common.success`, `common.user`, `errors.generic`, `errors.mfaRequired`, `errors.mfaUnavailable`, `errors.network`, `errors.profileLoadFailed`, `errors.sessionRestoreFailed`, `feed.empty`, `feed.following`, `feed.forYou`, `feed.loading`, `feed.refresh`, `feed.title`, `gifts.send`, `gifts.title`, `legal.back`, `legal.privacyPolicy`, `legal.terms`, `media.camera`, `media.choose`, `media.gallery`, `media.photo`, `media.upload`, `media.uploadFailed`, `media.uploading`, `media.video`, `messages.empty`, `messages.placeholder`, `messages.searchPlaceholder`, `messages.send`, `messages.title`, `navigation.home`, `navigation.notifications`, `navigation.settings`, `notifications.all`, `notifications.empty`, `notifications.followers`, `notifications.interactions`, `notifications.loading`, `notifications.markAllRead`, `notifications.messages`, `notifications.stories`, `notifications.tabs.all`, `notifications.tabs.comments`, `notifications.tabs.follows`, `notifications.tabs.likes`, `notifications.tabs.suggestions`, `onboarding.bio`, `onboarding.completed`, `onboarding.displayName`, `onboarding.signOut`, `onboarding.subtitle`, `onboarding.title`, `payments.history`, `payments.purchase`, `payments.title`, `payments.wallet`, `posts.comment`, `posts.delete`, `posts.edit`, `posts.more`, `posts.save`, `posts.saved`, `posts.share`, `privacy.privateAccountDescription`, `privacy.title`, `profile.editProfile`, `profile.follow`, `profile.followers`, `profile.followersCount`, `profile.following`, `profile.followingCount`, `profile.loading`, `profile.message`, `profile.myProfile`, `profile.posts`, `profile.share`, `profile.verified`, `reels.empty`, `reels.title`, `search.noResults`, `search.placeholder`, `search.posts`, `search.resultsCount_few`, `search.resultsCount_many`, `search.resultsCount_one`, `search.resultsCount_other`, `search.resultsCount_two`, `search.users`, `settings.blockedAccounts`, `settings.followers`, `settings.followersDescription`, `settings.interactions`, `settings.interactionsDescription`, `settings.messages`, `settings.messagesDescription`, `settings.mutedAccounts`, `settings.password`, `settings.permissionDenied`, `settings.permissionGranted`, `settings.permissionPrompt`, `settings.permissionPromptWithRationale`, `settings.securityDevices`, `settings.stories`, `settings.storiesDescription`, `settings.title`, `stories.add`, `stories.title`, `stories.viewers`, `stories.yourStory`, `success.copied`, `success.done`, `success.languageChanged`, `success.saved`, `support.contact`, `support.title`, `validation.invalidEmail`, `validation.invalidUsername`, `validation.minLength`, `validation.required`
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>5001 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>4973 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
-| components/AaniBrandLogo.tsx | 34 | آني - Aani | common | سمة JSX | الملف غير محوَّل |
-| components/AaniWordmark.tsx | 47 | آني - Ani | common | literal عربي | الملف غير محوَّل |
-| components/AdPrivacyOptionsButton.tsx | 45 | خيارات خصوصية الإعلانات | common | JSX | الملف غير محوَّل |
 | components/CallManager.tsx | 801 | انقطع الاتصال. حاول إجراء المكالمة مرة أخرى. | calls | toast/alert | الملف غير محوَّل |
 | components/CallManager.tsx | 1098 | تعذر تفعيل الفيديو لدى الطرف الآخر. | calls | toast/alert | الملف غير محوَّل |
 | components/CallManager.tsx | 1176 | لم يتم قبول المكالمة. | calls | toast/alert | الملف غير محوَّل |
@@ -495,7 +491,6 @@
 | components/ChatPhotoEditor.tsx | 217 | أدوات تعديل الصورة | messages | سمة JSX | الملف غير محوَّل |
 | components/ChatPhotoEditor.tsx | 220 | رسم | messages | JSX | الملف غير محوَّل |
 | components/ChatPhotoEditor.tsx | 224 | قص | messages | JSX | الملف غير محوَّل |
-| components/ChatStickerMessage.tsx | 16 | ملصق | messages | literal عربي | الملف غير محوَّل |
 | components/ChatStickerPanel.tsx | 23 | ردود سريعة | messages | literal عربي | الملف غير محوَّل |
 | components/ChatStickerPanel.tsx | 24 | تعبيرات يومية للمحادثات | messages | literal عربي | الملف غير محوَّل |
 | components/ChatStickerPanel.tsx | 27 | قلب باليدين | messages | literal عربي | الملف غير محوَّل |
@@ -702,8 +697,6 @@
 | components/CustomAllowedCommentersModal.tsx | 145 | ابحث بالاسم أو اسم المستخدم | common | سمة JSX | الملف غير محوَّل |
 | components/CustomAllowedCommentersModal.tsx | 153 | تعذر تحميل الأصدقاء المتبادلين. تحقق من الاتصال ثم حاول مرة أخرى. | common | JSX | الملف غير محوَّل |
 | components/CustomAllowedCommentersModal.tsx | 191 | حفظ الاختيار | common | JSX | الملف غير محوَّل |
-| components/DefaultAvatar.tsx | 25 | الصورة الافتراضية للملف الشخصي | common | سمة JSX | الملف غير محوَّل |
-| components/EarnFreeAdButton.tsx | 89 | اكسب مجاناً | common | literal عربي | الملف غير محوَّل |
 | components/EditPostSheet.tsx | 50 | تعديل المنشور | common | JSX | الملف غير محوَّل |
 | components/EditPostSheet.tsx | 56 | إغلاق | common | سمة JSX | الملف غير محوَّل |
 | components/EditPostSheet.tsx | 69 | ماذا يدور في ذهنك؟ قم بتعديل منشورك هنا... | common | سمة JSX | الملف غير محوَّل |
@@ -715,11 +708,6 @@
 | components/EditPostSheet.tsx | 88 | إلغاء | common | JSX | الملف غير محوَّل |
 | components/EditPostSheet.tsx | 91 | جارٍ الحفظ... | common | literal عربي | الملف غير محوَّل |
 | components/EditPostSheet.tsx | 91 | حفظ التعديلات | common | literal عربي | الملف غير محوَّل |
-| components/EmptyState.tsx | 8 | لا يوجد | common | سمة JSX | الملف غير محوَّل |
-| components/EmptyState.tsx | 12 | لا يوجد | common | JSX | الملف غير محوَّل |
-| components/ExpandablePostText.tsx | 79 | عرض أقل | common | literal عربي | الملف غير محوَّل |
-| components/ExpandablePostText.tsx | 79 | عرض المزيد | common | literal عربي | الملف غير محوَّل |
-| components/FeedReelViewer.tsx | 201 | استعراض فيديوهات التغذية | reels | سمة JSX | الملف غير محوَّل |
 | components/FollowButton.tsx | 102 | سبق إرسال طلب المتابعة | common | literal عربي | الملف غير محوَّل |
 | components/FollowButton.tsx | 102 | تم إرسال طلب المتابعة | common | literal عربي | الملف غير محوَّل |
 | components/FollowButton.tsx | 122 | تعذرت تحديث حالة المتابعة. حاول مرة أخرى. | common | toast/alert | الملف غير محوَّل |
@@ -783,7 +771,6 @@
 | components/GlobalErrorToast.tsx | 56 | عرض التفاصيل التقنية ونسخها | errors | JSX | الملف غير محوَّل |
 | components/GlobalErrorToast.tsx | 60 | التشخيص التقني | errors | JSX | الملف غير محوَّل |
 | components/GlobalErrorToast.tsx | 67 | إغلاق التنبيه | errors | سمة JSX | الملف غير محوَّل |
-| components/GoldCoin.tsx | 24 | عملة ذهبية | common | سمة JSX | الملف غير محوَّل |
 | components/HighlightCoverCropper.tsx | 42 | تعديل غلاف أبرز القصص | common | literal عربي | الملف غير محوَّل |
 | components/HighlightCoverCropper.tsx | 207 | تعذر حفظ الصورة. | common | literal عربي | الملف غير محوَّل |
 | components/HighlightCoverCropper.tsx | 234 | تعذر فتح الصورة على هذا الجهاز. اختر صورة JPEG أو PNG — صيغة HEIC قد لا تُفكَّك في هذا المتصفح. | common | literal عربي | الملف غير محوَّل |
@@ -1174,8 +1161,6 @@
 | components/ProfileHighlightsManager.tsx | 1924 | جارٍ الحذف... | profile | literal عربي | الملف غير محوَّل |
 | components/ProfileHighlightsManager.tsx | 1924 | حذف القصة | profile | literal عربي | الملف غير محوَّل |
 | components/ProfileHighlightsManager.tsx | 1924 | حذف المجموعة | profile | literal عربي | الملف غير محوَّل |
-| components/ProfileReelsPlayer.tsx | 199 | مشغل ريلز الملف الشخصي | profile | سمة JSX | الملف غير محوَّل |
-| components/ProfileReelsPlayer.tsx | 222 | إغلاق | profile | JSX | الملف غير محوَّل |
 | components/ProfileRoseBadge.tsx | 232 | وسام الوردة | profile | سمة JSX | الملف غير محوَّل |
 | components/ProfileRoseBadge.tsx | 245 | وسام الوردة | profile | سمة JSX | الملف غير محوَّل |
 | components/ProfileRoseBadge.tsx | 246 | اضغط مطوّلاً لتعديل موضع الوردة | profile | سمة JSX | الملف غير محوَّل |
@@ -1432,7 +1417,6 @@
 | components/StoryEditorTools.tsx | 866 | اختيار لون من الصورة | stories | سمة JSX | الملف غير محوَّل |
 | components/StoryEditorTools.tsx | 867 | اختيار لون من الصورة | stories | سمة JSX | الملف غير محوَّل |
 | components/StoryEditorTools.tsx | 877 | اختيار لون مخصص | stories | سمة JSX | الملف غير محوَّل |
-| components/StoryExpirySlider.tsx | 22 | مدة عرض الستوري بالثواني | stories | سمة JSX | الملف غير محوَّل |
 | components/StoryFilterBar.tsx | 22 | سطوع | stories | literal عربي | الملف غير محوَّل |
 | components/StoryFilterBar.tsx | 23 | تباين | stories | literal عربي | الملف غير محوَّل |
 | components/StoryFilterBar.tsx | 24 | تشبع | stories | literal عربي | الملف غير محوَّل |
@@ -1470,7 +1454,6 @@
 | components/StoryTextToolbar.tsx | 263 | حركات النص | stories | سمة JSX | الملف غير محوَّل |
 | components/StoryTextToolbar.tsx | 284 | خلفية النص: ${…} | stories | سمة JSX (ديناميكي) | الملف غير محوَّل |
 | components/StoryTextToolbar.tsx | 302 | أيقونة قادمة | stories | سمة JSX | الملف غير محوَّل |
-| components/StoryViewer.tsx | 301 | عارض القصص | stories | سمة JSX | الملف غير محوَّل |
 | components/TwemojiText.tsx | 20 | الوجوه والمشاعر | common | literal عربي | الملف غير محوَّل |
 | components/TwemojiText.tsx | 21 | الأشخاص والجسم | common | literal عربي | الملف غير محوَّل |
 | components/TwemojiText.tsx | 22 | الحيوانات والطبيعة | common | literal عربي | الملف غير محوَّل |
@@ -1484,7 +1467,6 @@
 | components/UserSuggestionCard.tsx | 90 | فتح ملف ${…} | search | ديناميكي (template) | الملف غير محوَّل |
 | components/UserSuggestionCard.tsx | 90 | فتح ملف المستخدم | search | literal عربي | الملف غير محوَّل |
 | components/UserSuggestionCard.tsx | 158 | تخطي الاقتراح | search | سمة JSX | الملف غير محوَّل |
-| components/VerifiedBadge.tsx | 32 | حساب موثّق | common | سمة JSX | الملف غير محوَّل |
 | components/VideoPreviewModal.tsx | 57 | حر / أصلي | common | literal عربي | الملف غير محوَّل |
 | components/VideoPreviewModal.tsx | 256 | تعذر الاتصال بالحسابات الآن. | common | literal عربي | الملف غير محوَّل |
 | components/VideoPreviewModal.tsx | 280 | تعذر تحميل الحسابات. حاول مرة أخرى. | common | literal عربي | الملف غير محوَّل |
@@ -1596,7 +1578,6 @@
 | components/account/AccountSettingsPanel.tsx | 399 | » للتأكيد. الوسائط تدخل طابور الحذف بعد حذف الحساب. | common | JSX | الملف غير محوَّل |
 | components/account/AccountSettingsPanel.tsx | 413 | جارٍ الحذف... | common | literal عربي | الملف غير محوَّل |
 | components/account/AccountSettingsPanel.tsx | 413 | حذف نهائي | common | literal عربي | الملف غير محوَّل |
-| components/ads/AdFailureNote.tsx | 23 | تشخيص فشل الإعلان (Debug) | ads | JSX | الملف غير محوَّل |
 | components/ads/AdFrame.tsx | 160 | إعلان | ads | سمة JSX | الملف غير محوَّل |
 | components/ads/AdFrame.tsx | 164 | إعلان | ads | JSX | الملف غير محوَّل |
 | components/ads/NativeAdFrame.tsx | 521 | إعلان | ads | literal عربي | الملف غير محوَّل |
@@ -1628,9 +1609,6 @@
 | components/comments/CommentMediaPicker.tsx | 18 | إرفاق صورة | comments | سمة JSX | الملف غير محوَّل |
 | components/comments/CommentMediaPicker.tsx | 19 | إرفاق صورة | comments | سمة JSX | الملف غير محوَّل |
 | components/comments/CommentMediaPicker.tsx | 36 | حجم الصورة يجب ألا يتجاوز 10 ميغابايت | comments | toast/alert | الملف غير محوَّل |
-| components/comments/CommentMediaPreview.tsx | 11 | معاينة الصورة المرفقة | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentMediaPreview.tsx | 19 | إزالة الصورة | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentMentionSuggestions.tsx | 25 | اقتراحات المنشن | comments | سمة JSX | الملف غير محوَّل |
 | components/comments/CommentsList.tsx | 76 | إعادة المحاولة | comments | JSX | الملف غير محوَّل |
 | components/gifts/BlueGemGiftAnimation.tsx | 22 | جوهرة زرقاء بأشعة متحركة | gifts | سمة JSX | الملف غير محوَّل |
 | components/gifts/DoubleHeartsGiftAnimation.tsx | 30 | قلبان أحمران متداخلان بتلوين غواش زيتي متجانس | gifts | سمة JSX | الملف غير محوَّل |
@@ -1673,8 +1651,6 @@
 | components/share/ShareMethodActions.tsx | 55 | رسالة نصية | common | سمة JSX | الملف غير محوَّل |
 | components/share/ShareMethodActions.tsx | 56 | بريد | common | سمة JSX | الملف غير محوَّل |
 | components/share/ShareMethodActions.tsx | 57 | المزيد | common | سمة JSX | الملف غير محوَّل |
-| components/share/ShareRecipientList.tsx | 24 | الأصدقاء والمتابَعون | common | JSX | الملف غير محوَّل |
-| components/share/ShareRecipientList.tsx | 27 | تم اختيار | common | JSX | الملف غير محوَّل |
 | components/share/ShareSheet.tsx | 106 | تعذر الإرسال: لا يوجد اتصال بقاعدة البيانات | common | toast/alert | الملف غير محوَّل |
 | components/share/ShareSheet.tsx | 162 | تعذر إرسال المنشور. تحقق من الاتصال وحاول مجدداً. | common | toast/alert | الملف غير محوَّل |
 | components/share/ShareSheet.tsx | 168 | تم إرسال المنشور | common | literal عربي | الملف غير محوَّل |
@@ -1695,7 +1671,6 @@
 | components/share/ShareSheetHeader.tsx | 32 | بحث | common | سمة JSX | الملف غير محوَّل |
 | components/share/ShareSheetHeader.tsx | 50 | ابحث بالاسم أو اسم المستخدم... | common | سمة JSX | الملف غير محوَّل |
 | components/share/ShareSheetHeader.tsx | 57 | مسح البحث | common | سمة JSX | الملف غير محوَّل |
-| components/shell/AaniRefreshIndicator.tsx | 163 | جارٍ تحديث المحتوى | common | سمة JSX | الملف غير محوَّل |
 | components/shell/Shell.tsx | 96 | تعذر التحقق من حالة تجهيز الفيديو. | common | literal عربي | الملف غير محوَّل |
 | components/shell/Shell.tsx | 102 | فشلت معالجة الفيديو. | common | literal عربي | الملف غير محوَّل |
 | components/shell/Shell.tsx | 182 | آني Aani | common | literal عربي | الملف غير محوَّل |
@@ -4653,8 +4628,6 @@
 | pages/AdminSandbox.tsx | 812 | إجمالي الأرصدة المضافة | admin | JSX | الملف غير محوَّل |
 | pages/AdminSandbox.tsx | 820 | إجمالي الأرصدة المسحوبة | admin | JSX | الملف غير محوَّل |
 | pages/AdminSandbox.tsx | 828 | صافي الرصيد المسجَّل | admin | JSX | الملف غير محوَّل |
-| pages/AuthPage.tsx | 519 | تواصل مع دعم آني Aani | auth | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| pages/AuthPage.tsx | 520 | مرحباً فريق دعم آني، أود التواصل بخصوص: --- معلومات حسابي (إن وجدت): - البريد الإلكتروني: - اسم المستخدم: وصف المشكلة/الاستفسار: | auth | literal عربي | الملف محوَّل — النص لم يُحوَّل |
 | pages/MessagesPage.tsx | 293 | فيديو | messages | literal عربي | الملف غير محوَّل |
 | pages/MessagesPage.tsx | 293 | صوتية | messages | literal عربي | الملف غير محوَّل |
 | pages/MessagesPage.tsx | 297 | مكالمة مكتملة | messages | literal عربي | الملف غير محوَّل |
@@ -5021,7 +4994,6 @@
 | pages/MfaChallengePage.tsx | 94 | تحقق | common | literal عربي | الملف غير محوَّل |
 | pages/MfaChallengePage.tsx | 99 | فقدت جهاز المصادقة؟ | common | JSX | الملف غير محوَّل |
 | pages/MfaChallengePage.tsx | 104 | تسجيل الخروج | common | JSX | الملف غير محوَّل |
-| pages/PostDetailPage.tsx | 124 | هذا المنشور غير متاح. | common | JSX | الملف غير محوَّل |
 | pages/ProfilePage.tsx | 334 | صورة ${…} | profile | سمة JSX (ديناميكي) | الملف محوَّل — النص لم يُحوَّل |
 | pages/ProfilePage.tsx | 341 | صورة ${…} | profile | سمة JSX (ديناميكي) | الملف محوَّل — النص لم يُحوَّل |
 | pages/ProfilePage.tsx | 346 | إغلاق معاينة الصورة | profile | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
@@ -5341,7 +5313,6 @@
 | pages/ProfilePage.tsx | 4143 | إعادة المحاولة | profile | JSX | الملف محوَّل — النص لم يُحوَّل |
 | pages/ProfilePage.tsx | 4172 | إعادة المحاولة | profile | JSX | الملف محوَّل — النص لم يُحوَّل |
 | pages/ProfilePage.tsx | 4277 | اقتصاص الصورة الشخصية | profile | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| pages/QiPurchasesPage.tsx | 14 | → العودة إلى الملف الشخصي | payments | JSX | الملف غير محوَّل |
 | pages/legal.tsx | 20 | سياسة الخصوصية | common | literal عربي | الملف غير محوَّل |
 | pages/legal.tsx | 22 | يستخدم التطبيق بيانات الحساب والملف الشخصي والمحتوى الذي تنشئه لتقديم ميزات آني الاجتماعية، مثل المنشورات والرسائل والإشعارات. تُحفظ بيانات التطبيق المرتبطة بال | common | literal عربي | الملف غير محوَّل |
 | pages/legal.tsx | 23 | لا تشارك كلمة مرورك مع الآخرين، وتجنّب نشر معلومات شخصية لا ترغب في إتاحتها. استخدم أدوات الخصوصية والإبلاغ داخل التطبيق عند الحاجة. | common | literal عربي | الملف غير محوَّل |

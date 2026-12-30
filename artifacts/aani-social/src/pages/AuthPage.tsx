@@ -516,8 +516,8 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
       return;
     }
     setSupportNotice('');
-    const subject = encodeURIComponent('تواصل مع دعم آني Aani');
-    const body = encodeURIComponent('مرحباً فريق دعم آني،\n\nأود التواصل بخصوص: \n\n---\n\nمعلومات حسابي (إن وجدت):\n- البريد الإلكتروني: \n- اسم المستخدم: \n\nوصف المشكلة/الاستفسار:\n');
+    const subject = encodeURIComponent(t('ui.supportEmailSubject'));
+    const body = encodeURIComponent(t('ui.supportEmailBody'));
     window.location.href = `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
   };
 

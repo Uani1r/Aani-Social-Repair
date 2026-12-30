@@ -745,5 +745,31 @@
     "appearanceIntro": "Choose your preferred app look.",
     "currentAppearance": "Current app appearance",
     "appearanceNote": "Dark appearance is the only one available now."
+  },
+  "ui": {
+    "brandAria": "Aani",
+    "noContent": "None",
+    "friendsAndFollowing": "Friends and following",
+    "selectedCount": "{{count}} selected",
+    "defaultAvatarAria": "Default profile picture",
+    "verifiedAria": "Verified account",
+    "showLess": "Show less",
+    "profilePlayerAria": "Profile reels player",
+    "feedViewerAria": "Feed video viewer",
+    "storyExpiryAria": "Story display duration in seconds",
+    "storyViewerAria": "Story viewer",
+    "mediaPreviewAlt": "Attachment image preview",
+    "removeImageAria": "Remove image",
+    "mentionSuggestionsAria": "Mention suggestions",
+    "earnFree": "Earn for free",
+    "privacyOptions": "Ad privacy options",
+    "failureDiagnosticDebug": "Ad failure diagnostic (Debug)",
+    "goldCoinAria": "Gold coin",
+    "stickerLabel": "Sticker",
+    "backToProfile": "→ Back to profile",
+    "postUnavailable": "This post is unavailable.",
+    "contentRefreshing": "Refreshing content",
+    "supportEmailSubject": "Contact Aani support",
+    "supportEmailBody": "Hello Aani support team,\n\nI would like to contact you about: \n\n---\n\nMy account information (if any):\n- Email: \n- Username: \n\nProblem/inquiry description:\n"
   }
 }

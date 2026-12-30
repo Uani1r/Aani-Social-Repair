@@ -42,12 +42,16 @@ const VIEWBOX_Y = VIEWBOX_PARTS[1] ?? 0;
 const VIEWBOX_WIDTH = VIEWBOX_PARTS[2] ?? 0;
 const VIEWBOX_HEIGHT = VIEWBOX_PARTS[3] ?? 0;
 
+import { useTranslation } from '@/i18n';
+
 export default function AaniWordmark({
   className,
-  title = 'آني - Ani',
+  title,
   animation,
   decorative = false,
 }: AaniWordmarkProps) {
+  const { t } = useTranslation();
+  const resolvedTitle = title ?? t('ui.brandAria');
   // معرّف فريد لكل نسخة (ssr/hydration ثابت)، بلا رموز قد تربك url(#…) في SVG.
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const maskId = `aani-${animation === 'welcome' ? 'welcome' : 'wordmark'}-cut-${instanceId}`;
@@ -57,7 +61,7 @@ export default function AaniWordmark({
       xmlns="http://www.w3.org/2000/svg"
       viewBox={AANI_WORDMARK_VIEWBOX}
       role={decorative ? 'presentation' : 'img'}
-      aria-label={decorative ? undefined : title}
+      aria-label={decorative ? undefined : resolvedTitle}
       aria-hidden={decorative ? true : undefined}
       data-aani-wordmark={animation === 'welcome' ? 'welcome' : 'header'}
     >

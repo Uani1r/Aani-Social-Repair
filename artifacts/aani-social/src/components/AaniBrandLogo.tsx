@@ -24,14 +24,17 @@ type AaniBrandLogoProps = {
   viewBox?: string;
 };
 
+import { useTranslation } from '@/i18n';
+
 export default function AaniBrandLogo({ background = false, className, viewBox }: AaniBrandLogoProps) {
+  const { t } = useTranslation();
   return (
     <svg
       className={className}
       xmlns="http://www.w3.org/2000/svg"
       viewBox={viewBox ?? AANI_LOGO_VIEWBOX}
       role="img"
-      aria-label="آني - Aani"
+      aria-label={t('ui.brandAria')}
     >
       {background && <rect width="512" height="512" fill={AANI_LOGO_BACKGROUND} />}
       <path

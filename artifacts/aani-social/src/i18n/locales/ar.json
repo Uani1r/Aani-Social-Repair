@@ -745,5 +745,31 @@
     "appearanceIntro": "اختر شكل التطبيق المفضل لديك.",
     "currentAppearance": "المظهر الحالي للتطبيق",
     "appearanceNote": "المظهر الداكن هو المظهر المتاح حالياً."
+  },
+  "ui": {
+    "brandAria": "آني - Aani",
+    "noContent": "لا يوجد",
+    "friendsAndFollowing": "الأصدقاء والمتابَعون",
+    "selectedCount": "تم اختيار {{count}}",
+    "defaultAvatarAria": "الصورة الافتراضية للملف الشخصي",
+    "verifiedAria": "حساب موثّق",
+    "showLess": "عرض أقل",
+    "profilePlayerAria": "مشغل ريلز الملف الشخصي",
+    "feedViewerAria": "استعراض فيديوهات التغذية",
+    "storyExpiryAria": "مدة عرض الستوري بالثواني",
+    "storyViewerAria": "عارض القصص",
+    "mediaPreviewAlt": "معاينة الصورة المرفقة",
+    "removeImageAria": "إزالة الصورة",
+    "mentionSuggestionsAria": "اقتراحات المنشن",
+    "earnFree": "اكسب مجاناً",
+    "privacyOptions": "خيارات خصوصية الإعلانات",
+    "failureDiagnosticDebug": "تشخيص فشل الإعلان (Debug)",
+    "goldCoinAria": "عملة ذهبية",
+    "stickerLabel": "ملصق",
+    "backToProfile": "→ العودة إلى الملف الشخصي",
+    "postUnavailable": "هذا المنشور غير متاح.",
+    "contentRefreshing": "جارٍ تحديث المحتوى",
+    "supportEmailSubject": "تواصل مع دعم آني Aani",
+    "supportEmailBody": "مرحباً فريق دعم آني،\n\nأود التواصل بخصوص: \n\n---\n\nمعلومات حسابي (إن وجدت):\n- البريد الإلكتروني: \n- اسم المستخدم: \n\nوصف المشكلة/الاستفسار:\n"
   }
 }

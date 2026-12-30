@@ -21,7 +21,10 @@ type VerifiedBadgeProps = {
   className?: string;
 };
 
+import { useTranslation } from '@/i18n';
+
 export default function VerifiedBadge({ size, className = '' }: VerifiedBadgeProps) {
+  const { t } = useTranslation();
   return (
     <svg
       className={`aani-verified-badge ${className}`.trim()}
@@ -29,7 +32,7 @@ export default function VerifiedBadge({ size, className = '' }: VerifiedBadgePro
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       role="img"
-      aria-label="حساب موثّق"
+      aria-label={t('ui.verifiedAria')}
       data-testid="verified-badge"
       style={size ? { width: size, height: size } : undefined}
       focusable="false"

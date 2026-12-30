@@ -745,5 +745,31 @@
     "appearanceIntro": "ڕوخساری دڵخوازی ئەپەکەت هەڵبژێرە.",
     "currentAppearance": "ڕوخساری ئێستای ئەپ",
     "appearanceNote": "ڕوخساری تاریک تاکە ڕوخساری بەردەستە ئێستا."
+  },
+  "ui": {
+    "brandAria": "ئانی - Aani",
+    "noContent": "هیچ نییە",
+    "friendsAndFollowing": "هاوڕێیان و شوێنکەوتووان",
+    "selectedCount": "{{count}} هەڵبژێردرا",
+    "defaultAvatarAria": "وێنەی بنەڕەتی پرۆفایل",
+    "verifiedAria": "هەژماری پشتڕاستکراوە",
+    "showLess": "پیشاندانی کەمتر",
+    "profilePlayerAria": "لێدەری ڕیلزەکانی پرۆفایل",
+    "feedViewerAria": "بینینی ڤیدیۆکانی فید",
+    "storyExpiryAria": "ماوەی پیشاندانی ستۆری بە چرکە",
+    "storyViewerAria": "بینەری ستۆرییەکان",
+    "mediaPreviewAlt": "پێشبینینی وێنەی هاوپێچ",
+    "removeImageAria": "لابردنی وێنە",
+    "mentionSuggestionsAria": "پێشنیارەکانی ئاماژە",
+    "earnFree": "بەخۆڕایی بەدەستبهێنە",
+    "privacyOptions": "هەڵبژاردەکانی تایبەتمەندی ڕیکلام",
+    "failureDiagnosticDebug": "دەستنیشانکردنی شکستخواردنی ڕیکلام (Debug)",
+    "goldCoinAria": "سکەی زێڕین",
+    "stickerLabel": "ستیکەر",
+    "backToProfile": "→ گەڕانەوە بۆ پرۆفایل",
+    "postUnavailable": "ئەم بڵاوەردە بەردەست نییە.",
+    "contentRefreshing": "ناوەڕۆک نوێ دەکرێتەوە",
+    "supportEmailSubject": "پەیوەندی بە پشتگیری ئانی Aani",
+    "supportEmailBody": "سڵاو تیمی پشتگیری ئانی،\n\nدەمەوێت پەیوەندی بکەم دەربارەی: \n\n---\n\nزانیاری هەژمارم (ئەگەر هەبوو):\n- ئیمەیڵ: \n- ناوی بەکارهێنەر: \n\nوەسفی کێشە/داواکاری:\n"
   }
 }

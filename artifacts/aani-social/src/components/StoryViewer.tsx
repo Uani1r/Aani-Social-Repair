@@ -8,6 +8,7 @@ import StoryViewersPanel from './story/StoryViewersPanel';
 import { preloadMedia } from '@/lib/mediaPreload';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import type { StoryViewerProps } from './story/types';
+import { useTranslation } from '@/i18n';
 
 type StoryViewerTouchStart = {
   x: number;
@@ -81,6 +82,7 @@ export default function StoryViewer({
   onViewerReportCategoryChange,
   onViewerReportDetailsChange,
 }: StoryViewerProps) {
+  const { t } = useTranslation();
   // زر الرجوع (الهاتف/المتصفح) يغلق عارض الستوري ويعيدك لنفس المكان
   useOverlayBack(Boolean(currentStory), onCloseViewer);
   const storyViewerTouchStartRef = useRef<StoryViewerTouchStart | null>(null);
@@ -298,7 +300,7 @@ export default function StoryViewer({
       className="fixed inset-0 z-[110] h-[100dvh] w-screen overflow-hidden bg-[#0d0d0d] text-white"
       role="dialog"
       aria-modal="true"
-      aria-label="عارض القصص"
+      aria-label={t('ui.storyViewerAria')}
       onTouchStartCapture={handleStoryViewerTouchStart}
       onTouchMoveCapture={handleStoryViewerTouchMove}
       onTouchEnd={handleStoryViewerTouchEnd}
