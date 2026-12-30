@@ -47,7 +47,7 @@ declare
 begin
   v_id := public.aani_create_story(
     '/media/plain.jpg', 'photo', 'plain story', false, 30, '[]'::jsonb,
-    null, null, 'original', 3600
+    null, null, 'original', 3600, null::uuid, null::real, null::real
   );
   if v_id is null then
     raise exception 'ASSERT 1: a plain story must be created';
@@ -62,7 +62,8 @@ declare
 begin
   v_id := public.aani_create_story(
     '/media/story-original.jpg', 'photo', 'allowed reshare', false, 30, '[]'::jsonb,
-    null, '61000000-0000-4000-8000-000000000001', 'reshare', 3600
+    null, '61000000-0000-4000-8000-000000000001', 'reshare', 3600,
+    null::uuid, null::real, null::real
   );
   if v_id is null then
     raise exception 'ASSERT 2: an allowed reshare must be created';
@@ -82,7 +83,8 @@ begin
   begin
     perform public.aani_create_story(
       '/media/does-not-match.jpg', 'photo', 'forbidden reshare', false, 30, '[]'::jsonb,
-      null, '61000000-0000-4000-8000-000000000001', 'reshare', 3600
+      null, '61000000-0000-4000-8000-000000000001', 'reshare', 3600,
+      null::uuid, null::real, null::real
     );
     raise exception 'ASSERT 3: the forbidden reshare must fail with 42501';
   exception
@@ -112,7 +114,8 @@ begin
   begin
     perform public.aani_create_story(
       '/media/story-original.jpg', 'photo', 'wrong share type', false, 30, '[]'::jsonb,
-      null, '61000000-0000-4000-8000-000000000001', 'original', 3600
+      null, '61000000-0000-4000-8000-000000000001', 'original', 3600,
+      null::uuid, null::real, null::real
     );
     raise exception 'ASSERT 4: a reference with share_type=original must fail with 22023';
   exception
