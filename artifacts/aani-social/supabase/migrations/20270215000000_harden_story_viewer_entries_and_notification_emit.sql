@@ -25,6 +25,40 @@
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
+-- 0) توافق قاعدة فارغة: الإنتاج أنشأ الـview والدالة يدوياً
+--    (APPLY_MANUALLY_story_views_likes.sql وغيره) قبل هذا الترحيل، ولم يُنشئهما
+--    أي ترحيل رسمي. إن غابا هنا يُنشآن بالشكل المتوقَّع كي تعمل الشروط أدناه.
+-- ----------------------------------------------------------------------------
+do $$
+begin
+  if to_regclass('public.story_viewer_entries') is null then
+    execute 'create view public.story_viewer_entries as
+      select v.id, v.story_id, v.viewer_id as user_id,
+             v.created_at as viewed_at, v.viewer_id
+      from public.story_views as v';
+    execute 'grant select on public.story_viewer_entries to authenticated';
+  end if;
+  if to_regprocedure('public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb)') is null then
+    execute $fn$
+      create function public.aani_emit_interaction_notification(
+        p_actor_id uuid,
+        p_recipient_id uuid,
+        p_action text,
+        p_entity_id uuid,
+        p_related_id uuid,
+        p_extra_id uuid,
+        p_note text,
+        p_payload jsonb
+      ) returns void
+      language plpgsql
+      security definer
+      set search_path = ''
+      as $body$ begin return; end $body$
+    $fn$;
+  end if;
+end $$;
+
+-- ----------------------------------------------------------------------------
 -- 1) شروط مسبقة: تفشل برسالة واضحة إن غاب الكائن أو الدور أو الإصدار.
 -- ============================================================================
 do $$
