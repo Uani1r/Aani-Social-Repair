@@ -699,7 +699,19 @@
     "commentAccessCheckFailed": "Could not verify permission to comment.",
     "limitedAudienceOnly": "Commenting on this post is available only to a specific audience.",
     "commentsHidden": "Comments cannot be added because comments are hidden.",
-    "openProfileAria": "Profile of {{name}}"
+    "openProfileAria": "Profile of {{name}}",
+    "replyingToLabel": "Replying to",
+    "cancelReplyAria": "Cancel reply",
+    "publishCommentAria": "Post comment",
+    "selectStickerAria": "Choose a sticker",
+    "addStickerAria": "Add {{sticker}}",
+    "replyPlaceholder": "Write a reply...",
+    "composerPlaceholder": "Add a comment...",
+    "replyInputAria": "Write a reply",
+    "commentInputAria": "Add a comment",
+    "mentionTitle": "@ mention",
+    "addMentionAria": "Add mention",
+    "stickersTitle": "Stickers"
   },
   "messages": {
     "title": "Messages",

@@ -469,6 +469,52 @@ test('CallManager: دوال useCallback الأربع تتضمن t في dependenc
   }
 });
 
+test('CommentComposer يستخدم الترجمة ولا يترك نصوص واجهة ثابتة', () => {
+  const source = readFileSync(new URL('../components/comments/CommentComposer.tsx', import.meta.url), 'utf8');
+  assert.ok(source.includes("from '@/i18n'"), 'CommentComposer لا يستورد وحدة i18n');
+  assert.ok(source.includes('useTranslation()'), 'CommentComposer لا يستدعي useTranslation');
+  for (const key of [
+    'replyingToLabel',
+    'cancelReplyAria',
+    'publishCommentAria',
+    'selectStickerAria',
+    'addStickerAria',
+    'replyPlaceholder',
+    'composerPlaceholder',
+    'replyInputAria',
+    'commentInputAria',
+    'mentionTitle',
+    'addMentionAria',
+    'stickersTitle',
+  ]) {
+    assert.ok(source.includes(`t('comments.${key}'`), `CommentComposer لا يستخدم المفتاح comments.${key}`);
+  }
+
+  const sf = ts.createSourceFile('CommentComposer.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const arabic = /[\u0600-\u06FF]/;
+  const uiAttributes = new Set(['aria-label', 'title', 'placeholder']);
+  const findings: string[] = [];
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node)) {
+      const text = node.getText(sf).replace(/\s+/g, ' ').trim();
+      if (text && arabic.test(text)) findings.push(text);
+    }
+    if (ts.isJsxAttribute(node) && node.initializer && uiAttributes.has(node.name.getText(sf))) {
+      const collect = (child: ts.Node) => {
+        if (ts.isStringLiteral(child) || ts.isNoSubstitutionTemplateLiteral(child) || ts.isTemplateHead(child)) {
+          if (arabic.test(child.text)) findings.push(child.text);
+        }
+        ts.forEachChild(child, collect);
+      };
+      collect(node.initializer);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  assert.deepEqual(findings, [], `نصوص واجهة عربية ثابتة متبقية في CommentComposer: ${findings.join(' | ')}`);
+});
+
 test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
   const files = [
     '../pages/AuthPage.tsx',
@@ -488,6 +534,7 @@ test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة
     '../components/StoriesBar.tsx',
     '../components/PopularityGiftsSheet.tsx',
     '../components/CallManager.tsx',
+    '../components/comments/CommentComposer.tsx',
     '../components/error-boundary.tsx',
   ];
   for (const file of files) {

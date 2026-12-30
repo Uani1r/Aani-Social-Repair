@@ -699,7 +699,19 @@
     "commentAccessCheckFailed": "نەتوانرا مۆڵەتی کۆمێنتکردن پشتڕاست بکرێتەوە.",
     "limitedAudienceOnly": "کۆمێنتکردن لەم بابەتە تەنها بۆ بینەرێکی دیاریکراو بەردەستە.",
     "commentsHidden": "ناتوانرێت کۆمێنت زیادبکرێت چونکە کۆمێنتەکان شاردراونەتەوە.",
-    "openProfileAria": "پڕۆفایلی {{name}}"
+    "openProfileAria": "پڕۆفایلی {{name}}",
+    "replyingToLabel": "وەڵامدانەوە بۆ",
+    "cancelReplyAria": "هەڵوەشاندنەوەی وەڵام",
+    "publishCommentAria": "بڵاوکردنەوەی کۆمێنت",
+    "selectStickerAria": "هەڵبژاردنی ستیکەر",
+    "addStickerAria": "زیادکردنی {{sticker}}",
+    "replyPlaceholder": "وەڵامێک بنووسە...",
+    "composerPlaceholder": "زیادکردنی کۆمێنت...",
+    "replyInputAria": "وەڵامێک بنووسە",
+    "commentInputAria": "زیادکردنی کۆمێنت",
+    "mentionTitle": "ئاماژەی @",
+    "addMentionAria": "زیادکردنی ئاماژە",
+    "stickersTitle": "ستیکەرەکان"
   },
   "messages": {
     "title": "نامەکان",

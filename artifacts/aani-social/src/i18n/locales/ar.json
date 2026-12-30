@@ -699,7 +699,19 @@
     "commentAccessCheckFailed": "تعذر التحقق من صلاحية التعليق.",
     "limitedAudienceOnly": "التعليق على هذا المنشور متاح لجمهور محدد فقط.",
     "commentsHidden": "لا يمكن إضافة تعليقات لأن التعليقات مخفية.",
-    "openProfileAria": "الملف الشخصي لـ {{name}}"
+    "openProfileAria": "الملف الشخصي لـ {{name}}",
+    "replyingToLabel": "الرد على",
+    "cancelReplyAria": "إلغاء الرد",
+    "publishCommentAria": "نشر التعليق",
+    "selectStickerAria": "اختيار ملصق",
+    "addStickerAria": "إضافة {{sticker}}",
+    "replyPlaceholder": "اكتب رداً...",
+    "composerPlaceholder": "إضافة تعليق...",
+    "replyInputAria": "اكتب رداً",
+    "commentInputAria": "إضافة تعليق",
+    "mentionTitle": "إشارة @",
+    "addMentionAria": "إضافة إشارة",
+    "stickersTitle": "ملصقات"
   },
   "messages": {
     "title": "الرسائل",

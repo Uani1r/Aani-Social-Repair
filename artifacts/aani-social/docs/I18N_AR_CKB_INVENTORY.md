@@ -18,13 +18,13 @@
 ## 2. أرقام الجرد الحالية
 
 - ملفات المصدر المفحوصة (AST): 546
-- الملفات التي تستورد i18n: 49
-- مفاتيح i18n مستخدمة فعلياً في الكود: 1224 (موضع استدعاء: 1464)
-- إجمالي المفاتيح في ar.json: 1407 / ckb.json: 1407 / en.json: 1407
+- الملفات التي تستورد i18n: 50
+- مفاتيح i18n مستخدمة فعلياً في الكود: 1236 (موضع استدعاء: 1477)
+- إجمالي المفاتيح في ar.json: 1419 / ckb.json: 1419 / en.json: 1419
 - مفاتيح غير مستخدمة في الكود: 183
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4085 (عربية: 4079، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4072 (عربية: 4066، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
@@ -50,6 +50,7 @@
 | [components/CallManager.tsx](../src/components/CallManager.tsx) | 72 | نعم | 0 |
 | [components/ChatStickerMessage.tsx](../src/components/ChatStickerMessage.tsx) | 1 | نعم | 0 |
 | [components/CommentItem.tsx](../src/components/CommentItem.tsx) | 54 | نعم | 0 |
+| [components/comments/CommentComposer.tsx](../src/components/comments/CommentComposer.tsx) | 13 | نعم | 0 |
 | [components/comments/CommentMediaPreview.tsx](../src/components/comments/CommentMediaPreview.tsx) | 2 | نعم | 0 |
 | [components/comments/CommentMentionSuggestions.tsx](../src/components/comments/CommentMentionSuggestions.tsx) | 1 | نعم | 0 |
 | [components/CommentsDrawer.tsx](../src/components/CommentsDrawer.tsx) | 57 | نعم | 0 |
@@ -184,7 +185,6 @@
 | [features/core-accounts/treasury-inventory/components/FinancialInventoryPage.tsx](../src/features/core-accounts/treasury-inventory/components/FinancialInventoryPage.tsx) | common | 14 | لا |
 | [lib/fontPreferences.ts](../src/lib/fontPreferences.ts) | common | 14 | لا |
 | [components/FollowButton.tsx](../src/components/FollowButton.tsx) | common | 13 | لا |
-| [components/comments/CommentComposer.tsx](../src/components/comments/CommentComposer.tsx) | comments | 13 | لا |
 | [components/stories/useStoriesData.ts](../src/components/stories/useStoriesData.ts) | common | 13 | لا |
 | [lib/postControls.ts](../src/lib/postControls.ts) | common | 13 | لا |
 | [features/admin-panel/components/suspension/SuspensionStatusPage.tsx](../src/features/admin-panel/components/suspension/SuspensionStatusPage.tsx) | admin | 12 | لا |
@@ -348,7 +348,7 @@
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>4085 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>4072 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
@@ -1382,19 +1382,6 @@
 | components/ads/StoryAdOverlay.tsx | 157 | إعلان | ads | JSX | الملف غير محوَّل |
 | components/ads/StoryAdOverlay.tsx | 163 | تخطّي | ads | JSX | الملف غير محوَّل |
 | components/branding/aaniWelcomeTimeline.ts | 43 | أهلاً بك في آني | common | literal عربي | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 71 | الرد على | comments | JSX | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 96 | إلغاء الرد | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 115 | نشر التعليق | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 133 | اختيار ملصق | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 141 | إضافة ${…} | comments | سمة JSX (ديناميكي) | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 155 | اكتب رداً... | comments | literal عربي | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 155 | إضافة تعليق... | comments | literal عربي | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 159 | اكتب رداً | comments | literal عربي | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 159 | إضافة تعليق | comments | literal عربي | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 167 | إشارة @ | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 168 | إضافة إشارة | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 177 | ملصقات | comments | سمة JSX | الملف غير محوَّل |
-| components/comments/CommentComposer.tsx | 178 | اختيار ملصق | comments | سمة JSX | الملف غير محوَّل |
 | components/comments/CommentMediaPicker.tsx | 18 | إرفاق صورة | comments | سمة JSX | الملف غير محوَّل |
 | components/comments/CommentMediaPicker.tsx | 19 | إرفاق صورة | comments | سمة JSX | الملف غير محوَّل |
 | components/comments/CommentMediaPicker.tsx | 36 | حجم الصورة يجب ألا يتجاوز 10 ميغابايت | comments | toast/alert | الملف غير محوَّل |
