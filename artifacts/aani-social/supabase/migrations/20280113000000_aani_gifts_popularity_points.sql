@@ -74,9 +74,9 @@ begin
     raise exception 'aani_send_gift must store price_paid and popularity_points in gift_transactions';
   end if;
 
-  -- إجمالي الشعبية يُجمع من صفوف المعاملات المحفوظة.
+  -- إجمالي الشعبية يُجمع من صفوف المعاملات المحفوظة (بلا حساسية لحالة الأحرف).
   v_total := pg_get_functiondef('public.aani_user_popularity(uuid)'::regprocedure);
-  if position('sum(gt.popularity_points)' in v_total) = 0 then
+  if v_total !~* 'sum\s*\(\s*gt\.popularity_points\s*\)' then
     raise exception 'aani_user_popularity must sum gift_transactions.popularity_points';
   end if;
 end $$;
