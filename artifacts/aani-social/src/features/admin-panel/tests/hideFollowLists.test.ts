@@ -90,7 +90,7 @@ test('الترحيل يحدّ البحث قبل التجميع (matched) ولي�
 test('الترحيل يطبّق قيود الحساب الخاص في دالة أعداد المتابعين', () => {
   const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists.sql');
   const start = sql.indexOf('create or replace function public.aani_profile_follow_counts');
-  const end = sql.indexOf('revoke all on function public.aani_profile_follow_counts', start);
+  const end = sql.indexOf('commit;', start);
   const fn = sql.slice(start, end);
   assert.match(fn, /v_viewer_id uuid := auth\.uid\(\)/);
   assert.match(fn, /v_is_private/);
@@ -159,10 +159,11 @@ const jsonResponse = (body: unknown) =>
 
 const NET: {
   hiddenPlan: (targetId: string) => Promise<Response>;
-  followsRequests: number;
+  /** قراءات قائمة المتابعة للحساب المستهدف وحدها (لا استعلام «من أتابع» الخاص بالمشاهد). */
+  listRequests: number;
 } = {
   hiddenPlan: async () => jsonResponse(false),
-  followsRequests: 0,
+  listRequests: 0,
 };
 
 const FOLLOWS_MOCK = [{
@@ -189,7 +190,14 @@ globalThis.fetch = ((input: any, init?: any) => {
     return NET.hiddenPlan(String(body.p_user_id ?? ''));
   }
   if (url.includes('/rest/v1/follows')) {
-    NET.followsRequests += 1;
+    // طلب قائمة الحساب المستهدف: يقرأ following_id/follower_id بشرط الحساب الهدف.
+    // استعلام «من أتابع» الخاص بالمشاهد (follower_id=eq.<viewer>) ليس قراءة قائمة.
+    if (url.includes('following_id=eq.f1000000-0000-4000-8000-000000000002')
+      || url.includes('following_id=eq.f1000000-0000-4000-8000-000000000003')
+      || url.includes('follower_id=eq.f1000000-0000-4000-8000-000000000002')
+      || url.includes('follower_id=eq.f1000000-0000-4000-8000-000000000003')) {
+      NET.listRequests += 1;
+    }
     return Promise.resolve(jsonResponse(FOLLOWS_MOCK));
   }
   if (url.includes('/rest/v1/profiles')) {
@@ -552,7 +560,7 @@ test('FollowListView: رفض Promise التحقق ينتج failed قابلة ل�
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
   process.on('unhandledRejection', onUnhandled);
-  NET.followsRequests = 0;
+  NET.listRequests = 0;
   let verifyCalls = 0;
   NET.hiddenPlan = async () => {
     verifyCalls += 1;
@@ -564,7 +572,7 @@ test('FollowListView: رفض Promise التحقق ينتج failed قابلة ل�
   await settle(120);
 
   assert.match(text(), /تعذّر التحقق من حالة القوائم/);
-  assert.equal(NET.followsRequests, 0, 'لا تُقرأ القائمة عند فشل التحقق');
+  assert.equal(NET.listRequests, 0, 'لا تُقرأ القائمة عند فشل التحقق');
   assert.doesNotMatch(text(), /Person One/);
 
   const retry = findButton('إعادة المحاولة');
@@ -575,7 +583,7 @@ test('FollowListView: رفض Promise التحقق ينتج failed قابلة ل�
   assert.equal(verifyCalls, 2, 'إعادة المحاولة أعادت التحقق من الخادم');
   assert.doesNotMatch(text(), /تعذّر التحقق من حالة القوائم/);
   assert.match(text(), /Person One/, 'القائمة ظهرت بعد نجاح التحقق');
-  assert.ok(NET.followsRequests >= 1);
+  assert.ok(NET.listRequests >= 1);
   await settle(20);
   process.off('unhandledRejection', onUnhandled);
   assert.deepEqual(unhandled, [], 'لا unhandled rejection من رفض التحقق');
@@ -583,7 +591,7 @@ test('FollowListView: رفض Promise التحقق ينتج failed قابلة ل�
 });
 
 test('FollowListView: استجابة تحقق قديمة لا تستبدل نتيجة جلسة أحدث', async () => {
-  NET.followsRequests = 0;
+  NET.listRequests = 0;
   const pendingA = deferred<Response>();
   NET.hiddenPlan = (targetId) => {
     if (targetId === TARGET_A) return pendingA.promise;
@@ -673,12 +681,12 @@ test('FollowListView: الإخفاء المؤكد يمسح القوائم الم
 });
 
 test('FollowListView: التحقق المجهول (استجابة غير Boolean) لا يعرض القائمة', async () => {
-  NET.followsRequests = 0;
+  NET.listRequests = 0;
   NET.hiddenPlan = async () => jsonResponse(null);
   const { unmount } = renderFollowList(TARGET_A);
   await settle(120);
   assert.match(text(), /تعذّر التحقق من حالة القوائم/);
-  assert.equal(NET.followsRequests, 0, 'لا قراءة للقائمة عند نتيجة مجهولة');
+  assert.equal(NET.listRequests, 0, 'لا قراءة للقائمة عند نتيجة مجهولة');
   assert.doesNotMatch(text(), /Person One/);
   unmount();
 });
