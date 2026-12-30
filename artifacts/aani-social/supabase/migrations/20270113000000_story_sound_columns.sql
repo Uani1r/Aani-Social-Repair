@@ -37,7 +37,7 @@ create or replace function public.aani_create_story(
 )
 returns uuid
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 declare
@@ -106,6 +106,7 @@ begin
 end;
 $$;
 
+alter function public.aani_create_story(text, text, text, boolean, integer, jsonb, text, uuid, text, integer, uuid, real, real) owner to postgres;
 revoke all on function public.aani_create_story(text, text, text, boolean, integer, jsonb, text, uuid, text, integer, uuid, real, real) from public;
 grant execute on function public.aani_create_story(text, text, text, boolean, integer, jsonb, text, uuid, text, integer, uuid, real, real) to authenticated;
 
