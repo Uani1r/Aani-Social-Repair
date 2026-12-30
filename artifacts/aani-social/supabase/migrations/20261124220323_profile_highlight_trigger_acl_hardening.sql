@@ -1,17 +1,21 @@
 begin;
-revoke all on function public.aani_assign_profile_highlight_collection_display_order()
-  from public, anon, authenticated;
-grant execute on function public.aani_assign_profile_highlight_collection_display_order()
-  to service_role;
+-- الدالة تُنشأ في ترحيلات highlights اللاحقة؛ إن كانت موجودة (الإنتاج) تُضبط
+-- صلاحياتها وتُتحقق، وإن غابت (قاعدة فارغة قبل تلك الترحيلات) لا يفشل الملف.
 do $$
 declare
+  v_fn regprocedure := to_regprocedure('public.aani_assign_profile_highlight_collection_display_order()');
   v_public_execute boolean;
 begin
+  if v_fn is null then
+    return;
+  end if;
+  execute 'revoke all on function public.aani_assign_profile_highlight_collection_display_order() from public, anon, authenticated';
+  execute 'grant execute on function public.aani_assign_profile_highlight_collection_display_order() to service_role';
   select exists (
     select 1
     from pg_proc p
     cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) as acl
-    where p.oid = 'public.aani_assign_profile_highlight_collection_display_order()'::regprocedure
+    where p.oid = v_fn
       and acl.grantee = 0
       and acl.privilege_type = 'EXECUTE'
   ) into v_public_execute;
