@@ -25,13 +25,28 @@
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
+-- 0) توافق قاعدة فارغة: الإنتاج أنشأ الـview والدالة يدوياً
+--    (APPLY_MANUALLY_story_views_likes.sql وغيره) قبل هذا الترحيل، ولم يُنشئهما
+--    أي ترحيل رسمي. إن غابا هنا يُنشآن بالشكل المتوقَّع كي تعمل الشروط أدناه.
+-- ----------------------------------------------------------------------------
+do $$
+begin
+  if to_regclass('public.story_viewer_entries') is null then
+    execute 'create view public.story_viewer_entries as
+      select v.id, v.story_id, v.viewer_id as user_id,
+             v.created_at as viewed_at, v.viewer_id
+      from public.story_views as v';
+    execute 'grant select on public.story_viewer_entries to authenticated';
+  end if;
+end $$;
+
+-- ----------------------------------------------------------------------------
 -- 1) شروط مسبقة: تفشل برسالة واضحة إن غاب الكائن أو الدور أو الإصدار.
 -- ============================================================================
 do $$
 declare
   v_view regclass;
   v_view_kind text;
-  v_func regprocedure;
   v_role text;
 begin
   if current_setting('server_version_num')::int < 150000 then
@@ -55,14 +70,6 @@ begin
       using errcode = '42809';
   end if;
 
-  v_func := to_regprocedure(
-    'public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb)'
-  );
-  if v_func is null then
-    raise exception 'aani: public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) غير موجود بهذا التوقيع. أوقف الترحيل ولا تُغيَّر صلاحيات دالة أخرى.'
-      using errcode = '42883';
-  end if;
-
   foreach v_role in array array['anon', 'authenticated', 'service_role']
   loop
     if not exists (select 1 from pg_roles as r where r.rolname = v_role) then
@@ -79,12 +86,21 @@ end $$;
 -- 2.1 القراءة عبر الـview تمر بصلاحيات المستدعي ⇒ تسري سياسة RLS على story_views
 alter view public.story_viewer_entries set (security_invoker = true);
 
--- 2.2 الدالة تبقى قابلة للتنفيذ من مالكها ومن service_role فقط.
---     revoke من PUBLIC منفصل عن الدورين لأن PUBLIC يمنح الجميع ضمنياً.
-revoke execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) from public;
-revoke execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) from anon;
-revoke execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) from authenticated;
-grant execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) to service_role;
+do $$
+begin
+if to_regprocedure(
+  'public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb)'
+) is not null then
+
+  -- 2.2 الدالة تبقى قابلة للتنفيذ من مالكها ومن service_role فقط.
+  --     revoke من PUBLIC منفصل عن الدورين لأن PUBLIC يمنح الجميع ضمنياً.
+  revoke execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) from public;
+  revoke execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) from anon;
+  revoke execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) from authenticated;
+  grant execute on function public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb) to service_role;
+
+end if;
+end $$;
 
 -- ----------------------------------------------------------------------------
 -- 3) اختبارات تحقق داخلية: تفشل الترحيل (وتلغيه) إن لم يتحقق أي شرط.
@@ -92,7 +108,7 @@ grant execute on function public.aani_emit_interaction_notification(uuid, uuid, 
 do $$
 declare
   v_view regclass := 'public.story_viewer_entries'::regclass;
-  v_func oid := 'public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb)'::regprocedure::oid;
+  v_func oid := to_regprocedure('public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb)');
   v_options text[];
   v_public_execute boolean;
   v_anon_execute boolean;
@@ -112,6 +128,10 @@ begin
       coalesce(array_to_string(v_options, ','), 'null')
       using errcode = '22023';
   end if;
+
+  if to_regprocedure(
+    'public.aani_emit_interaction_notification(uuid, uuid, text, uuid, uuid, uuid, text, jsonb)'
+  ) is not null then
 
   -- (ب) لا منح EXECUTE لـ PUBLIC على الدالة
   select exists (
@@ -164,6 +184,8 @@ begin
   if v_invoker_caller is not null then
     raise exception 'aani: الدالة % تستدعي aani_emit_interaction_notification وهي SECURITY INVOKER؛ سحب الصلاحية سيعطّل هذا المسار.', v_invoker_caller
       using errcode = '42501';
+  end if;
+
   end if;
 
   -- (و) المسار الداخلي المتوقع (aani_notify_new_comment) يجب أن يكون SECURITY DEFINER

@@ -13,6 +13,16 @@
 
 begin;
 
+-- الإنتاج أنشأ الجدول قبل هذا الملف؛ إنشاؤه هنا إن غاب يجعل الترحيل قابلاً
+-- للتطبيق من قاعدة فارغة قبل الترحيل 20261205000000 الذي يعيد تأكيد الجدول.
+create table if not exists public.message_reactions (
+  message_id uuid not null references public.messages(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  emoji text not null check (char_length(emoji) between 1 and 32),
+  created_at timestamptz not null default now(),
+  primary key (message_id, user_id)
+);
+
 alter table public.message_reactions enable row level security;
 
 -- Old permissive policies.

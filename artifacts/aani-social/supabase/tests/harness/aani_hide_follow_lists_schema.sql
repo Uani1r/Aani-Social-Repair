@@ -7,8 +7,11 @@
 --
 -- ترتيب التطبيق في CI: هذا الملف، ثم 20271201000000 (RBAC)، ثم 20271201000001
 -- (actions/audit)، ثم 20280102000000 (إدارة الصلاحيات)، ثم 20280120000000
--- (تفويض منح الهدايا)، ثم 20280208000000_aani_hide_follow_lists.sql، ثم إعادة
--- تطبيقه (idempotency)، ثم aani_hide_follow_lists.test.sql.
+-- (تفويض منح الهدايا)، ثم 20280208000000_aani_hide_follow_lists_apply.sql، ثم
+-- إعادة تطبيقه (idempotency)، ثم aani_hide_follow_lists.test.sql.
+-- ملف التنفيذ الفعلي هو 20280208000000_aani_hide_follow_lists_apply.sql، أما
+-- الملف التاريخي 20261230082052_aani_hide_follow_lists.sql فهو ملف توافق لا
+-- يحتوي على SQL تنفيذي.
 --
 -- يوفّر أيضاً «سياسة خصوصية/حظر» قائمة على follows (aani_follows_privacy_guard)
 -- مع دالة بديلة aani_follows_privacy_visible، ليثبت الاختبار أن سياسة الإخفاء

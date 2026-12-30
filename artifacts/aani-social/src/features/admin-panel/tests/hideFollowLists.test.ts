@@ -52,7 +52,7 @@ test('قسم الإدارة يبحث خادمياً ويعرض الأزرار ح
 });
 
 test('الترحيل ينشئ الجدول والحماية والتدقيق', () => {
-  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists.sql');
+  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists_apply.sql');
   assert.match(sql, /create table if not exists public\.aani_follow_list_visibility/);
   assert.match(sql, /user_id uuid primary key/);
   assert.match(sql, /enable row level security/);
@@ -71,7 +71,7 @@ test('الترحيل ينشئ الجدول والحماية والتدقيق', (
 });
 
 test('الترحيل يحدّ البحث قبل التجميع (matched) وليس بـLIMIT بعد jsonb_agg', () => {
-  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists.sql');
+  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists_apply.sql');
   const start = sql.indexOf('with matched as (');
   assert.ok(start > 0, 'كتلة matched موجودة');
   const end = sql.indexOf('into v_rows', start);
@@ -88,7 +88,7 @@ test('الترحيل يحدّ البحث قبل التجميع (matched) ولي�
 });
 
 test('الترحيل يطبّق قيود الحساب الخاص في دالة أعداد المتابعين', () => {
-  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists.sql');
+  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists_apply.sql');
   const start = sql.indexOf('create or replace function public.aani_profile_follow_counts');
   const end = sql.indexOf('commit;', start);
   const fn = sql.slice(start, end);
@@ -101,7 +101,7 @@ test('الترحيل يطبّق قيود الحساب الخاص في دالة �
 });
 
 test('الترحيل يفشل إن لم توجد سياسة RLS بالشكل الصحيح', () => {
-  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists.sql');
+  const sql = read('../../../../supabase/migrations/20280208000000_aani_hide_follow_lists_apply.sql');
   assert.match(sql, /from pg_policies/);
   assert.match(sql, /if not found then\s+raise exception 'aani_follow_list_hide_select_guard policy is missing/);
   assert.match(sql, /aani_follow_list_hide_select_guard must be RESTRICTIVE/);

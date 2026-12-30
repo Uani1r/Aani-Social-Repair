@@ -26,6 +26,34 @@
 
 begin;
 
+-- جداول لوحة الإدارة الأساسية تُنشأ في 20271201000001؛ الإنتاج أنشأها قبل هذا
+-- الترحيل. إنشاؤها هنا إن غابت يجعل الملف قابلاً للتطبيق من قاعدة فارغة.
+create table if not exists public.aani_admin_suspensions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  state text not null default 'active' check (state in ('active', 'reinstated', 'revoked')),
+  start_at timestamptz not null default now(),
+  end_at timestamptz,
+  reason text not null,
+  admin_id uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.aani_admin_appeals (
+  id uuid primary key default gen_random_uuid(),
+  suspension_id uuid not null references public.aani_admin_suspensions (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  status text not null default 'new' check (status in ('new', 'under_review', 'accepted', 'rejected')),
+  reason text not null,
+  notes text,
+  attachments jsonb not null default '[]'::jsonb,
+  reviewer_id uuid references auth.users (id) on delete set null,
+  review_note text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- ---------------------------------------------------------------------
 -- 1) محادثة الطعن: رسائل المسؤول عن الطعن (نص الطعن نفسه في جدول الطعون)
 -- ---------------------------------------------------------------------

@@ -2,10 +2,12 @@
 begin;
 
 create table if not exists public.story_views (
+  id uuid primary key default gen_random_uuid(),
   story_id uuid not null references public.stories(id) on delete cascade,
-  user_id uuid not null references public.profiles(id) on delete cascade,
-  viewed_at timestamptz not null default now(),
-  primary key (story_id, user_id)
+  viewer_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  viewed_at timestamptz generated always as (created_at) stored,
+  unique (story_id, viewer_id)
 );
 
 create index if not exists aani_story_views_story_viewed_idx
@@ -36,7 +38,7 @@ drop policy if exists aani_story_views_insert_viewer on public.story_views;
 create policy aani_story_views_insert_viewer on public.story_views
   for insert to authenticated
   with check (
-    user_id = (select auth.uid())
+    viewer_id = (select auth.uid())
     and exists (
       select 1
       from public.stories as story

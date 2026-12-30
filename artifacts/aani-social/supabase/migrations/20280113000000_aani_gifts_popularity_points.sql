@@ -74,9 +74,16 @@ begin
     raise exception 'aani_send_gift must store price_paid and popularity_points in gift_transactions';
   end if;
 
-  -- إجمالي الشعبية يُجمع من صفوف المعاملات المحفوظة.
+  -- إجمالي الشعبية يُجمع من صفوف المعاملات المحفوظة (بلا حساسية لحالة الأحرف).
+  -- قد تكون الدالة مغلَّفة بغلاف فحص التعطيل (20271207000000) الذي يفوّض إلى
+  -- نسخة __suspended_impl؛ يُفحص جسم النسخة المنفِّذة فعلياً.
   v_total := pg_get_functiondef('public.aani_user_popularity(uuid)'::regprocedure);
-  if position('sum(gt.popularity_points)' in v_total) = 0 then
+  if position('sum(gt.popularity_points)' in lower(v_total)) = 0
+     and v_total ~* 'aani_user_popularity__suspended_impl'
+     and to_regprocedure('public.aani_user_popularity__suspended_impl(uuid)') is not null then
+    v_total := pg_get_functiondef('public.aani_user_popularity__suspended_impl(uuid)'::regprocedure);
+  end if;
+  if position('sum(gt.popularity_points)' in lower(v_total)) = 0 then
     raise exception 'aani_user_popularity must sum gift_transactions.popularity_points';
   end if;
 end $$;

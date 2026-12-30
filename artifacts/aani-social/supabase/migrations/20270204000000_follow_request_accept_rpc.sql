@@ -104,6 +104,7 @@ declare
   has_blocked_id boolean;
   null_rows bigint;
   duplicate_pairs bigint;
+  mismatch_rows bigint;
 begin
   select exists (
     select 1 from information_schema.columns
@@ -119,6 +120,14 @@ begin
     raise exception 'public.user_blocks لا يحتوي blocked_user_id ولا blocked_id — راجع مخطط الجدول قبل التطبيق';
   end if;
 
+  -- العكس أيضاً: القاعدة الجديدة أنشأت blocked_user_id فقط بينما الترحيلات
+  -- اللاحقة (20270225) تتوقع العمودين معاً كما في الإنتاج.
+  if not has_blocked_id then
+    execute 'alter table public.user_blocks add column blocked_id uuid';
+    execute 'update public.user_blocks set blocked_id = blocked_user_id where blocked_id is null';
+    has_blocked_id := true;
+  end if;
+
   if not has_blocked_user_id then
     -- عمود بلا NOT NULL أولاً، حتى لا يفشل الإضافة على صفوف قائمة.
     -- لا نضيف مفتاحاً أجنبياً هنا: blocked_id يحمل أصلاً FK بـON DELETE CASCADE،
@@ -131,7 +140,17 @@ begin
     -- عمود موجود مسبقاً (ترحيل جزئي سابق): أكمل ما بقي فارغاً من blocked_id.
     if has_blocked_id then
       execute 'update public.user_blocks set blocked_user_id = blocked_id where blocked_user_id is null';
+      execute 'update public.user_blocks set blocked_id = blocked_user_id where blocked_id is null';
     end if;
+  end if;
+
+  -- كشف تعارض صريح بين العمودين: صف يحمل قيمتين مختلفتين لا يُستبدل بصمت.
+  -- الشرط `is distinct from` يغطي أي اختلاف بعد ملء الفراغات أعلاه. لا صف
+  -- يُحذف ولا تُستبدل قيمة؛ يتوقف الترحيل برسالة تحمل عدد الصفوف المتعارضة،
+  -- والمعاملة كلها تتراجع فلا يبقى تطبيق جزئي.
+  execute 'select count(*) from public.user_blocks where blocked_id is distinct from blocked_user_id' into mismatch_rows;
+  if mismatch_rows > 0 then
+    raise exception 'public.user_blocks: % صفاً تختلف فيه قيمتا blocked_id و blocked_user_id — أوقف الترحيل ولم تُعدَّل أي بيانات', mismatch_rows;
   end if;
 
   -- لا صف بلا قيمة بعد النقل (وإلا فُقدت علاقة حظر بصمت).

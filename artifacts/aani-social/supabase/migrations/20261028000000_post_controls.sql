@@ -35,6 +35,11 @@ create table if not exists public.post_feedback (
   constraint aani_post_feedback_post_user_unique unique (post_id, user_id)
 );
 
+-- 20261027000000 أنشأ الجدول بلا updated_at، و create table if not exists هنا
+-- يتخطاه، فأضف العمود صراحةً حتى يعمل الفهرس أدناه على قاعدة فارغة.
+alter table public.post_feedback
+  add column if not exists updated_at timestamptz not null default now();
+
 create index if not exists aani_post_feedback_user_idx
   on public.post_feedback (user_id, updated_at desc);
 create index if not exists aani_post_feedback_post_idx
@@ -116,7 +121,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 begin
   if exists (
     select 1 from public.posts p
@@ -127,7 +132,7 @@ begin
       using errcode = '42501';
   end if;
   return new;
-end $;
+end $$;
 
 drop trigger if exists aani_comments_closed_guard on public.comments;
 create trigger aani_comments_closed_guard
