@@ -655,6 +655,58 @@ test('CreatePostModal: نصوص وصف المنشور ونوعه ووجهة ال
   assert.deepEqual(findings, [], `نصوص وصف المنشور ونوعه ووجهة النشر ما زالت ثابتة في CreatePostModal: ${findings.join(' | ')}`);
 });
 
+test('CreatePostModal: اكتمال ترجمة الأدوات والصوت والنشر بلا نصوص عربية ثابتة', () => {
+  const source = readFileSync(new URL('../components/CreatePostModal.tsx', import.meta.url), 'utf8');
+  for (const key of [
+    'addLocation',
+    'addLink',
+    'mentionAccount',
+    'collapseTagTools',
+    'searchByNameOrUsername',
+    'placeNameOrAddress',
+    'linkPlaceholder',
+    'add',
+    'locating',
+    'useMyCurrentLocation',
+    'autoSoundBackgroundHint',
+    'changeMedia',
+    'removeBackground',
+    'stopSoundPreview',
+    'playSoundPreview',
+    'changeSound',
+    'change',
+    'removeSound',
+    'soundOwner',
+    'soundFromLibrary',
+    'locationTitle',
+    'linkTitle',
+    'mentionPerson',
+    'mentionTitle',
+    'selectSoundFromLibrary',
+    'musicTitle',
+    'publishing',
+    'publish',
+  ]) {
+    assert.ok(source.includes(`t('posts.${key}'`), `CreatePostModal لا يستخدم المفتاح posts.${key}`);
+  }
+
+  const sf = ts.createSourceFile('CreatePostModal.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const arabic = /[\u0600-\u06FF]/;
+  const findings: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node)) {
+      const text = node.getText(sf).trim();
+      if (arabic.test(text)) findings.push(text);
+    }
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      if (arabic.test(node.text)) findings.push(node.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  assert.deepEqual(findings, [], `نصوص عربية ثابتة باقية في CreatePostModal: ${findings.join(' | ')}`);
+});
+
 test('الشاشات المحوَّلة تستخدم مفاتيح الترجمة', () => {
   const files = [
     '../pages/AuthPage.tsx',

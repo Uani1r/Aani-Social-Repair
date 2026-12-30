@@ -985,7 +985,11 @@ test('إعلان نافذة الشعبية: AdMob على Android وiOS وGAM ع�
 
 test('وسم الشعبية: عملة ذهبية موحّدة بدل الإيموجي، والتفاصيل ظاهرة فوق زر الإرسال', () => {
   assert.equal(goldCoin.includes('viewBox="0 0 24 24"'), true, 'صورة العملة الذهبية مفقودة');
-  assert.equal(goldCoin.includes('aria-label="عملة ذهبية"'), true, 'نص بديل للعملة مفقود');
+  assert.equal(
+    goldCoin.includes("aria-label={t('ui.goldCoinAria')}"),
+    true,
+    'نص بديل العملة لا يستخدم مفتاح الترجمة',
+  );
   assert.equal(goldCoin.includes('fill="#FFD24A"'), true, 'وجه العملة الذهبي تغيّر');
   assert.equal(goldCoin.includes('fill="#B7791F"'), true, 'حافة العملة الذهبية تغيّرت');
   assert.equal(goldCoin.includes('$'), true, 'علامة الدولار مفقودة');

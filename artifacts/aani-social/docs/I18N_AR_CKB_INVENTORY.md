@@ -19,12 +19,12 @@
 
 - ملفات المصدر المفحوصة (AST): 546
 - الملفات التي تستورد i18n: 51
-- مفاتيح i18n مستخدمة فعلياً في الكود: 1263 (موضع استدعاء: 1507)
-- إجمالي المفاتيح في ar.json: 1446 / ckb.json: 1446 / en.json: 1446
+- مفاتيح i18n مستخدمة فعلياً في الكود: 1290 (موضع استدعاء: 1537)
+- إجمالي المفاتيح في ar.json: 1473 / ckb.json: 1473 / en.json: 1473
 - مفاتيح غير مستخدمة في الكود: 183
 - مفاتيح ناقصة: ar=0 ckb=0 en=0
 - قيم فارغة: 0
-- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4042 (عربية: 4036، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
+- نصوص واجهة ثابتة غير محوَّلة إلى i18n: 4012 (عربية: 4006، إنجليزية: 1، أخرى بلا حروف عربية/لاتينية: 5)
 
 ### أسباب الاستثناء (نصوص لا تظهر للمستخدم أو تقنية)
 
@@ -54,7 +54,7 @@
 | [components/comments/CommentMediaPreview.tsx](../src/components/comments/CommentMediaPreview.tsx) | 2 | نعم | 0 |
 | [components/comments/CommentMentionSuggestions.tsx](../src/components/comments/CommentMentionSuggestions.tsx) | 1 | نعم | 0 |
 | [components/CommentsDrawer.tsx](../src/components/CommentsDrawer.tsx) | 57 | نعم | 0 |
-| [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | 30 | نعم | 30 |
+| [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | 60 | نعم | 0 |
 | [components/DefaultAvatar.tsx](../src/components/DefaultAvatar.tsx) | 1 | نعم | 0 |
 | [components/EarnFreeAdButton.tsx](../src/components/EarnFreeAdButton.tsx) | 1 | نعم | 0 |
 | [components/EmptyState.tsx](../src/components/EmptyState.tsx) | 2 | نعم | 0 |
@@ -137,7 +137,6 @@
 | [components/story/StoryViewersPanel.tsx](../src/components/story/StoryViewersPanel.tsx) | stories | 33 | لا |
 | [features/core-accounts/components/FounderPanel.tsx](../src/features/core-accounts/components/FounderPanel.tsx) | common | 33 | لا |
 | [lib/ads/adFailureDiagnostics.ts](../src/lib/ads/adFailureDiagnostics.ts) | ads | 31 | لا |
-| [components/CreatePostModal.tsx](../src/components/CreatePostModal.tsx) | common | 30 | نعم (جزئياً) |
 | [components/SoundPickerSheet.tsx](../src/components/SoundPickerSheet.tsx) | common | 29 | لا |
 | [components/StoryEditorTools.tsx](../src/components/StoryEditorTools.tsx) | stories | 27 | لا |
 | [features/core-accounts/components/OfficialComposer.tsx](../src/features/core-accounts/components/OfficialComposer.tsx) | common | 27 | لا |
@@ -349,7 +348,7 @@
 
 ## 6. قائمة النصوص غير المحوَّلة (تفصيل كامل)
 
-<details><summary>4042 نصاً — المسار والسطر والنص والقسم والنوع</summary>
+<details><summary>4012 نصاً — المسار والسطر والنص والقسم والنوع</summary>
 
 | المسار | السطر | النص | القسم | النوع | الحالة |
 |---|---|---|---|---|---|
@@ -557,36 +556,6 @@
 | components/CloseFriendsSheet.tsx | 211 | ابحث عن الأصدقاء المتبادلين | common | سمة JSX | الملف غير محوَّل |
 | components/CloseFriendsSheet.tsx | 215 | تظهر هنا الحسابات التي تتابعك وتتابعها. لا يُرسل إشعار عند تعديل القائمة. | common | JSX | الملف غير محوَّل |
 | components/CloseFriendsSheet.tsx | 222 | تعذر تحميل القائمة. حاول مرة أخرى. | common | JSX | الملف غير محوَّل |
-| components/CreatePostModal.tsx | 450 | إضافة موقع | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 450 | إضافة رابط | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 450 | الإشارة إلى حساب | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 452 | طي أدوات الوسوم | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 465 | ابحث بالاسم أو اسم المستخدم | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 508 | اسم المكان أو عنوانه | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 508 | example.com أو https://... | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 512 | إضافة | common | JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 525 | جارٍ تحديد الموقع... | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 525 | استخدم موقعي الحالي | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 537 | خلفية تلقائية مولّدة من الصوت — انشرها فوراً أو استبدلها بفيديو/صورة. | common | JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 546 | تغيير الوسائط | common | JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 555 | إزالة الخلفية | common | JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 571 | إيقاف معاينة الصوت | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 571 | تشغيل معاينة الصوت | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 580 | تغيير الصوت | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 584 | تغيير | common | JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 589 | إزالة الصوت | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 598 | صاحب الصوت: ${…} | common | ديناميكي (template) | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 598 | صوت من المكتبة | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 621 | إضافة موقع | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 622 | الموقع | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 630 | إضافة رابط | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 631 | رابط | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 639 | الإشارة إلى شخص | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 640 | منشن | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 648 | اختيار صوت من مكتبة الأصوات | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 649 | موسيقى | common | سمة JSX | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 664 | جاري النشر… | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
-| components/CreatePostModal.tsx | 664 | نشر | common | literal عربي | الملف محوَّل — النص لم يُحوَّل |
 | components/CustomAllowedCommentersModal.tsx | 118 | إغلاق اختيار المعلقين | common | سمة JSX | الملف غير محوَّل |
 | components/CustomAllowedCommentersModal.tsx | 127 | أشخاص مسموح لهم بالتعليق | common | JSX | الملف غير محوَّل |
 | components/CustomAllowedCommentersModal.tsx | 128 | اختر من بين الحسابات ذات المتابعة المتبادلة | common | JSX | الملف غير محوَّل |
