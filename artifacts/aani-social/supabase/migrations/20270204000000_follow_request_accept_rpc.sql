@@ -119,6 +119,14 @@ begin
     raise exception 'public.user_blocks لا يحتوي blocked_user_id ولا blocked_id — راجع مخطط الجدول قبل التطبيق';
   end if;
 
+  -- العكس أيضاً: القاعدة الجديدة أنشأت blocked_user_id فقط بينما الترحيلات
+  -- اللاحقة (20270225) تتوقع العمودين معاً كما في الإنتاج.
+  if not has_blocked_id then
+    execute 'alter table public.user_blocks add column blocked_id uuid';
+    execute 'update public.user_blocks set blocked_id = blocked_user_id where blocked_id is null';
+    has_blocked_id := true;
+  end if;
+
   if not has_blocked_user_id then
     -- عمود بلا NOT NULL أولاً، حتى لا يفشل الإضافة على صفوف قائمة.
     -- لا نضيف مفتاحاً أجنبياً هنا: blocked_id يحمل أصلاً FK بـON DELETE CASCADE،
