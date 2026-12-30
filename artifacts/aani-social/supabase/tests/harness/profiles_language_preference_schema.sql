@@ -10,5 +10,6 @@ create table if not exists public.profiles (
   notification_settings jsonb not null default '{"messages": true, "followers": true, "interactions": true, "stories": true}'::jsonb,
   appearance_preference text not null default 'dark' check (appearance_preference in ('dark', 'light', 'system')),
   hd_uploads boolean not null default true,
-  data_saver boolean not null default false
+  data_saver boolean not null default false,
+  constraint profiles_language_username_pair_test_check check (language_preference <> 'ckb' or username <> '')
 );
