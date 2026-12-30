@@ -378,8 +378,8 @@ export default function CreatePostModal({
             value={postText}
             onChange={event => onPostTextChange(event.target.value)}
             maxLength={2000}
-            placeholder="اكتب وصفاً للمنشور..."
-            aria-label="اكتب وصفاً للمنشور"
+            placeholder={t('posts.postDescriptionPlaceholder')}
+            aria-label={t('posts.postDescriptionLabel')}
             className="max-h-[120px] min-h-[60px] mb-3 w-full resize-none overflow-y-auto rounded-xl border border-white/10 bg-[#2a2a35] p-3 text-right text-[15px] leading-[1.8] text-white outline-none transition-colors placeholder:text-gray-400 focus:border-pink-400/50"
             rows={2}
           />
@@ -387,41 +387,41 @@ export default function CreatePostModal({
 
         {/* اختيار نوع المنشور مع بقاء الصوت المختار مرفقاً */}
         {(onPickImage || onPickVideo) && (
-          <div className="mx-6 flex items-center gap-2" role="group" aria-label="نوع المنشور">
+          <div className="mx-6 flex items-center gap-2" role="group" aria-label={t('posts.postType')}>
             <button
               type="button"
-              aria-label="اختيار صورة للمنشور"
+              aria-label={t('posts.selectPostImage')}
               onClick={() => onPickImage?.()}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${fileType === 'image' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'}`}
             >
               <ImageIcon size={15} />
-              صورة
+              {t('posts.image')}
             </button>
             <button
               type="button"
-              aria-label="اختيار فيديو للمنشور"
+              aria-label={t('posts.selectPostVideo')}
               onClick={() => onPickVideo?.()}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${fileType === 'video' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/[0.08]'}`}
             >
               <Video size={15} />
-              فيديو
+              {t('posts.video')}
             </button>
             <span className={`flex flex-1 items-center justify-center rounded-xl border px-3 py-2 text-xs font-semibold ${selectedFiles.length === 0 ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-white/[0.04] text-white/60'}`}>
-              نص
+              {t('posts.textPostType')}
             </span>
           </div>
         )}
 
-        <section className="mx-6 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5" aria-label="وجهة النشر">
-          <p className="mb-1.5 text-right text-xs font-semibold text-white/70">مكان ظهور المنشور</p>
-          <div className="grid grid-cols-2 gap-2" role="group" aria-label="وجهة النشر">
+        <section className="mx-6 rounded-2xl border border-white/10 bg-white/[0.04] p-2.5" aria-label={t('posts.postDestination')}>
+          <p className="mb-1.5 text-right text-xs font-semibold text-white/70">{t('posts.postDestinationDescription')}</p>
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label={t('posts.postDestination')}>
             <button
               type="button"
               aria-pressed={destination === 'feed'}
               onClick={() => onDestinationChange('feed')}
               className={`rounded-xl border px-3 py-2 text-sm font-semibold transition ${destination === 'feed' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-black/20 text-white/60 hover:bg-white/[0.06]'}`}
             >
-              الواجهة الرئيسية
+              {t('posts.feedDestination')}
             </button>
             <button
               type="button"
@@ -429,11 +429,11 @@ export default function CreatePostModal({
               onClick={() => onDestinationChange('reels')}
               className={`rounded-xl border px-3 py-2 text-sm font-semibold transition ${destination === 'reels' ? 'border-pink-400/60 bg-pink-500/15 text-white' : 'border-white/10 bg-black/20 text-white/60 hover:bg-white/[0.06]'}`}
             >
-              الريلز
+              {t('posts.reelsDestination')}
             </button>
           </div>
           {destination === 'reels' && fileType === 'image' && (
-            <p className="mt-1 text-right text-[10px] text-white/45">سيُنشر كريل بصري — أضف موسيقى من زر الموسيقى ليصاحب الصورة.</p>
+            <p className="mt-1 text-right text-[10px] text-white/45">{t('posts.visualReelHint')}</p>
           )}
         </section>
 
