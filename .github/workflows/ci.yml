@@ -2004,7 +2004,7 @@ jobs:
       - name: Build the story create, reshare and emit ACL harness
         run: |
           set -euo pipefail
-          psql -v ON_ERROR_STOP=1 -c "drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;"
+          psql -v ON_ERROR_STOP=1 -c "drop schema if exists public cascade; drop schema if exists auth cascade; drop schema if exists realtime cascade; create schema public;"
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/harness/aani_story_reshare_schema.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261108000000_story_followers_reshare_security.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261113000000_story_create_security_definer.sql
