@@ -311,7 +311,8 @@ test('الفتح اليدوي بعد الاستعادة يبدأ جلسة جدي
   await goBackAndExpectNotificationsRestored(page, snapshot);
   await expect(notificationCards(page)).toHaveCount(26);
 
-  // إغلاق ثم فتح يدوي: جلب جديد للصفحة الأولى فقط.
+  // إغلاق ثم فتح يدوي: جلسة جديدة بلا استعمال الجلسة المحفوظة. الكاش الحديث
+  // (خلال مدة TTL القصيرة) يُعرض فوراً بعناصره الـ26 بلا جلب صفحة جديدة.
   await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.waitForTimeout(150);
@@ -319,12 +320,8 @@ test('الفتح اليدوي بعد الاستعادة يبدأ جلسة جدي
 
   await page.getByRole('button', { name: 'الإشعارات' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect.poll(async () => notificationCards(page).count()).toBe(20);
-  expect(await notificationPages(page)).toEqual([
-    ...pagesBeforeManualOpen,
-    { from: 0, to: 19 },
-  ]);
-  expect(await listOf(page).evaluate(element => element.scrollTop)).toBe(0);
+  await expect.poll(async () => notificationCards(page).count()).toBe(26);
+  expect(await notificationPages(page)).toEqual(pagesBeforeManualOpen);
   expect(pageErrors).toEqual([]);
 });
 

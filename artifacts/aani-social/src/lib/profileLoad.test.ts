@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { applyLoadedVerification, mergeLoadedProfile, shouldPreserveLoadedProfile, shouldReloadProfileOnOnline } from './profileLoad';
+import { applyLoadedVerification, isProfileLoadResultCurrent, mergeLoadedProfile, shouldPreserveLoadedProfile, shouldReloadProfileOnOnline } from './profileLoad';
 import type { ConditionalProfileFieldsResult } from './profileFields';
 
 // اختبار رجعي: الشارة المقروءة من `fetchProfileVerification` تُضاف إلى صف الملف
@@ -260,27 +260,82 @@ test('صفحة الملف تحفظ القيم السابقة عند فشل ال�
 
 test('عودة الاتصال لا تعيد تحميل ملف جاهز دون انقطاع أو فشل', () => {
   assert.equal(
-    shouldReloadProfileOnOnline({ profileLoaded: true, offlinePreview: false, profileFailed: false }),
+    shouldReloadProfileOnOnline({ profileState: 'ready', profileLoaded: true, offlinePreview: false }),
     false,
     'ملف جاهز دون انقطاع: لا إعادة تحميل',
   );
   // ملف في معاينة Offline: إعادة محاولة واحدة عند عودة الاتصال.
   assert.equal(
-    shouldReloadProfileOnOnline({ profileLoaded: true, offlinePreview: true, profileFailed: false }),
+    shouldReloadProfileOnOnline({ profileState: 'ready', profileLoaded: true, offlinePreview: true }),
     true,
     'معاينة Offline تستحق إعادة المحاولة',
   );
   // فشل سابق: يُسمح بإعادة المحاولة حتى لو بلا ملف.
   assert.equal(
-    shouldReloadProfileOnOnline({ profileLoaded: false, offlinePreview: false, profileFailed: true }),
+    shouldReloadProfileOnOnline({ profileState: 'failed', profileLoaded: false, offlinePreview: false }),
     true,
     'فشل سابق يسمح بإعادة المحاولة',
   );
   // غياب الملف المطلوب (مثلاً بعد تبديل حساب): يعاد الجلب لحساب المستخدم الحالي فقط.
   assert.equal(
-    shouldReloadProfileOnOnline({ profileLoaded: false, offlinePreview: false, profileFailed: false }),
+    shouldReloadProfileOnOnline({ profileState: 'missing', profileLoaded: false, offlinePreview: false }),
     true,
     'غياب الملف المطلوب يعيد المحاولة',
+  );
+});
+
+test('حالة loading تمنع online دائماً حتى لو كان الملف غائباً أو في معاينة', () => {
+  assert.equal(
+    shouldReloadProfileOnOnline({ profileState: 'loading', profileLoaded: false, offlinePreview: false }),
+    false,
+    'طلب الملف الأول ما زال جارياً: لا يبدأ online طلباً ثانياً',
+  );
+  assert.equal(
+    shouldReloadProfileOnOnline({ profileState: 'loading', profileLoaded: true, offlinePreview: true }),
+    false,
+    'حالة loading تمنع إعادة المحاولة في كل الحالات',
+  );
+  // بعد تحول الحالة إلى failed يعود السماح بإعادة المحاولة.
+  assert.equal(
+    shouldReloadProfileOnOnline({ profileState: 'failed', profileLoaded: false, offlinePreview: false }),
+    true,
+    'failed بعد loading تسمح بإعادة المحاولة',
+  );
+});
+
+test('تبديل الحساب ومكافحة النتائج المتأخرة: طلب الحساب السابق لا يستبدل الجديد', () => {
+  // طلب الحساب u1 بدأ بالرقم 1 ثم بدأ طلب الحساب u2 بالرقم 2.
+  assert.equal(
+    isProfileLoadResultCurrent({ requestId: 1, currentRequestId: 2, requestUserId: 'u1', currentUserId: 'u2' }),
+    false,
+    'نتيجة الحساب السابق لا تُطبَّق بعد تبديل الحساب',
+  );
+  // حتى لو بقي رقم الطلب نفسه، اختلاف هوية الحساب يكفي للإبطال.
+  assert.equal(
+    isProfileLoadResultCurrent({ requestId: 2, currentRequestId: 2, requestUserId: 'u1', currentUserId: 'u2' }),
+    false,
+    'هوية الحساب مختلفة: النتيجة غير صالحة',
+  );
+  assert.equal(
+    isProfileLoadResultCurrent({ requestId: 2, currentRequestId: 2, requestUserId: 'u1', currentUserId: 'u1' }),
+    true,
+    'نفس الطلب ونفس الحساب: النتيجة صالحة',
+  );
+  // إعادة المحاولة بعد الفشل تأخذ رقماً جديداً فتبقى ممكنة، والطلب القديم يفشل الفحص.
+  assert.equal(
+    isProfileLoadResultCurrent({ requestId: 1, currentRequestId: 3, requestUserId: 'u1', currentUserId: 'u1' }),
+    false,
+    'طلب قديم بعد إعادة المحاولة لا يُطبَّق',
+  );
+  assert.equal(
+    isProfileLoadResultCurrent({ requestId: 3, currentRequestId: 3, requestUserId: 'u1', currentUserId: 'u1' }),
+    true,
+    'طلب إعادة المحاولة الجديد صالح',
+  );
+  // غياب الحساب الحالي (خروج) يُبطل أي طلب جارٍ.
+  assert.equal(
+    isProfileLoadResultCurrent({ requestId: 3, currentRequestId: 3, requestUserId: 'u1', currentUserId: null }),
+    false,
   );
 });
 
@@ -289,10 +344,32 @@ test('الخطاف يستعمل مراجع الحالة الحالية في مس
   assert.match(source, /const offlinePreviewRef = useRef\(false\);/);
   assert.match(source, /offlinePreviewRef\.current = offlinePreview;/);
   assert.match(source, /const shouldReload = shouldReloadProfileOnOnline\(\{/);
+  assert.match(source, /profileState: profileStateRef\.current/);
   assert.match(source, /profileLoaded: profileRef\.current\?\.id === user\.id/);
   assert.match(source, /offlinePreview: offlinePreviewRef\.current/);
-  assert.match(source, /profileFailed: profileStateRef\.current === 'failed'/);
   assert.match(source, /if \(shouldReload\) void loadProfileData\(\);/);
   // تبديل الحساب: معرّف الملف السابق لا يُعدّ ملفاً جاهزاً للحساب الجديد.
   assert.match(source, /profileRef\.current\?\.id === user\.id/);
+});
+
+test('الخطاف يحدث مرجع الحالة متزامناً قبل أي await ويحمي هوية نتيجة الطلب', () => {
+  const source = readFileSync(new URL('../hooks/useAppSession.ts', import.meta.url), 'utf8');
+  // دالة موحدة تحدث المرجع والحالة معاً، ولا يوجد تحديث للحالة يتجاوز المرجع.
+  assert.match(source, /const setProfileStateSynced = useCallback\(\(next: ProfileLoadState\) => \{\s*profileStateRef\.current = next;\s*setProfileState\(next\);\s*\}, \[\]\);/);
+  assert.doesNotMatch(source, /profileStateRef\.current = profileState;/, 'المرجع لم يعد يُحدَّث عبر التصيير وحده');
+  const directStateSetCalls = source.match(/[^A-Za-z]setProfileState\(/g) ?? [];
+  assert.equal(directStateSetCalls.length, 1, 'كل تحديثات الحالة تمر عبر الدالة المتزامنة وحدها');
+  // بداية loadProfileData: loading يُكتب في المرجع قبل أول await.
+  const loadStartIndex = source.indexOf('const loadProfileData = useCallback');
+  const loadStart = source.slice(loadStartIndex, source.indexOf('try {', loadStartIndex));
+  assert.match(loadStart, /setProfileStateSynced\('loading'\);/);
+  assert.doesNotMatch(loadStart, /\bawait\b/, 'تحديث loading يسبق أي await');
+  // isCurrent يتحقق من رقم الطلب ومن هوية الحساب الحالية.
+  assert.match(source, /isProfileLoadResultCurrent\(\{/);
+  assert.match(source, /requestUserId,/);
+  assert.match(source, /currentUserId: sessionUserRef\.current\?\.id/);
+  // حدث مصادقة يغيّر الحساب يبطل الطلب السابق فوراً.
+  assert.match(source, /if \(nextUserId !== previousUserId\) \{\s*profileRequestRef\.current \+= 1;/);
+  // الخروج/غياب الجلسة يعيد الحالة والمرجع إلى idle.
+  assert.match(source, /profileRequestRef\.current \+= 1;[\s\S]{0,160}setProfileStateSynced\('idle'\);/);
 });

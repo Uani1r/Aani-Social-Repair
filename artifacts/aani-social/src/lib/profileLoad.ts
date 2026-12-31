@@ -1,3 +1,4 @@
+import type { ProfileLoadState } from '@/lib/authGate';
 import type {
   ConditionalProfileFields,
   ConditionalProfileFieldsResult,
@@ -31,16 +32,35 @@ export function shouldPreserveLoadedProfile(params: {
 /**
  * هل يُعاد تحميل الملف عند حدث online؟
  *
- * لا إعادة تحميل إذا كان الملف الحالي جاهزاً ولم يكن في معاينة Offline ولم
- * يحدث فشل سابق. وتُعاد المحاولة عند فشل سابق أو معاينة Offline أو غياب
- * الملف المطلوب. دالة نقية تُختبر وحدها.
+ * القاعدة الأولى: إذا كانت حالة الملف الحالية loading فالطلب جارٍ ولا يُبدأ
+ * طلب ثانٍ أبداً. بعد ذلك: failed أو offlinePreview أو غياب الملف المطلوب
+ * تسمح بإعادة المحاولة، والملف الجاهز دون انقطاع أو فشل لا يُعاد تحميله.
+ * دالة نقية تُختبر وحدها.
  */
 export function shouldReloadProfileOnOnline(params: {
+  profileState: ProfileLoadState;
   profileLoaded: boolean;
   offlinePreview: boolean;
-  profileFailed: boolean;
 }): boolean {
-  return params.profileFailed || params.offlinePreview || !params.profileLoaded;
+  if (params.profileState === 'loading') return false;
+  return params.profileState === 'failed' || params.offlinePreview || !params.profileLoaded;
+}
+
+/**
+ * هل نتيجة طلب ملف ما زالت صالحة للتطبيق؟ يجب أن تكون الأحدث (نفس رقم الطلب)
+ * وأن تطابق هوية الحساب التي بدأ بها الطلب الهوية الحالية؛ فنتيجة حساب سابق
+ * انتهت متأخرة لا تستبدل ملف الحساب الجديد، وإعادة المحاولة بعد الفشل تأخذ
+ * رقماً جديداً فتبقى ممكنة.
+ */
+export function isProfileLoadResultCurrent(params: {
+  requestId: number;
+  currentRequestId: number;
+  requestUserId: string;
+  currentUserId: string | null | undefined;
+}): boolean {
+  return params.requestId === params.currentRequestId
+    && Boolean(params.requestUserId)
+    && params.currentUserId === params.requestUserId;
 }
 
 /**
