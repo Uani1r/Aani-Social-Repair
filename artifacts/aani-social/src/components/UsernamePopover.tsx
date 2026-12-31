@@ -61,6 +61,8 @@ export default function UsernamePopover({
   const [state, setState] = useState<PopoverState>({ status: 'idle', info: null, error: '' });
 
   const accountId = typeof userId === 'string' ? userId.trim() : '';
+  const accountIdRef = useRef(accountId);
+  accountIdRef.current = accountId;
   const hasDirectInfo = isValidFounderNumber(founderNumber) && isValidCreatedAt(createdAt);
   const directInfo: AccountMiniInfo | null = hasDirectInfo
     ? { founderNumber, createdAt }
@@ -90,6 +92,8 @@ export default function UsernamePopover({
     if (!accountId) return;
     setState({ status: 'loading', info: null, error: '' });
     const result = await loadAccountMiniInfo(accountId, force);
+    // لا تُسند نتيجة حساب سابق بعد تغيّر الحساب المرتبط بالعنصر.
+    if (accountIdRef.current !== accountId) return;
     if (result.ok) {
       setState({ status: 'ready', info: result.info, error: '' });
     } else {

@@ -203,30 +203,37 @@ export default function StoryMentionPicker({ open, currentUserId, onClose, onCon
           {people.map(person => {
             const picked = selected.has(person.id);
             return (
-              <button
+              <div
                 key={person.id}
-                type="button"
                 onClick={() => toggle(person)}
-                className="mb-1 flex w-full items-center gap-4 rounded-2xl px-2 py-2 text-right transition active:scale-[0.99] hover:bg-white/10"
+                className="relative mb-1 flex w-full cursor-pointer items-center gap-4 rounded-2xl px-2 py-2 text-right transition active:scale-[0.99] hover:bg-white/10"
               >
-                <ProfileAvatar src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                <UserIdentity
-                  userId={person.id}
-                  name={displayName(person)}
-                  username={person.username}
-                  verified={(person as { is_verified?: boolean }).is_verified === true}
-                  className="min-w-0 flex-1"
-                  nameClassName="text-[12px] font-bold text-white"
-                  usernameClassName="text-[10px] text-white/50"
+                <button
+                  type="button"
+                  aria-label={`${picked ? 'إلغاء تحديد' : 'تحديد'} ${displayName(person)}`}
+                  aria-pressed={picked}
+                  className="absolute inset-0 z-0 cursor-pointer rounded-2xl"
                 />
-                <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
-                    picked ? 'border-white bg-white text-[#121212]' : 'border-white/30 text-transparent'
-                  }`}
-                >
-                  <Check size={13} />
-                </span>
-              </button>
+                <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-4">
+                  <ProfileAvatar src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                  <UserIdentity
+                    userId={person.id}
+                    name={displayName(person)}
+                    username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
+                    className="min-w-0 flex-1"
+                    nameClassName="text-[12px] font-bold text-white"
+                    usernameClassName="text-[10px] text-white/50"
+                  />
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+                      picked ? 'border-white bg-white text-[#121212]' : 'border-white/30 text-transparent'
+                    }`}
+                  >
+                    <Check size={13} />
+                  </span>
+                </div>
+              </div>
             );
           })}
 

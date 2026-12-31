@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { Search, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
@@ -146,6 +146,7 @@ const scoreProfileMatch = (profile: Profile, normalizedQuery: string): number =>
 };
 
 export default function SearchPage({ userId }: { userId: string }) {
+  const [, navigate] = useLocation();
   const cachedSearch = searchStateCache.get(userId);
   const [term, setTerm] = useState(cachedSearch?.term || '');
   const [profiles, setProfiles] = useState<Profile[]>(cachedSearch?.profiles || []);
@@ -414,27 +415,41 @@ export default function SearchPage({ userId }: { userId: string }) {
             </button>
           </div>
           <div className="space-y-1">
-            {searchHistory.filter(profile => !blockedIds.has(profile.id)).map(profile => (
-              <div key={profile.id} className="flex items-center gap-2 py-2">
-                <Link
-                  href={`/profile/${encodeURIComponent(profile.id)}?from=search`}
+            {searchHistory.filter(profile => !blockedIds.has(profile.id)).map(profile => {
+              const profileHref = `/profile/${encodeURIComponent(profile.id)}?from=search`;
+              return (
+              <div key={profile.id} className="relative flex items-center gap-2 py-2">
+                <div
                   onClick={() => {
                     preserveSearchState();
                     addProfileToHistory(profile);
+                    navigate(profileHref);
                   }}
-                  className="flex min-w-0 flex-1 items-center gap-3"
+                  className="relative flex min-w-0 flex-1 cursor-pointer items-center gap-3"
                 >
-                  <Avatar profile={profile} large />
-                  <UserIdentity
-                    userId={profile.id}
-                    name={displayName(profile)}
-                    username={profile.username}
-                    verified={(profile as { is_verified?: boolean }).is_verified === true}
-                    className="min-w-0 flex-1"
-                    nameClassName="text-sm font-bold text-white"
-                    usernameClassName="text-xs text-zinc-400"
+                  <Link
+                    href={profileHref}
+                    aria-label={`الملف الشخصي لـ ${displayName(profile)}`}
+                    className="absolute inset-0 z-0 rounded-lg"
+                    onClick={event => {
+                      event.stopPropagation();
+                      preserveSearchState();
+                      addProfileToHistory(profile);
+                    }}
                   />
-                </Link>
+                  <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                    <Avatar profile={profile} large />
+                    <UserIdentity
+                      userId={profile.id}
+                      name={displayName(profile)}
+                      username={profile.username}
+                      verified={(profile as { is_verified?: boolean }).is_verified === true}
+                      className="min-w-0 flex-1"
+                      nameClassName="text-sm font-bold text-white"
+                      usernameClassName="text-xs text-zinc-400"
+                    />
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => deleteHistoryItem(profile.id)}
@@ -445,7 +460,8 @@ export default function SearchPage({ userId }: { userId: string }) {
                   <X size={17} strokeWidth={1.8} />
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -466,30 +482,47 @@ export default function SearchPage({ userId }: { userId: string }) {
 
       {!loading && !searchError && visibleProfiles.length > 0 && (
         <div className="card space-y-2 content-fade-in">
-          {visibleProfiles.map(profile => (
-            <Link
+          {visibleProfiles.map(profile => {
+            const profileHref = `/profile/${encodeURIComponent(profile.id)}?from=search`;
+            return (
+            <div
               key={profile.id}
-              href={`/profile/${encodeURIComponent(profile.id)}?from=search`}
-              onClick={() => {
-                preserveSearchState();
-                addProfileToHistory(profile);
-              }}
-              className="flex items-center justify-between rounded-xl p-2.5 hover:bg-zinc-800/50"
+              className="relative flex items-center justify-between rounded-xl p-2.5 hover:bg-zinc-800/50"
             >
-              <div className="flex min-w-0 items-center gap-4">
-                <Avatar profile={profile} large />
-                <UserIdentity
-                  userId={profile.id}
-                  name={displayName(profile)}
-                  username={profile.username}
-                  verified={(profile as { is_verified?: boolean }).is_verified === true}
-                  className="min-w-0 flex-1"
-                  nameClassName="text-sm font-bold text-white"
-                  usernameClassName="text-xs text-zinc-400"
+              <div
+                onClick={() => {
+                  preserveSearchState();
+                  addProfileToHistory(profile);
+                  navigate(profileHref);
+                }}
+                className="relative flex min-w-0 flex-1 cursor-pointer items-center"
+              >
+                <Link
+                  href={profileHref}
+                  aria-label={`الملف الشخصي لـ ${displayName(profile)}`}
+                  className="absolute inset-0 z-0 rounded-xl"
+                  onClick={event => {
+                    event.stopPropagation();
+                    preserveSearchState();
+                    addProfileToHistory(profile);
+                  }}
                 />
+                <div className="pointer-events-none relative z-10 flex min-w-0 items-center gap-4">
+                  <Avatar profile={profile} large />
+                  <UserIdentity
+                    userId={profile.id}
+                    name={displayName(profile)}
+                    username={profile.username}
+                    verified={(profile as { is_verified?: boolean }).is_verified === true}
+                    className="min-w-0 flex-1"
+                    nameClassName="text-sm font-bold text-white"
+                    usernameClassName="text-xs text-zinc-400"
+                  />
+                </div>
               </div>
-            </Link>
-          ))}
+            </div>
+            );
+          })}
         </div>
       )}
 

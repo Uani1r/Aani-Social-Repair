@@ -25,29 +25,37 @@ const CommentMentionSuggestions: React.FC<CommentMentionSuggestionsProps> = ({
       aria-label="اقتراحات المنشن"
     >
       {suggestions.map((person, index) => (
-        <button
+        <div
           key={person.id}
-          type="button"
-          role="option"
-          aria-selected={index === selectedIndex}
+          role="presentation"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onSelect(person)}
-          className={`flex w-full items-center gap-4 rounded-xl px-2 py-1.5 text-right text-xs transition ${
+          className={`relative flex w-full cursor-pointer items-center gap-4 rounded-xl px-2 py-1.5 text-right text-xs transition ${
             index === selectedIndex ? 'bg-zinc-800' : 'hover:bg-zinc-800/70'
           }`}
         >
-          <ProfileAvatar src={person.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
-
-          <UserIdentity
-            userId={person.id}
-            name={displayName(person)}
-            username={person.username}
-            verified={person.is_verified === true}
-            className="min-w-0 flex-1"
-            nameClassName="font-bold text-white"
-            usernameClassName="text-[10px] text-zinc-500"
-          />
-        </button>
+          <button
+            type="button"
+            role="option"
+            aria-selected={index === selectedIndex}
+            aria-label={`${displayName(person)} @${person.username}`}
+            className="relative z-10 flex shrink-0 cursor-pointer items-center rounded-full p-0"
+          >
+            <ProfileAvatar src={person.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
+            <span className="sr-only">{displayName(person)} @{person.username}</span>
+          </button>
+          <div className="flex min-w-0 flex-1 items-center">
+            <UserIdentity
+              userId={person.id}
+              name={displayName(person)}
+              username={person.username}
+              verified={person.is_verified === true}
+              className="min-w-0 flex-1"
+              nameClassName="font-bold text-white"
+              usernameClassName="text-[10px] text-zinc-500"
+            />
+          </div>
+        </div>
       ))}
     </div>
   );

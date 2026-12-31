@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { ChevronRight, Eye } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
@@ -29,6 +29,7 @@ import {
 } from './service';
 
 export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId: string }) {
+  const [, navigate] = useLocation();
   const [visitors, setVisitors] = useState<ProfileVisitor[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -164,6 +165,7 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
                   username: visitor.username ?? undefined,
                 }) || 'مستخدم';
                 const username = cleanUsername(visitor.username);
+                const profileHref = `/profile/${encodeURIComponent(visitor.userId)}`;
                 return (
                   <li
                     key={visitor.userId}
@@ -172,12 +174,18 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
                     data-name-row="true"
                     data-testid={`profile-visitor-${visitor.userId}`}
                   >
-                    <Link
-                      href={`/profile/${encodeURIComponent(visitor.userId)}`}
-                      aria-label={`الملف الشخصي لـ ${profileName}`}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
-                      data-testid={`profile-visitor-link-${visitor.userId}`}
+                    <div
+                      onClick={() => navigate(profileHref)}
+                      className="relative flex min-w-0 flex-1 cursor-pointer items-center gap-3"
                     >
+                      <Link
+                        href={profileHref}
+                        aria-label={`الملف الشخصي لـ ${profileName}`}
+                        className="absolute inset-0 z-0 cursor-pointer rounded-xl"
+                        data-testid={`profile-visitor-link-${visitor.userId}`}
+                        onClick={event => event.stopPropagation()}
+                      />
+                      <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
                       <Avatar
                         profile={{
                           id: visitor.userId,
@@ -224,7 +232,8 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
                           آخر زيارة: {formatVisitorLastVisit(visitor.lastVisitedAt)}
                         </time>
                       </div>
-                    </Link>
+                      </div>
+                    </div>
                     {currentUserId && visitor.userId !== currentUserId && (
                       <FollowButton
                         targetUserId={visitor.userId}

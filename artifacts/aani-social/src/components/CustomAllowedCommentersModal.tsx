@@ -157,27 +157,33 @@ export default function CustomAllowedCommentersModal({
           {!loading && !failed && visiblePeople.map(person => {
             const checked = selection.has(person.id);
             return (
-              <button
+              <div
                 key={person.id}
-                type="button"
-                aria-pressed={checked}
                 onClick={() => toggle(person.id)}
-                className="mb-1 flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-right transition hover:bg-white/[0.07]"
+                className="relative mb-1 flex w-full cursor-pointer items-center gap-3 rounded-2xl px-2.5 py-2.5 text-right transition hover:bg-white/[0.07]"
               >
-                <ProfileAvatar src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                <UserIdentity
-                  userId={person.id}
-                  name={displayName(person)}
-                  username={person.username}
-                  verified={(person as { is_verified?: boolean }).is_verified === true}
-                  className="min-w-0 flex-1"
-                  nameClassName="text-xs font-semibold text-white"
-                  usernameClassName="text-[10px] text-white/45"
+                <button
+                  type="button"
+                  aria-label={`${checked ? 'إلغاء تحديد' : 'تحديد'} ${displayName(person)}`}
+                  aria-pressed={checked}
+                  className="absolute inset-0 z-0 cursor-pointer rounded-2xl"
                 />
-                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border transition ${checked ? 'border-violet-400 bg-violet-500 text-white' : 'border-white/25 text-transparent'}`}>
-                  <Check size={13} />
-                </span>
-              </button>
+                <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                  <ProfileAvatar src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                  <UserIdentity
+                    userId={person.id}
+                    name={displayName(person)}
+                    username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
+                    className="min-w-0 flex-1"
+                    nameClassName="text-xs font-semibold text-white"
+                    usernameClassName="text-[10px] text-white/45"
+                  />
+                  <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full border transition ${checked ? 'border-violet-400 bg-violet-500 text-white' : 'border-white/25 text-transparent'}`}>
+                    <Check size={13} />
+                  </span>
+                </div>
+              </div>
             );
           })}
         </div>

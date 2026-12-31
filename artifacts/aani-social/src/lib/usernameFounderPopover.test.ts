@@ -39,6 +39,7 @@ Object.defineProperty(globalThis, 'React', {
 });
 const { createRoot } = await import('react-dom/client');
 const { default: UsernamePopover } = await import('../components/UsernamePopover');
+const { default: UserIdentity } = await import('../components/UserIdentity');
 const {
   formatAccountCreatedDate,
   formatAccountCreatedTime,
@@ -91,6 +92,9 @@ function mount(node: React.ReactNode) {
   });
   return {
     container,
+    rerender: (nextNode: React.ReactNode) => {
+      act(() => root.render(nextNode));
+    },
     unmount: () => {
       act(() => root.unmount());
       container.remove();
@@ -401,5 +405,87 @@ test('جميع مواضع عرض username المحددة تمرّر userId (أو
   const visitors = readFileSync(new URL('../features/profile-visitors/ProfileVisitorsScreen.tsx', import.meta.url), 'utf8');
   assert.match(likes, /<UsernamePopover userId=\{user\.id\}/);
   assert.match(visitors, /<UsernamePopover userId=\{visitor\.userId\}/);
+});
+
+test('النص البديل لاسم المستخدم غير متاح يبقى نصاً عادياً بلا قائمة ولا طلب', async () => {
+  const viewers = readFileSync(new URL('../components/story/StoryViewersPanel.tsx', import.meta.url), 'utf8');
+  assert.equal(
+    viewers.includes("username={cleanUsername(item.viewer?.username) || 'اسم المستخدم غير متاح'}"),
+    false,
+    'لا يُمرَّر النص البديل بوصفه username حقيقياً',
+  );
+  assert.match(viewers, /username=\{viewerUsername \|\| undefined\}/);
+  assert.match(viewers, /usernameFallback="اسم المستخدم غير متاح"/);
+
+  resetAccountMiniInfoCache();
+  rpcCalls.length = 0;
+  const fallbackView = mount(
+    React.createElement(UserIdentity, {
+      userId: 'missing-username',
+      name: 'مستخدم بلا اسم',
+      username: undefined,
+      usernameFallback: 'اسم المستخدم غير متاح',
+    }),
+  );
+  assert.match(fallbackView.container.textContent ?? '', /اسم المستخدم غير متاح/);
+  assert.equal(fallbackView.container.querySelector('.js-username-trigger'), null, 'النص البديل ليس عنصر ضغط');
+  assert.equal(fallbackView.container.querySelector('[role="button"]'), null, 'لا دور زر للنص البديل');
+  assert.equal(fallbackView.container.querySelector('[role="link"]'), null, 'لا دور رابط للنص البديل');
+  click(fallbackView.container.querySelector('.user-identity-username')!);
+  await flush();
+  assert.equal(popovers().length, 0, 'الضغط على النص البديل لا يفتح القائمة');
+  assert.equal(rpcCalls.length, 0, 'الضغط على النص البديل لا يطلب RPC');
+  fallbackView.unmount();
+
+  const realView = mount(
+    React.createElement(UserIdentity, {
+      userId: 'real-username',
+      name: 'مستخدم حقيقي',
+      username: 'real_user',
+      usernameFallback: 'اسم المستخدم غير متاح',
+    }),
+  );
+  assert.ok(realView.container.querySelector('.js-username-trigger'), 'اليوزر الحقيقي وحده داخل قائمة الحساب');
+  realView.unmount();
+});
+
+test('تغيّر userId يمحو بيانات الحساب السابق ولا تعرض نتيجة طلب قديم متأخر', async () => {
+  resetAccountMiniInfoCache();
+  rpcCalls.length = 0;
+  let resolveOld: (() => void) | null = null;
+  rpcImpl = async (_name, params) => {
+    const id = String(params.p_user_id);
+    if (id === 'account-old') {
+      return await new Promise(resolve => {
+        resolveOld = () => resolve({ data: [rowFor('account-old', { founder_number: 3 })], error: null });
+      }) as { data: unknown; error: unknown };
+    }
+    return { data: [rowFor(id, { founder_number: 9 })], error: null };
+  };
+  const view = mount(
+    React.createElement(UsernamePopover, { userId: 'account-old', username: 'old_user' }, 'old_user'),
+  );
+  click(view.container.querySelector('.js-username-trigger')!);
+  await flush();
+  assert.equal(typeof resolveOld, 'function', 'طلب الحساب السابق ما زال معلقاً');
+
+  view.rerender(
+    React.createElement(UsernamePopover, { userId: 'account-new', username: 'new_user' }, 'new_user'),
+  );
+  await flush();
+  assert.equal(popovers().length, 0, 'تغيّر الحساب يغلق القائمة ويمحو بيانات السابق');
+
+  click(view.container.querySelector('.js-username-trigger')!);
+  await flush();
+  const open = popovers().find(p => p.classList.contains('is-open'))!;
+  assert.match(open.querySelector('.mp-number')!.textContent ?? '', /#9$/);
+
+  // تصل نتيجة الحساب القديم متأخرة بعد عرض الحساب الجديد: يجب تجاهلها.
+  resolveOld!();
+  await flush();
+  const stillOpen = popovers().find(p => p.classList.contains('is-open'))!;
+  assert.match(stillOpen.querySelector('.mp-number')!.textContent ?? '', /#9$/);
+  assert.equal(stillOpen.textContent?.includes('#3'), false, 'لا تظهر بيانات الحساب السابق');
+  view.unmount();
 });
 

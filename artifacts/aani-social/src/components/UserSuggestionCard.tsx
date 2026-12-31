@@ -85,12 +85,19 @@ export default function UserSuggestionCard({
 
   return (
     <article className="flex w-full select-none items-center gap-3 rounded-[20px] border border-white/[0.04] bg-[#141414] px-3 py-3 text-right">
-      <button
-        type="button"
-        onClick={() => onOpenProfile(user.id)}
-        aria-label={name ? `فتح ملف ${name}` : 'فتح ملف المستخدم'}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl bg-transparent p-0 text-right outline-none transition-transform duration-150 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
+      <div
+        className="relative flex min-w-0 flex-1 items-center gap-3 rounded-2xl bg-transparent p-0 text-right outline-none transition-transform duration-150 active:scale-[0.985]"
       >
+        <button
+          type="button"
+          onClick={() => onOpenProfile(user.id)}
+          aria-label={name ? `فتح ملف ${name}` : 'فتح ملف المستخدم'}
+          className="absolute inset-0 z-0 cursor-pointer rounded-2xl focus-visible:ring-2 focus-visible:ring-[#e6a17b]"
+        ></button>
+        <div
+          onClick={() => onOpenProfile(user.id)}
+          className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3"
+        >
         <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full bg-[#242424] text-[#858585]">
           {showAvatarImage ? (
             <img
@@ -137,14 +144,15 @@ export default function UserSuggestionCard({
           </div>
           {username ? (
             <span className="mt-0.5 block truncate text-[12px] text-[#8e8e93]" dir="ltr">
-              @<UsernamePopover userId={user.id} username={username}>{username}</UsernamePopover>
+              <UsernamePopover userId={user.id} username={username}>@{username}</UsernamePopover>
             </span>
           ) : null}
           <span className="mt-0.5 block truncate text-[11px] text-[#c98d73]">{reasonLabel}</span>
         </div>
-      </button>
+        </div>
+      </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="relative z-10 flex shrink-0 items-center gap-1.5">
         <FollowButton
           targetUserId={user.id}
           currentUserId={currentUserId}

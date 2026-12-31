@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { MoreVertical, Trash2, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
@@ -64,6 +64,7 @@ export default function StoryHeader({
   onDeleteStory,
   onCloseViewer,
 }: StoryHeaderProps) {
+  const [, navigate] = useLocation();
   // قصة معاد نشرها: صورة صاحب القصة الأصلية متداخلة أسفل صورة الناشر.
   // الدائرة الصغيرة تظهر دائماً في وضع إعادة المشاركة، حتى لو غاب avatar_url
   // أو تعذّر جلب صاحب القصة الأصلية (تُعرض أيقونة رمادية افتراضية).
@@ -161,28 +162,36 @@ export default function StoryHeader({
               </Link>
             )}
             {/* اسم الناشر واسم المستخدم في عمود واحد بجانب الصورة */}
-            <Link
-              href={`/profile/${currentStory.user_id}`}
-              className="story-header-identity min-w-0 flex-1"
+            <div
+              onClick={() => navigate(`/profile/${currentStory.user_id}`)}
+              className="story-header-identity relative min-w-0 flex-1 cursor-pointer"
             >
-              <UserIdentity
-                userId={currentStory.author?.id ?? currentStory.user_id}
-                name={(
-                  <span className="flex min-w-0 items-center gap-1">
-                    <span>{displayName(currentStory.author)}</span>
-                    {currentStory.is_close_friends && (
-                      <span className="shrink-0 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[9px] font-semibold">
-                        أصدقاء مقربون
-                      </span>
-                    )}
-                  </span>
-                )}
-                username={currentStory.author?.username}
-                verified={currentStory.author?.is_verified === true}
-                nameClassName="text-xs font-bold text-white"
-                usernameClassName="text-[10px] text-zinc-300"
+              <Link
+                href={`/profile/${currentStory.user_id}`}
+                aria-label={`ملف ${displayName(currentStory.author) || 'ناشر القصة'}`}
+                className="absolute inset-0 z-0"
+                onClick={event => event.stopPropagation()}
               />
-            </Link>
+              <div className="pointer-events-none relative z-10 min-w-0">
+                <UserIdentity
+                  userId={currentStory.author?.id ?? currentStory.user_id}
+                  name={(
+                    <span className="flex min-w-0 items-center gap-1">
+                      <span>{displayName(currentStory.author)}</span>
+                      {currentStory.is_close_friends && (
+                        <span className="shrink-0 rounded-md bg-emerald-500 px-1.5 py-0.5 text-[9px] font-semibold">
+                          أصدقاء مقربون
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  username={currentStory.author?.username}
+                  verified={currentStory.author?.is_verified === true}
+                  nameClassName="text-xs font-bold text-white"
+                  usernameClassName="text-[10px] text-zinc-300"
+                />
+              </div>
+            </div>
             <div className="story-viewer-header-actions flex shrink-0 items-center gap-2">
               <span className="whitespace-nowrap text-[10px] text-zinc-300">
                 {formatDate(currentStory.created_at)}

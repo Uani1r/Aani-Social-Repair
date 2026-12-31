@@ -226,27 +226,35 @@ export default function CloseFriendsSheet({ open, currentUserId, onClose }: Clos
           {!loading && !failed && visiblePeople.map(person => {
             const selected = selectedIds.has(person.id);
             return (
-              <button
+              <div
                 key={person.id}
-                type="button"
                 onClick={() => toggle(person.id)}
-                aria-pressed={selected}
-                className="mb-1 flex w-full items-center gap-4 rounded-2xl px-2 py-2 text-right transition hover:bg-white/10 active:scale-[0.99]"
+                className="mb-1 flex w-full cursor-pointer items-center gap-4 rounded-2xl px-2 py-2 text-right transition hover:bg-white/10 active:scale-[0.99]"
               >
-                                  <ProfileAvatar src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                <UserIdentity
-                  userId={person.id}
-                  name={displayName(person)}
-                  username={person.username}
-                  verified={(person as { is_verified?: boolean }).is_verified === true}
-                  className="min-w-0 flex-1"
-                  nameClassName="text-[12px] font-bold text-white"
-                  usernameClassName="text-[10px] text-white/50"
-                />
-                <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${selected ? 'border-emerald-400 bg-emerald-500 text-white' : 'border-white/30 text-transparent'}`}>
-                  <Check size={13} />
-                </span>
-              </button>
+                <button
+                  type="button"
+                  aria-label={`${selected ? 'إلغاء تحديد' : 'تحديد'} ${displayName(person)}`}
+                  aria-pressed={selected}
+                  className="relative z-10 flex shrink-0 cursor-pointer items-center rounded-full p-0"
+                >
+                  <ProfileAvatar src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                  <span className="sr-only">{displayName(person)} @{person.username}</span>
+                </button>
+                <div className="flex min-w-0 flex-1 items-center gap-4">
+                  <UserIdentity
+                    userId={person.id}
+                    name={displayName(person)}
+                    username={person.username}
+                    verified={(person as { is_verified?: boolean }).is_verified === true}
+                    className="min-w-0 flex-1"
+                    nameClassName="text-[12px] font-bold text-white"
+                    usernameClassName="text-[10px] text-white/50"
+                  />
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${selected ? 'border-emerald-400 bg-emerald-500 text-white' : 'border-white/30 text-transparent'}`}>
+                    <Check size={13} />
+                  </span>
+                </div>
+              </div>
             );
           })}
         </div>

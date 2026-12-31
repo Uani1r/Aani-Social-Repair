@@ -18,12 +18,20 @@
   letter-spacing: inherit;
   line-height: inherit;
   cursor: pointer;
+  pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
 }
 
 .js-username-trigger:focus-visible {
   outline: 1px dotted rgba(255, 255, 255, 0.55);
   outline-offset: 2px;
+}
+
+/* بطاقة قصة داخل DM: الغلاف فوق زر فتح القصة لكنه شفاف للضغط، واليوزر وحده قابل للضغط. */
+.story-dm-card__identity .js-username-trigger {
+  position: relative;
+  z-index: 25;
+  pointer-events: auto;
 }
 
 .micro-account-popover {

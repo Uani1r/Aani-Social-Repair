@@ -4827,28 +4827,46 @@ export default function MessagesPage({
                 {userMenuOpen && (
                   <div className="messages-account-menu">
                     <span className="messages-menu-caption">الحساب الحالي</span>
-                    <Link href="/profile" onClick={() => setUserMenuOpen(false)} className="messages-profile-link" data-name-row="true">
-                      <Avatar profile={currentProfile} />
-                      <span
-                        className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
-                        data-name-row="true"
-                      >
-                        <FitSingleLineName
-                          text={displayName(currentProfile)}
-                          className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
-                          contentClassName="text-right"
-                          keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                    <div
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setLocation('/profile');
+                      }}
+                      className="messages-profile-link relative cursor-pointer"
+                      data-name-row="true"
+                    >
+                      <Link
+                        href="/profile"
+                        aria-label="الملف الشخصي"
+                        className="absolute inset-0 z-0 rounded-lg"
+                        onClick={event => {
+                          event.stopPropagation();
+                          setUserMenuOpen(false);
+                        }}
+                      />
+                      <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-[10px]">
+                        <Avatar profile={currentProfile} />
+                        <span
+                          className={`${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? 'user-identity-name-row-badge-inline' : ''} user-identity-name-row min-w-0 flex-1`}
+                          data-name-row="true"
                         >
-                          {displayName(currentProfile)}
-                        </FitSingleLineName>
-                        {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
-                          <span className="user-identity-badge">
-                            <VerifiedBadge />
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? <>@{<UsernamePopover userId={currentProfile.id} username={cleanUsername(currentProfile.username)}>{cleanUsername(currentProfile.username)}</UsernamePopover>}</> : ''}</span>
-                    </Link>
+                          <FitSingleLineName
+                            text={displayName(currentProfile)}
+                            className={`min-w-0 max-w-full${(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? ' user-identity-name' : ''}`}
+                            contentClassName="text-right"
+                            keepBadgeInline={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                          >
+                            {displayName(currentProfile)}
+                          </FitSingleLineName>
+                          {(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true ? (
+                            <span className="user-identity-badge">
+                              <VerifiedBadge />
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? <>@{<UsernamePopover userId={currentProfile.id} username={cleanUsername(currentProfile.username)}>{cleanUsername(currentProfile.username)}</UsernamePopover>}</> : ''}</span>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -5017,18 +5035,29 @@ export default function MessagesPage({
                   <ArrowLeft size={22} />
                 </button>
                 {target ? (
-                  <Link href={`/profile/${encodeURIComponent(target.id)}`} className="messages-thread-person">
-                    <Avatar profile={target} />
-                    <UserIdentity
-                      userId={target.id}
-                      name={displayName(target)}
-                      username={target.username}
-                      verified={(target as { is_verified?: boolean }).is_verified === true}
-                      className="min-w-0"
-                      nameClassName="text-sm font-semibold text-white"
-                      usernameClassName="text-xs text-[#a8a8a8]"
+                  <div
+                    onClick={() => setLocation(`/profile/${encodeURIComponent(target.id)}`)}
+                    className="messages-thread-person relative cursor-pointer"
+                  >
+                    <Link
+                      href={`/profile/${encodeURIComponent(target.id)}`}
+                      aria-label={`ملف ${displayName(target)}`}
+                      className="absolute inset-0 z-0"
+                      onClick={event => event.stopPropagation()}
                     />
-                  </Link>
+                    <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-[11px]">
+                      <Avatar profile={target} />
+                      <UserIdentity
+                        userId={target.id}
+                        name={displayName(target)}
+                        username={target.username}
+                        verified={(target as { is_verified?: boolean }).is_verified === true}
+                        className="min-w-0"
+                        nameClassName="text-sm font-semibold text-white"
+                        usernameClassName="text-xs text-[#a8a8a8]"
+                      />
+                    </div>
+                  </div>
                 ) : (
                   <div className="messages-thread-person">
                     <Avatar />
@@ -6415,28 +6444,37 @@ export default function MessagesPage({
             <div className="messages-new-results">
               {newMessageLoading && <MessagesSkeleton count={5} />}
               {newMessageError && !newMessageLoading && <div className="messages-list-status" role="alert">{newMessageError}</div>}
-              {!newMessageLoading && !newMessageError && newMessageProfiles.map(person => (
-                <button
+              {!newMessageLoading && !newMessageError && newMessageProfiles.map(person => {
+                const openConversation = () => {
+                  setNewMessageOpen(false);
+                  setLocation(`/messages/${encodeURIComponent(person.id)}`);
+                };
+                return (
+                <div
                   key={person.id}
-                  type="button"
-                  className="messages-new-person"
-                  onClick={() => {
-                    setNewMessageOpen(false);
-                    setLocation(`/messages/${encodeURIComponent(person.id)}`);
-                  }}
+                  onClick={openConversation}
+                  className="messages-new-person relative"
                 >
-                  <Avatar profile={person} large />
-                  <UserIdentity
-                    userId={person.id}
-                    name={displayName(person)}
-                    username={person.username}
-                    verified={(person as { is_verified?: boolean }).is_verified === true}
-                    className="min-w-0 flex-1"
-                    nameClassName="text-sm font-semibold text-white"
-                    usernameClassName="text-xs text-[#a8a8a8]"
+                  <button
+                    type="button"
+                    aria-label={`مراسلة ${displayName(person)}`}
+                    className="absolute inset-0 z-0 cursor-pointer rounded-lg"
                   />
-                </button>
-              ))}
+                  <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                    <Avatar profile={person} large />
+                    <UserIdentity
+                      userId={person.id}
+                      name={displayName(person)}
+                      username={person.username}
+                      verified={(person as { is_verified?: boolean }).is_verified === true}
+                      className="min-w-0 flex-1"
+                      nameClassName="text-sm font-semibold text-white"
+                      usernameClassName="text-xs text-[#a8a8a8]"
+                    />
+                  </div>
+                </div>
+                );
+              })}
               {!newMessageLoading && !newMessageError && newMessageProfiles.length === 0 && (
                 <EmptyState className="py-6" />
               )}
@@ -6518,12 +6556,28 @@ export default function MessagesPage({
               {!mutualFollowersLoading && mutualFollowers.length === 0 && (
                 <div className="messages-list-empty"><EmptyState className="py-6" /></div>
               )}
-              {!mutualFollowersLoading && mutualFollowers.map(person => (
-                <label key={person.id} className="messages-broadcast-person">
+              {!mutualFollowersLoading && mutualFollowers.map(person => {
+                const toggleBroadcastPerson = () => {
+                  if (broadcastSending) return;
+                  setBroadcastSelectedIds(current => {
+                    const next = new Set(current);
+                    if (next.has(person.id)) next.delete(person.id);
+                    else next.add(person.id);
+                    return next;
+                  });
+                };
+                return (
+                <div
+                  key={person.id}
+                  onClick={toggleBroadcastPerson}
+                  className="messages-broadcast-person relative"
+                >
                   <input
                     type="checkbox"
+                    aria-label={`تحديد ${displayName(person)}`}
                     checked={broadcastSelectedIds.has(person.id)}
                     disabled={broadcastSending}
+                    onClick={event => event.stopPropagation()}
                     onChange={event => {
                       const checked = event.currentTarget.checked;
                       setBroadcastSelectedIds(current => {
@@ -6544,8 +6598,9 @@ export default function MessagesPage({
                     nameClassName="text-sm font-semibold text-white"
                     usernameClassName="text-xs text-[#a8a8a8]"
                   />
-                </label>
-              ))}
+                </div>
+                );
+              })}
             </div>
             <form className="messages-broadcast-composer" onSubmit={event => { event.preventDefault(); void sendBroadcastMessage(); }}>
               <textarea
