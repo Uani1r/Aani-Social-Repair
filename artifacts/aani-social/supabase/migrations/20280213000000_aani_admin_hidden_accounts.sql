@@ -636,7 +636,7 @@ end
 $$;
 
 -- ---------------------------------------------------------------------
--- 8) الملف العام: نفس الأعمدة الـ22 والسلوك نفسه + شرط الإخفاء
+-- 8) الملف العام: الأعمدة الـ27 نفسها (تعريف 20280209000000) والسلوك نفسه + شرط الإخفاء
 -- ---------------------------------------------------------------------
 create or replace function public.aani_public_profile(p_user_id uuid)
 returns table (
@@ -651,15 +651,20 @@ returns table (
   bio text,
   job text,
   website text,
+  phone_number text,
   gender text,
   is_private boolean,
   is_deactivated boolean,
   show_city boolean,
   show_job boolean,
   show_birth_date boolean,
+  show_phone boolean,
+  show_website boolean,
+  show_founder_number boolean,
   city text,
   location text,
   birth_date date,
+  founder_number integer,
   created_at timestamptz,
   updated_at timestamptz
 )
@@ -669,9 +674,22 @@ security definer
 set search_path = ''
 as $$
 begin
-  -- الحساب المعطّل لا يقرأ ملف أي حساب — ولا ملفه — قبل أي بيانات.
-  perform public.aani_assert_not_suspended();
-
+  -- الحفاظ على بوابة التعطيل إن وُجدت في هذه القاعدة.
+  if to_regprocedure('public.aani_assert_not_suspended()') is not null then
+    perform public.aani_assert_not_suspended();
+  end if;
+  if to_regprocedure('public.aani_account_profile_visible(uuid)') is not null then
+    if not public.aani_account_profile_visible(p_user_id) then
+      return;
+    end if;
+  end if;
+  -- الحفاظ على حجب الحظر: المحظور لا يُرى إلا لنفسه.
+  if to_regprocedure('public.aani_profile_blocked_for_viewer(uuid)') is not null then
+    if p_user_id is distinct from auth.uid()
+       and public.aani_profile_blocked_for_viewer(p_user_id) then
+      return;
+    end if;
+  end if;
   return query
   select
     profile.id,
@@ -683,31 +701,50 @@ begin
     profile.cover_position_x,
     profile.cover_position_y,
     profile.bio,
-    -- المهنة: لصاحب الحساب دائماً، ولغيره فقط عندما show_job = true.
     case
-      when profile.id = auth.uid() or coalesce(profile.show_job, false) then profile.job
+      when profile.id = auth.uid() or coalesce(profile.show_job, false)
+        then profile.job
       else null
     end as job,
-    profile.website,
+    case
+      when profile.id = auth.uid() or coalesce(profile.show_website, true)
+        then profile.website
+      else null
+    end as website,
+    case
+      when profile.id = auth.uid() or coalesce(profile.show_phone, false)
+        then profile.phone_number
+      else null
+    end as phone_number,
     profile.gender,
     profile.is_private,
     profile.is_deactivated,
     profile.show_city,
     profile.show_job,
     profile.show_birth_date,
-    -- المدينة/الموقع وتاريخ الميلاد: لصاحب الحساب دائماً، ولغيره حسب الإظهار.
+    profile.show_phone,
+    profile.show_website,
+    profile.show_founder_number,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_city, true) then profile.city
+      when profile.id = auth.uid() or coalesce(profile.show_city, true)
+        then profile.city
       else null
     end as city,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_city, true) then profile.location
+      when profile.id = auth.uid() or coalesce(profile.show_city, true)
+        then profile.location
       else null
     end as location,
     case
-      when profile.id = auth.uid() or coalesce(profile.show_birth_date, false) then profile.birth_date
+      when profile.id = auth.uid() or coalesce(profile.show_birth_date, false)
+        then profile.birth_date
       else null
     end as birth_date,
+    case
+      when profile.id = auth.uid() or coalesce(profile.show_founder_number, false)
+        then profile.founder_number
+      else null
+    end as founder_number,
     profile.created_at,
     profile.updated_at
   from public.profiles as profile
@@ -716,9 +753,6 @@ begin
       profile.id = auth.uid()
       or auth.uid() is not null
     )
-    -- الملف المعطّل: لا يُعرض لغيره (ولا شريك محادثة قائمة) — والسبب والمدة
-    -- لا يظهران في أي عمود.
-    and public.aani_account_profile_visible(profile.id)
     -- الحساب المخفي إدارياً: لا يُعرض الملف العام لغيره؛ صاحبه يراه دائماً.
     and (
       profile.id = auth.uid()
@@ -1517,7 +1551,7 @@ begin
     raise exception 'ASSERT: the suspension messaging guard must stay untouched';
   end if;
 
-  -- aani_public_profile حافظ على الأعمدة الـ22 وأضاف شرط الإخفاء.
+  -- aani_public_profile حافظ على الأعمدة الـ27 وأضاف شرط الإخفاء.
   if (
     select count(*)
     from pg_proc as proc
@@ -1527,8 +1561,8 @@ begin
     where proc.oid = 'public.aani_public_profile(uuid)'::regprocedure
       and proc.proargmodes is not null
       and (proc.proargmodes::text[])[index_value.index + 1] in ('o', 't')
-  ) <> 22 then
-    raise exception 'ASSERT: aani_public_profile must keep its 22 columns';
+  ) <> 27 then
+    raise exception 'ASSERT: aani_public_profile must keep its 27 columns';
   end if;
   if position(
     'aani_internal.aani_account_hidden_by_admin'

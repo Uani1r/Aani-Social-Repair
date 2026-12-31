@@ -276,14 +276,29 @@ values
   ('manualpremium', 'available', 'reserved', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin',
    'حجز يدوي من الإدارة');
 
+-- حساب mg_target_three يحمل الاسم 'manualowned' فعلاً مع سلسلة إثبات مالك
+-- صحيحة (حجز يدوي موثّق ثم مطالبة مباشرة منه)، فيصبح الاسم مملوكاً لحساب آخر
+-- غير الحساب المستهدف.
+update public.profiles
+set username = 'manualowned'
+where id = 'f0000000-0001-4000-8000-000000000003';
+
+delete from public.username_registry_audit where username = 'manualowned';
 update public.username_registry
-set state = 'claimed', user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', actor_kind = 'admin',
-    reason = 'حجز يدوي من الإدارة', reserved_until = null
+set state = 'claimed',
+    user_id = 'f0000000-0001-4000-8000-000000000003',
+    actor_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    actor_kind = 'admin',
+    reason = 'منح اسم مستخدم مميز',
+    reserved_until = null,
+    updated_at = now()
 where username = 'manualowned';
 insert into public.username_registry_audit
   (username, previous_state, new_state, new_user_id, actor_id, actor_kind, reason)
 values
-  ('manualowned', 'reserved', 'claimed', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  ('manualowned', 'available', 'reserved', null, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin',
+   'حجز يدوي من الإدارة'),
+  ('manualowned', 'reserved', 'claimed', 'f0000000-0001-4000-8000-000000000003',
    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin', 'منح حجز إداري يدوي');
 
 -- mg_target_one يملك اسماً مميزاً (أول اسم مميز غير مملوك) لاختبار رفض منح
@@ -320,6 +335,9 @@ begin
   v_result := public.aani_admin_grant_premium_username('manualowned', 'mg_target_two');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: a manual reservation owned by another account must be refused (%)', v_result;
+  end if;
+  if (v_result ->> 'error') is distinct from 'هذا الاسم المميز ممنوح لحساب آخر.' then
+    raise exception 'ASSERT: the refusal must report the other owner (%)', v_result;
   end if;
 
   -- mg_target_one يملك اسماً مميزاً ثم يُطلب منحه حجزاً يدوياً.
