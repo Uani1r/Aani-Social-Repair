@@ -32,14 +32,15 @@
 #   9. يتحقق من وجود جدول الإخفاء ودواله وسياسة RLS والمنح وغياب القراءة المباشرة.
 #  10. يعيد تطبيق 20280212000001 (منح الحجز اليدوي) و20280213000001 (إخفاء
 #      الحسابات) و20280213000002 (مسارات الحماية) و20280213000003 (بوابة تفويض
-#      Push وسباق الإخفاء) على قاعدة تحمل بيانات، ثم يشغّل اختبار
+#      Push وسباق الإخفاء) و20280213000004 (ملكية قفل العامل في إنهاء التسليم)
+#      على قاعدة تحمل بيانات، ثم يشغّل اختبار
 #      aani_hidden_accounts الفعلي بأدوار authenticated و anon (RLS، الوسائط،
 #      الرسائل، الإشعارات)، ثم اختبار aani_hidden_account_security_paths (بوابات
 #      الوسائط، المكالمات وICE وPush، قوائم الحظر والتعليق)، ثم اختبار تزامن
 #      الإخفاء مع إنشاء/قبول المكالمة، ثم اختبار
 #      aani_hidden_push_dispatch_security (صلاحيات بوابة التفويض ورفض/قبول
-#      الإرسال وإلغاء الإخفاء لمهام المكالمات)، ثم اختبار تزامن الإخفاء مع
-#      عامل Push (السباقات A-F).
+#      الإرسال وإلغاء الإخفاء لمهام المكالمات وملكية قفل العامل)، ثم اختبار
+#      تزامن الإخفاء مع عامل Push (السباقات A-H).
 #
 # أي فشل => خروج غير صفري. لا اتصال بأي مشروع Supabase سحابي/إنتاج ولا شبكة.
 # =====================================================================
@@ -302,6 +303,8 @@ echo "===== STEP: re-apply the manual grant and hidden accounts migrations (idem
 "${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000002_aani_hidden_account_security_paths.sql"
 "${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000003_aani_hidden_push_dispatch_security.sql"
 "${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000003_aani_hidden_push_dispatch_security.sql"
+"${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000004_aani_push_worker_lock_ownership.sql"
+"${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000004_aani_push_worker_lock_ownership.sql"
 echo "===== OK: re-applied the migrations ====="
 
 echo "===== STEP: hidden accounts SQL proof (roles, RLS, media, messaging, definer paths) ====="

@@ -64,16 +64,32 @@ begin
     or has_function_privilege('anon', 'public.aani_ensure_notification_deliveries(uuid)', 'execute') then
     raise exception 'the ensure RPC must not be executable by a user';
   end if;
-  if has_function_privilege(
-    'authenticated',
-    'public.aani_complete_notification_delivery(uuid, text, text, text, boolean)',
-    'execute'
-  ) or has_function_privilege(
-    'anon',
-    'public.aani_complete_notification_delivery(uuid, text, text, text, boolean)',
-    'execute'
-  ) then
-    raise exception 'the complete RPC must not be executable by a user';
+  if to_regprocedure('public.aani_complete_notification_delivery(uuid,text,text,text,text,boolean)') is not null then
+    -- التوقيع الجديد (20280213000004): p_worker إلزامي بعد المعرّف.
+    if has_function_privilege(
+      'authenticated',
+      'public.aani_complete_notification_delivery(uuid, text, text, text, text, boolean)',
+      'execute'
+    ) or has_function_privilege(
+      'anon',
+      'public.aani_complete_notification_delivery(uuid, text, text, text, text, boolean)',
+      'execute'
+    ) then
+      raise exception 'the complete RPC must not be executable by a user';
+    end if;
+  else
+    -- قاعدة اختبار الأساس التي لم يُطبَّق عليها بعد الترحيل 20280213000003/4.
+    if has_function_privilege(
+      'authenticated',
+      'public.aani_complete_notification_delivery(uuid, text, text, text, boolean)',
+      'execute'
+    ) or has_function_privilege(
+      'anon',
+      'public.aani_complete_notification_delivery(uuid, text, text, text, boolean)',
+      'execute'
+    ) then
+      raise exception 'the complete RPC must not be executable by a user';
+    end if;
   end if;
 
   -- المفتاح الفريد (outbox_id, device_token_id) هو ضمان عدم التكرار.
@@ -101,6 +117,11 @@ declare
   v_delivery_android uuid;
   v_count integer;
   v_row public.notification_outbox_deliveries;
+  -- التوقيع الجديد (20280213000004) يطلب ملكية القفل وتفويضاً خادمياً سابقاً.
+  v_new boolean := to_regprocedure(
+    'public.aani_complete_notification_delivery(uuid,text,text,text,text,boolean)'
+  ) is not null;
+  v_done boolean;
 begin
   insert into public.device_tokens (user_id, platform, provider, token, installation_id, device_name)
   values ('b0000000-0000-0000-0000-00000000000b', 'web', 'fcm', 'tok-b-web', 'inst-b-web', 'Chrome')
@@ -177,14 +198,31 @@ begin
   end if;
 
   -- 2) نجاح جهاز: لا إعادة إرسال ولا صف جديد -------------------------------
-  if not public.aani_complete_notification_delivery(
-    v_delivery_web, 'sent', null, 'projects/aani-social/messages/1', false
-  ) then
+  if v_new then
+    perform public.aani_authorize_push_dispatch(
+      v_outbox, v_delivery_web, 'deliveries-test-worker'
+    );
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_web, 'deliveries-test-worker', 'sent', null, 'projects/aani-social/messages/1', false
+    );
+  else
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_web, 'sent', null, 'projects/aani-social/messages/1', false
+    );
+  end if;
+  if not v_done then
     raise exception 'the worker must complete the web delivery';
   end if;
 
   -- الإنهاء الثاني للصف نفسه مرفوض: لا يُعاد إرسال ما نجح.
-  if public.aani_complete_notification_delivery(v_delivery_web, 'sent', null, null, false) then
+  if v_new then
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_web, 'deliveries-test-worker', 'sent', null, null, false
+    );
+  else
+    v_done := public.aani_complete_notification_delivery(v_delivery_web, 'sent', null, null, false);
+  end if;
+  if v_done then
     raise exception 'a completed delivery must not be completed twice';
   end if;
 
@@ -219,7 +257,19 @@ begin
     raise exception 'the android device must have a delivery row';
   end if;
 
-  if not public.aani_complete_notification_delivery(v_delivery_android, 'pending', 'transient', null, false) then
+  if v_new then
+    perform public.aani_authorize_push_dispatch(
+      v_outbox, v_delivery_android, 'deliveries-test-worker'
+    );
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_android, 'deliveries-test-worker', 'pending', 'transient', null, false
+    );
+  else
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_android, 'pending', 'transient', null, false
+    );
+  end if;
+  if not v_done then
     raise exception 'a transient failure must end the device attempt';
   end if;
 
@@ -243,7 +293,19 @@ begin
   end if;
 
   -- 4) رمز غير صالح: skipped + إلغاء الرمز بلا حذف السجل --------------------
-  if not public.aani_complete_notification_delivery(v_delivery_android, 'skipped', 'invalid_token', null, true) then
+  if v_new then
+    perform public.aani_authorize_push_dispatch(
+      v_outbox, v_delivery_android, 'deliveries-test-worker'
+    );
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_android, 'deliveries-test-worker', 'skipped', 'invalid_token', null, true
+    );
+  else
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_android, 'skipped', 'invalid_token', null, true
+    );
+  end if;
+  if not v_done then
     raise exception 'an invalid token must end its delivery';
   end if;
 
@@ -266,7 +328,14 @@ begin
   end if;
 
   -- الصف المنتهي لا يعود إلى pending.
-  if public.aani_complete_notification_delivery(v_delivery_android, 'pending', null, null, false) then
+  if v_new then
+    v_done := public.aani_complete_notification_delivery(
+      v_delivery_android, 'deliveries-test-worker', 'pending', null, null, false
+    );
+  else
+    v_done := public.aani_complete_notification_delivery(v_delivery_android, 'pending', null, null, false);
+  end if;
+  if v_done then
     raise exception 'a skipped delivery must not become retryable';
   end if;
 
@@ -329,7 +398,15 @@ begin
   end;
 
   begin
-    perform public.aani_complete_notification_delivery(gen_random_uuid(), 'sent');
+    if to_regprocedure(
+      'public.aani_complete_notification_delivery(uuid,text,text,text,text,boolean)'
+    ) is not null then
+      perform public.aani_complete_notification_delivery(
+        gen_random_uuid(), 'deliveries-test-worker', 'sent'
+      );
+    else
+      perform public.aani_complete_notification_delivery(gen_random_uuid(), 'sent');
+    end if;
     raise exception 'authenticated must not call the complete RPC';
   exception
     when insufficient_privilege then null;

@@ -14,6 +14,7 @@ import {
   buildFcmMessage,
   classifyFcmResult,
   createPushOutboxHandler,
+  createWorkerRunId,
   fcmMessageByteLength,
   isWebPushRegistration,
   notificationDestination,
@@ -84,6 +85,8 @@ type FakeState = {
   authorizeCalls: DispatchAuthorizationRequest[];
   /** نداءات تجهيز التسليمات. */
   ensureCalls: string[];
+  /** هويات العامل كما وصلت إلى claim. */
+  claimCalls: string[];
 };
 
 type FakeHooks = {
@@ -152,6 +155,7 @@ function createFake(options: {
     endedCalls: new Set<string>(),
     authorizeCalls: [],
     ensureCalls: [],
+    claimCalls: [],
   };
 
   const pendingOf = (outboxId: string): FakeDelivery[] =>
@@ -181,8 +185,14 @@ function createFake(options: {
 
   const deps: PushOutboxDeps = {
     async claim(worker, limit): Promise<OutboxTask[]> {
+      state.claimCalls.push(worker);
+      // كما في aani_claim_notification_outbox: المهام pending، والمهام processing
+      // التي انتهت نافذة قفلها تُعاد حجزها لعامل آخر (locked_by يتغيّر).
       const claimable = state.tasks
-        .filter(task => task.status === "pending" && task.availableAt <= state.now)
+        .filter(task => (task.status === "pending" && task.availableAt <= state.now)
+          || (task.status === "claimed"
+            && task.lockedAt !== null
+            && state.now - task.lockedAt >= LOCK_TTL_MS))
         .slice(0, Math.max(0, limit));
       for (const task of claimable) {
         task.status = "claimed";
@@ -298,10 +308,14 @@ function createFake(options: {
       state.deliveryCompletions.push(completion);
       const delivery = state.deliveries.find(item => item.id === completion.id);
       if (!delivery) return;
-      // كما في القاعدة: لا إنهاء لصف لم يعد pending ولا لمهمة أُلغيت.
       const task = taskOf(delivery.outbox_id);
+      // كما في القاعدة: لا إنهاء لصف لم يعد pending، ولا لمهمة ليست processing،
+      // ولا لعامل لا يملك القفل الحالي الصالح، ولا لإرسال فعلي بلا تفويض سابق.
       if (delivery.status !== "pending") return;
       if (!task || !lockIsValid(task)) return;
+      if (task.lockedBy !== completion.worker) return;
+      const deviceMissingSkip = completion.status === "skipped" && completion.error === "device_missing";
+      if (!deviceMissingSkip && delivery.dispatchAuthorizedAt === null) return;
       delivery.status = completion.status;
       delivery.attempts += 1;
       delivery.lastError = completion.status === "sent" ? null : completion.error || null;
@@ -1776,8 +1790,8 @@ Deno.test("استدعاء complete قديم لا يعيد صفاً ألغاه ا
   assertEqual(fake.state.sendCalls.length, 0, "the cancelled delivery was not sent");
 
   // عامل قديم يحاول إنهاء الصف الذي ألغاه الخادم.
-  await fake.deps.completeDelivery({ id: deliveryId, status: "sent" });
-  await fake.deps.completeDelivery({ id: deliveryId, status: "pending" });
+  await fake.deps.completeDelivery({ id: deliveryId, worker: "worker-1", status: "sent" });
+  await fake.deps.completeDelivery({ id: deliveryId, worker: "worker-1", status: "pending" });
 
   assertEqual(fake.state.deliveries[0].status, "failed", "the cancelled delivery stays failed");
   assertEqual(fake.state.deliveries[0].lastError, "hidden_account", "the cancellation reason stays");
@@ -1917,4 +1931,260 @@ Deno.test("مسارات إرسال الخادم القديمة متقاعدة ب
   assert(app.includes("handleRetiredPushEndpoint"), "the server registers the retired handler");
   assert(!app.includes("handlePushWebhook"), "the active webhook handler is gone");
   assert(!app.includes("endpoint is live"), "no path answers as a live webhook");
+});
+
+// ============================================================================
+// 4) هوية تشغيل العامل الفريدة وملكية القفل عند الإنهاء
+// ============================================================================
+
+Deno.test("هوية تشغيل العامل: بادئة + UUID فريد، وترفض الفارغ وغير الصالح", () => {
+  const fixed = createWorkerRunId(
+    "push-outbox-edge",
+    () => "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+  );
+  assertEqual(
+    fixed,
+    "push-outbox-edge:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "the identity is the prefix plus the run UUID",
+  );
+  assert(
+    createWorkerRunId("push-outbox-edge") !== createWorkerRunId("push-outbox-edge"),
+    "two runs with the same prefix get different identities",
+  );
+
+  let threw = false;
+  try {
+    createWorkerRunId("push-outbox-edge", () => {
+      throw new Error("no randomness");
+    });
+  } catch {
+    threw = true;
+  }
+  assert(threw, "a failed UUID generation surfaces instead of reusing a name");
+
+  for (const [prefix, generator] of [
+    ["", () => "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
+    ["   ", () => "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"],
+    ["push-outbox-edge", () => "not-a-uuid"],
+    ["push-outbox-edge", () => ""],
+  ] as const) {
+    let invalid = false;
+    try {
+      createWorkerRunId(prefix, generator);
+    } catch {
+      invalid = true;
+    }
+    assert(invalid, "an empty prefix or an invalid UUID is rejected");
+  }
+});
+
+Deno.test("عامل قديم بعد إعادة حجز المهمة لا ينهي تسليم المالك الجديد", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-call-reclaim", "call", CALL_PAYLOAD);
+  const workerA = "push-outbox-edge:11111111-1111-4111-8111-111111111111";
+  const workerB = "push-outbox-edge:22222222-2222-4222-8222-222222222222";
+
+  const claimedA = await fake.deps.claim(workerA, 10);
+  assertEqual(claimedA.length, 1, "run A claims the task under its own identity");
+  assertEqual(fake.state.tasks[0].lockedBy, workerA, "the lock records run A's identity");
+  const deliveries = await fake.deps.ensureDeliveries("outbox-call-reclaim");
+  const deliveryId = deliveries[0].id;
+  const authA = await fake.deps.authorizeDispatch({
+    outboxId: "outbox-call-reclaim",
+    deliveryId,
+    worker: workerA,
+  });
+  assertEqual(authA.allowed, true, "run A is authorized before its lock expires");
+
+  // نافذة القفل تنتهي فيعيد التشغيل B (بادئة واحدة، UUID آخر) الحجز.
+  fake.advanceSeconds(121);
+  const claimedB = await fake.deps.claim(workerB, 10);
+  assertEqual(claimedB.length, 1, "run B re-claims the expired task");
+  assertEqual(fake.state.tasks[0].status, "claimed", "the task stays processing");
+  assertEqual(fake.state.tasks[0].lockedBy, workerB, "run B now owns the lock");
+
+  // العامل القديم A يحاول الإنهاء: القفل صالح لكنه ليس مالكه.
+  await fake.deps.completeDelivery({
+    id: deliveryId,
+    worker: workerA,
+    status: "sent",
+    providerMessageId: "projects/x/messages/old",
+  });
+  const delivery = fake.state.deliveries[0];
+  assertEqual(delivery.status, "pending", "run A must not change the delivery status");
+  assertEqual(delivery.attempts, 0, "run A must not touch the attempts");
+  assertEqual(delivery.sentAt, null, "run A must not mark the delivery as sent");
+  assertEqual(delivery.providerMessageId, null, "run A must not write a provider id");
+
+  // المالك B يفاوض ويكمل وحده.
+  const authB = await fake.deps.authorizeDispatch({
+    outboxId: "outbox-call-reclaim",
+    deliveryId,
+    worker: workerB,
+  });
+  assertEqual(authB.allowed, true, "run B is authorized as the current lock owner");
+  await fake.deps.completeDelivery({
+    id: deliveryId,
+    worker: workerB,
+    status: "sent",
+    providerMessageId: "projects/x/messages/new",
+  });
+  assertEqual(delivery.status, "sent", "run B completes the delivery");
+  assertEqual(delivery.attempts, 1, "the completion is counted once");
+  assertEqual(delivery.providerMessageId, "projects/x/messages/new", "run B writes its provider id");
+});
+
+Deno.test("قفل صالح مملوك لعامل آخر وقفل منتهٍ يرفضان إنهاء التسليم", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-call-owner-check", "call", CALL_PAYLOAD);
+  const owner = "push-outbox-edge:33333333-3333-4333-8333-333333333333";
+  const other = "push-outbox-edge:44444444-4444-4444-8444-444444444444";
+  await fake.deps.claim(owner, 10);
+  const deliveries = await fake.deps.ensureDeliveries("outbox-call-owner-check");
+  const deliveryId = deliveries[0].id;
+  const auth = await fake.deps.authorizeDispatch({
+    outboxId: "outbox-call-owner-check",
+    deliveryId,
+    worker: owner,
+  });
+  assertEqual(auth.allowed, true, "the owner is authorized while the lock is valid");
+
+  // القفل صالح زمنياً لكنه مملوك لعامل آخر.
+  assertEqual(fake.state.tasks[0].lockedBy, owner, "the lock belongs to the owner");
+  await fake.deps.completeDelivery({ id: deliveryId, worker: other, status: "sent" });
+  const delivery = fake.state.deliveries[0];
+  assertEqual(delivery.status, "pending", "a foreign worker cannot complete a valid lock");
+  assertEqual(delivery.attempts, 0, "the delivery stays untouched");
+
+  // القفل نفسه صار منتهياً: المالك القديم أيضاً لا ينهي.
+  fake.advanceSeconds(125);
+  await fake.deps.completeDelivery({ id: deliveryId, worker: owner, status: "sent" });
+  assertEqual(delivery.status, "pending", "an expired lock cannot complete the delivery");
+  assertEqual(delivery.attempts, 0, "the expired completion leaves the delivery untouched");
+});
+
+Deno.test("device_missing skip: يكتمل بلا تفويض للمالك فقط", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-call-missing-device", "call", CALL_PAYLOAD);
+  const owner = "push-outbox-edge:55555555-5555-4555-8555-555555555555";
+  const stale = "push-outbox-edge:66666666-6666-4666-8666-666666666666";
+  await fake.deps.claim(owner, 10);
+  const deliveries = await fake.deps.ensureDeliveries("outbox-call-missing-device");
+  const deliveryId = deliveries[0].id;
+  const delivery = fake.state.deliveries[0];
+  assertEqual(delivery.dispatchAuthorizedAt, null, "no dispatch authorization was issued");
+
+  // عامل أجنبي لا ينهي ولا يغيّر الصف.
+  await fake.deps.completeDelivery({
+    id: deliveryId,
+    worker: stale,
+    status: "skipped",
+    error: "device_missing",
+  });
+  assertEqual(delivery.status, "pending", "a foreign worker cannot skip the delivery");
+  assertEqual(delivery.attempts, 0, "the refused skip leaves the delivery untouched");
+
+  // المالك بقفل صالح ينهي skipped/device_missing بلا علامة تفويض.
+  await fake.deps.completeDelivery({
+    id: deliveryId,
+    worker: owner,
+    status: "skipped",
+    error: "device_missing",
+  });
+  assertEqual(delivery.status, "skipped", "the owner completes the device_missing skip");
+  assertEqual(delivery.lastError, "device_missing", "the skip reason is recorded");
+  assertEqual(delivery.attempts, 1, "the skip is counted once");
+
+  // سبب skipped آخر (invalid_token) يظل مشروطاً بالتفويض.
+  const second = callFake();
+  second.enqueue("outbox-call-invalid-token", "call", CALL_PAYLOAD);
+  await second.deps.claim(owner, 10);
+  const secondDelivery = (await second.deps.ensureDeliveries("outbox-call-invalid-token"))[0];
+  await second.deps.completeDelivery({
+    id: secondDelivery.id,
+    worker: owner,
+    status: "skipped",
+    error: "invalid_token",
+  });
+  assertEqual(
+    second.state.deliveries[0].status,
+    "pending",
+    "a skipped invalid_token needs a prior dispatch authorization",
+  );
+  const secondAuth = await second.deps.authorizeDispatch({
+    outboxId: "outbox-call-invalid-token",
+    deliveryId: secondDelivery.id,
+    worker: owner,
+  });
+  assertEqual(secondAuth.allowed, true, "the owner is authorized");
+  await second.deps.completeDelivery({
+    id: secondDelivery.id,
+    worker: owner,
+    status: "skipped",
+    error: "invalid_token",
+  });
+  assertEqual(second.state.deliveries[0].status, "skipped", "the authorized invalid_token skip completes");
+});
+
+Deno.test("تشغيلان HTTP متزامنان بالبادئة نفسها لهما هويتان فريدتان ثابتتان في كل نداءاتهما", async () => {
+  const first = callFake();
+  const second = callFake();
+  first.enqueue("outbox-handler-run-1", "call", CALL_PAYLOAD);
+  second.enqueue("outbox-handler-run-2", "call", CALL_PAYLOAD);
+  const options = { secret: "worker-secret", worker: "push-outbox-edge", limit: 10 };
+  const firstHandler = createPushOutboxHandler(first.deps, options);
+  const secondHandler = createPushOutboxHandler(second.deps, options);
+  const request = () => new Request("https://edge.test/push-outbox", {
+    method: "POST",
+    headers: {
+      "x-push-worker-secret": "worker-secret",
+      // اسم عامل يرسله العميل لا يُستعمل: الهوية تولّدها الدالة وحدها.
+      "x-push-worker-name": "attacker-chosen-worker",
+    },
+  });
+
+  const [firstResponse, secondResponse] = await Promise.all([firstHandler(request()), secondHandler(request())]);
+  assertEqual(firstResponse.status, 200, "the first run succeeds");
+  assertEqual(secondResponse.status, 200, "the second run succeeds");
+
+  const identityOf = (fake: FakeHarness): string => {
+    assertEqual(fake.state.claimCalls.length, 1, "one claim per run");
+    assertEqual(fake.state.authorizeCalls.length, 1, "one authorization per run");
+    assertEqual(fake.state.deliveryCompletions.length, 1, "one delivery completion per run");
+    assertEqual(fake.state.outboxCompletions.length, 1, "one outbox completion per run");
+    const claimed = fake.state.claimCalls[0];
+    assertEqual(fake.state.authorizeCalls[0].worker, claimed, "authorization uses the claiming identity");
+    assertEqual(
+      fake.state.deliveryCompletions[0].worker,
+      claimed,
+      "the delivery completion uses the claiming identity",
+    );
+    assertEqual(fake.state.outboxCompletions[0].worker, claimed, "the outbox completion uses the claiming identity");
+    assert(/^push-outbox-edge:[0-9a-f-]{36}$/i.test(claimed), `the identity is prefix + UUID, got ${claimed}`);
+    assert(!claimed.includes("attacker"), "the client-chosen worker name is ignored");
+    assertEqual(fake.state.deliveries[0].status, "sent", "the run completes its own delivery");
+    return claimed;
+  };
+
+  const firstIdentity = identityOf(first);
+  const secondIdentity = identityOf(second);
+  assert(firstIdentity !== secondIdentity, "two concurrent runs with the same prefix get different identities");
+  assertEqual(first.state.tasks[0].status, "sent", "the first run completes its task");
+  assertEqual(second.state.tasks[0].status, "sent", "the second run completes its task");
+});
+
+Deno.test("تعذّر إنشاء هوية العامل الفريدة يوقف الطلب بلا حجز أي مهمة", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-handler-no-identity", "call", CALL_PAYLOAD);
+  // بادئة فارغة = هوية غير صالحة: لا claim ولا تفويض ولا إرسال.
+  const handler = createPushOutboxHandler(fake.deps, { secret: "worker-secret", worker: "", limit: 10 });
+  const response = await handler(new Request("https://edge.test/push-outbox", {
+    method: "POST",
+    headers: { "x-push-worker-secret": "worker-secret" },
+  }));
+  assertEqual(response.status, 503, "the request fails closed when no identity can be built");
+  assertEqual(fake.state.claimCalls.length, 0, "no task is claimed without a unique worker identity");
+  assertEqual(fake.state.authorizeCalls.length, 0, "nothing is authorized");
+  assertEqual(fake.state.sendCalls.length, 0, "nothing is sent");
+  assertEqual(fake.state.tasks[0].status, "pending", "the task stays untouched for a later run");
 });

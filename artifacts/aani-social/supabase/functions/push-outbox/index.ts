@@ -344,6 +344,7 @@ function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']
         method: 'POST',
         body: {
           p_delivery_id: completion.id,
+          p_worker: completion.worker,
           p_status: completion.status,
           p_error: completion.error ?? null,
           p_provider_message_id: completion.providerMessageId ?? null,
@@ -375,6 +376,7 @@ const account = readServiceAccount();
 const projectId = firebaseProjectId(account);
 const config = requireSupabaseConfig();
 const secret = asText(Deno.env.get('PUSH_WORKER_SECRET'));
+// بادئة تعريفية فقط: createPushOutboxHandler يلحق بها UUID فريداً لكل طلب HTTP.
 const worker = asText(Deno.env.get('PUSH_WORKER_NAME')) || 'push-outbox-edge';
 let cachedApnsResolution: ApnsConfigResolution | undefined;
 

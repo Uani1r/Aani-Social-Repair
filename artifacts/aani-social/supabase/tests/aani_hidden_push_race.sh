@@ -16,6 +16,11 @@
 #             إلغاء مكالمة الحساب المخفي وحده وبقاء الإشعار العادي سليماً.
 #   السباق F: مكالمة صالحة بين حسابين غير مخفيين بلا إخفاء: يستمر التفويض
 #             والإرسال والإنهاء كما هما.
+#   السباق G: تشغيلان بالبادئة نفسها وUUID مختلف: بعد انتهاء قفل A يعيد B الحجز،
+#             فلا ينهي A التسليم ولا يغيّر صفّه، ويفاوض B ويكمل وحده.
+#   السباق H: الإخفاء الإداري يظل صاحب الأولوية: عامل قديم يحاول الإنهاء أثناء
+#             معاملة الإخفاء فلا يغيّر حالة التسليم ولا المهمة ولا يعيد أي شيء
+#             قابلاً للإرسال.
 #
 # كل نداء psql محدود بمهلة (timeout 30) فلا يتعطّل CI إلى أجل غير محدد.
 #
@@ -171,7 +176,7 @@ select public.aani_admin_hide_account('$CALLER');
 commit;
 SQL
 COMPLETE_C="$("${PSQL[@]}" -c "
-select public.aani_complete_notification_delivery('$DELIVERY_C', 'sent', null, null, false);")"
+select public.aani_complete_notification_delivery('$DELIVERY_C', 'push-race-worker-c', 'sent', null, null, false);")"
 [ "$COMPLETE_C" = "f" ] || fail "race C: an old completion must not update a cancelled delivery"
 DELIVERY_C_STATE="$("${PSQL[@]}" -c "
 select status from public.notification_outbox_deliveries where id = '$DELIVERY_C';")"
@@ -246,12 +251,107 @@ AUTH_F="$("${PSQL[@]}" -c "
 select public.aani_authorize_push_dispatch('$TASK_F', '$DELIVERY_F', 'push-race-worker-f') ->> 'allowed';")"
 [ "$AUTH_F" = "true" ] || fail "race F: a valid call must be authorized, got '$AUTH_F'"
 SENT_F="$("${PSQL[@]}" -c "
-select public.aani_complete_notification_delivery('$DELIVERY_F', 'sent', null, 'projects/x/messages/f', false);")"
+select public.aani_complete_notification_delivery('$DELIVERY_F', 'push-race-worker-f', 'sent', null, 'projects/x/messages/f', false);")"
 [ "$SENT_F" = "t" ] || fail "race F: the delivery must complete as sent"
 DONE_F="$("${PSQL[@]}" -c "
 select public.aani_complete_notification_outbox('$TASK_F', 'sent', 'push-race-worker-f', null, 'projects/x/messages/f', null);")"
 [ "$DONE_F" = "t" ] || fail "race F: the task must complete as sent"
 echo "OK: race F (valid call authorized, sent and completed as before)"
 
+echo "== race G: two runs with the same worker prefix but different UUIDs =="
+WORKER_G_A='push-outbox-edge:10101010-1010-4010-8010-101010101010'
+WORKER_G_B='push-outbox-edge:20202020-2020-4020-8020-202020202020'
+[ "$WORKER_G_A" != "$WORKER_G_B" ] || fail "race G: the two run identities must differ"
+"${PSQL[@]}" -c "
+insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+values ('push-race-call-g', '$CALLER', '$RECEIVER', 'audio', 'ringing',
+        '{\"type\":\"offer\",\"sdp\":\"v=0 race g\"}'::jsonb);" >/dev/null
+TASK_G="$("${PSQL[@]}" -c "
+select claimed.id from public.aani_claim_notification_outbox('$WORKER_G_A', 100) as claimed
+where claimed.dedupe_key = 'call:push-race-call-g';")"
+[ -n "$TASK_G" ] || fail "race G: the call task was not claimed by run A"
+DELIVERY_G="$("${PSQL[@]}" -c "
+select id from public.aani_ensure_notification_deliveries('$TASK_G') where status = 'pending' limit 1;")"
+[ -n "$DELIVERY_G" ] || fail "race G: the pending delivery is missing"
+
+# نافذة قفل التشغيل A تنتهي، ثم التشغيل B (بادئة واحدة، UUID آخر) يعيد الحجز في جلسة مستقلة.
+"${PSQL[@]}" -c "
+update public.notification_outbox set locked_at = now() - interval '5 minutes'
+where id = '$TASK_G';" >/dev/null
+CLAIMED_G_B="$("${PSQL[@]}" -c "
+select claimed.id from public.aani_claim_notification_outbox('$WORKER_G_B', 100) as claimed
+where claimed.id = '$TASK_G';")"
+[ "$CLAIMED_G_B" = "$TASK_G" ] || fail "race G: run B must re-claim the expired task"
+TASK_G_OWNER="$("${PSQL[@]}" -c "
+select status || '/' || coalesce(locked_by, '') from public.notification_outbox where id = '$TASK_G';")"
+[ "$TASK_G_OWNER" = "processing/$WORKER_G_B" ] || fail "race G: run B must own the lock, got $TASK_G_OWNER"
+
+# التشغيل A لا ينهي التسليم ولا يغيّر الصف.
+COMPLETE_G_A="$("${PSQL[@]}" -c "
+select public.aani_complete_notification_delivery('$DELIVERY_G', '$WORKER_G_A', 'sent', null, null, false);")"
+[ "$COMPLETE_G_A" = "f" ] || fail "race G: run A must not complete the delivery after losing the lock"
+DELIVERY_G_STATE="$("${PSQL[@]}" -c "
+select status || '/' || attempts || '/' || coalesce(provider_message_id, '')
+from public.notification_outbox_deliveries where id = '$DELIVERY_G';")"
+[ "$DELIVERY_G_STATE" = "pending/0/" ] || fail "race G: run A must leave the delivery untouched, got $DELIVERY_G_STATE"
+AUTH_G_A="$("${PSQL[@]}" -c "
+select public.aani_authorize_push_dispatch('$TASK_G', '$DELIVERY_G', '$WORKER_G_A') ->> 'reason';")"
+[ "$AUTH_G_A" = "worker_mismatch" ] || fail "race G: run A must be refused by the gateway, got '$AUTH_G_A'"
+
+# التشغيل B وحده يفاوض ويكمل.
+AUTH_G_B="$("${PSQL[@]}" -c "
+select public.aani_authorize_push_dispatch('$TASK_G', '$DELIVERY_G', '$WORKER_G_B') ->> 'allowed';")"
+[ "$AUTH_G_B" = "true" ] || fail "race G: run B must be authorized, got '$AUTH_G_B'"
+SENT_G_B="$("${PSQL[@]}" -c "
+select public.aani_complete_notification_delivery('$DELIVERY_G', '$WORKER_G_B', 'sent', null, 'projects/x/messages/g', false);")"
+[ "$SENT_G_B" = "t" ] || fail "race G: run B must complete the delivery"
+DONE_G_B="$("${PSQL[@]}" -c "
+select public.aani_complete_notification_outbox('$TASK_G', 'sent', '$WORKER_G_B', null, 'projects/x/messages/g', null);")"
+[ "$DONE_G_B" = "t" ] || fail "race G: run B must complete the task"
+TASK_G_STATE="$("${PSQL[@]}" -c "
+select status || '/' || coalesce(locked_by, '') from public.notification_outbox where id = '$TASK_G';")"
+[ "$TASK_G_STATE" = "sent/" ] || fail "race G: the task must end sent, got $TASK_G_STATE"
+echo "OK: race G (run A lost the lock to run B; only the current owner completed delivery and task)"
+
+echo "== race H: the admin hide keeps priority while the old worker completes =="
+WORKER_H='push-outbox-edge:30303030-3030-4030-8030-303030303030'
+"${PSQL[@]}" -c "
+insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+values ('push-race-call-h', '$CALLER', '$RECEIVER', 'audio', 'ringing',
+        '{\"type\":\"offer\",\"sdp\":\"v=0 race h\"}'::jsonb);" >/dev/null
+TASK_H="$("${PSQL[@]}" -c "
+select claimed.id from public.aani_claim_notification_outbox('$WORKER_H', 100) as claimed
+where claimed.dedupe_key = 'call:push-race-call-h';")"
+[ -n "$TASK_H" ] || fail "race H: the call task was not claimed"
+DELIVERY_H="$("${PSQL[@]}" -c "
+select id from public.aani_ensure_notification_deliveries('$TASK_H') where status = 'pending' limit 1;")"
+[ -n "$DELIVERY_H" ] || fail "race H: the pending delivery is missing"
+AUTH_H="$("${PSQL[@]}" -c "
+select public.aani_authorize_push_dispatch('$TASK_H', '$DELIVERY_H', '$WORKER_H') ->> 'allowed';")"
+[ "$AUTH_H" = "true" ] || fail "race H: the old worker must be authorized before the hide"
+HIDE_PID=""
+start_hide "$CALLER" "$OUT_DIR/hide-h.log"
+sleep 1
+COMPLETE_H="$("${PSQL[@]}" -c "
+select public.aani_complete_notification_delivery('$DELIVERY_H', '$WORKER_H', 'sent', null, null, false);")"
+wait "$HIDE_PID"
+[ "$COMPLETE_H" = "f" ] || fail "race H: the old worker must not complete a delivery cancelled by the hide"
+TASK_H_STATE="$("${PSQL[@]}" -c "
+select status || '/' || coalesce(last_error, '') from public.notification_outbox where id = '$TASK_H';")"
+[ "$TASK_H_STATE" = "failed/hidden_account" ] || fail "race H: the hide must keep the task cancelled, got $TASK_H_STATE"
+DELIVERY_H_STATE="$("${PSQL[@]}" -c "
+select status || '/' || coalesce(last_error, '') from public.notification_outbox_deliveries where id = '$DELIVERY_H';")"
+[ "$DELIVERY_H_STATE" = "failed/hidden_account" ] || fail "race H: the hide must keep the delivery cancelled, got $DELIVERY_H_STATE"
+DONE_H="$("${PSQL[@]}" -c "
+select public.aani_complete_notification_outbox('$TASK_H', 'sent', '$WORKER_H', null, null, null);")"
+[ "$DONE_H" = "f" ] || fail "race H: the old worker must not finish the cancelled task"
+PENDING_H="$("${PSQL[@]}" -c "
+select count(*) from public.aani_ensure_notification_deliveries('$TASK_H') where status = 'pending';")"
+[ "$PENDING_H" = "0" ] || fail "race H: the cancelled task must not become dispatchable again, found $PENDING_H pending"
+AUTH_H_AFTER="$("${PSQL[@]}" -c "
+select public.aani_authorize_push_dispatch('$TASK_H', '$DELIVERY_H', '$WORKER_H') ->> 'reason';")"
+[ "$AUTH_H_AFTER" = "task_not_processing" ] || fail "race H: the gateway must refuse the cancelled task, got '$AUTH_H_AFTER'"
+echo "OK: race H (the hide held its lock; the old worker could not complete or revive anything)"
+
 cleanup_rows
-echo "RESULT: PASS (hidden account vs push dispatch races A-F)"
+echo "RESULT: PASS (hidden account vs push dispatch races A-H)"

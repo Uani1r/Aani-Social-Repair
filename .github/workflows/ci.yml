@@ -2045,13 +2045,15 @@ jobs:
   # اعتمادياته وأن كل ملف عُولج بلا تكرار أو تجاوز، وأن 20261230082052 ملف توافق
   # تعليقات فقط. ثم يعيد السكربت تطبيق 20280213000001 و20280213000002 (إخفاء
   # الحسابات ومسارات الحماية الآمنة) و20280213000003 (بوابة تفويض Push وسباق
-  # الإخفاء) بعد كل الترحيلات، ويشغّل اختبارات SQL الفعلية على القاعدة نفسها:
+  # الإخفاء) و20280213000004 (ملكية قفل العامل) بعد كل الترحيلات، ويشغّل
+  # اختبارات SQL الفعلية على القاعدة نفسها:
   # aani_hidden_accounts.test.sql، aani_hidden_account_security_paths.test.sql
   # (بوابات الوسائط، المكالمات وICE وPush، قوائم الحظر والتعليق)،
   # وaani_hidden_call_race.sh (سباق الإخفاء مع إنشاء/قبول المكالمة)،
   # وaani_hidden_push_dispatch_security.test.sql (صلاحيات بوابة التفويض، رفض
-  # المهمة الملغاة، وعدم إحياء حالة failed)، وaani_hidden_push_race.sh (سباقات
-  # الإخفاء مع عامل Push A-F). لا Supabase سحابي ولا إنتاج ولا شبكة خارجية.
+  # المهمة الملغاة، وعدم إحياء حالة failed، وملكية قفل العامل)،
+  # وaani_hidden_push_race.sh (سباقات الإخفاء مع عامل Push A-H). لا Supabase
+  # سحابي ولا إنتاج ولا شبكة خارجية.
   migration-order-empty-db:
     name: Migration order from an empty database (Supabase CLI)
     runs-on: ubuntu-latest

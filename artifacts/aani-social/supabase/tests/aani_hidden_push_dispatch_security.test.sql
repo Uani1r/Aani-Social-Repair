@@ -37,7 +37,7 @@ begin
   foreach v_fn in array array[
     'public.aani_authorize_push_dispatch(uuid,uuid,text)',
     'public.aani_ensure_notification_deliveries(uuid)',
-    'public.aani_complete_notification_delivery(uuid,text,text,text,boolean)',
+    'public.aani_complete_notification_delivery(uuid,text,text,text,text,boolean)',
     'public.aani_complete_notification_outbox(uuid,text,text,text,text,integer)'
   ] loop
     if to_regprocedure(v_fn) is null then
@@ -187,7 +187,7 @@ begin
     raise exception 'ASSERT: a second authorization in the same window must be refused, got %', v_auth;
   end if;
 
-  if not public.aani_complete_notification_delivery(v_delivery.id, 'sent', null, 'projects/x/messages/1', false) then
+  if not public.aani_complete_notification_delivery(v_delivery.id, 'push-worker-ok', 'sent', null, 'projects/x/messages/1', false) then
     raise exception 'ASSERT: the authorized delivery must complete as sent';
   end if;
   if not public.aani_complete_notification_outbox(v_task.id, 'sent', 'push-worker-ok', null, 'projects/x/messages/1', null) then
@@ -234,7 +234,7 @@ begin
   if (v_auth ->> 'allowed')::boolean is not true then
     raise exception 'ASSERT: a valid normal notification must be authorized, got %', v_auth;
   end if;
-  if not public.aani_complete_notification_delivery(v_delivery.id, 'sent', null, 'projects/x/messages/2', false) then
+  if not public.aani_complete_notification_delivery(v_delivery.id, 'push-worker-notif', 'sent', null, 'projects/x/messages/2', false) then
     raise exception 'ASSERT: the normal delivery must complete as sent';
   end if;
   if not public.aani_complete_notification_outbox(v_task.id, 'sent', 'push-worker-notif', null, null, null) then
@@ -376,8 +376,14 @@ begin
   end if;
   update public.device_tokens set revoked_at = null where token = 'push-sec-token-web';
 
-  -- تسليم غير pending: بعد أن أُرسل.
-  if not public.aani_complete_notification_delivery(v_delivery_a.id, 'sent', null, null, false) then
+  -- تسليم غير pending: بعد أن أُرسل. التفويض الخادمي شرط للإنهاء.
+  v_auth := public.aani_authorize_push_dispatch(v_task_a.id, v_delivery_a.id, 'push-worker-a');
+  if (v_auth ->> 'allowed')::boolean is not true then
+    raise exception 'ASSERT: the delivery must be authorized before its completion, got %', v_auth;
+  end if;
+  if not public.aani_complete_notification_delivery(
+    v_delivery_a.id, 'push-worker-a', 'sent', null, null, false
+  ) then
     raise exception 'ASSERT: the granted delivery must complete';
   end if;
   v_auth := public.aani_authorize_push_dispatch(v_task_a.id, v_delivery_a.id, 'push-worker-a');
@@ -535,7 +541,9 @@ begin
   end if;
 
   -- استدعاءات الإنهاء القديمة لا تعيد الحالة.
-  if public.aani_complete_notification_delivery(v_delivery.id, 'sent', null, null, false) then
+  if public.aani_complete_notification_delivery(
+    v_delivery.id, 'push-worker-cc', 'sent', null, null, false
+  ) then
     raise exception 'ASSERT: an old completion must not update a cancelled delivery';
   end if;
   if public.aani_complete_notification_outbox(v_task.id, 'sent', 'push-worker-cc', null, null, null) then
@@ -664,6 +672,426 @@ begin
   if not public.aani_complete_notification_outbox(v_notif.id, 'sent', 'push-worker-other', null, null, null) then
     raise exception 'ASSERT: the other user notification must complete after another account was hidden';
   end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 9) الحالة A: العامل القديم بعد إعادة حجز المهمة لعامل آخر
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_task_id uuid;
+  v_delivery public.notification_outbox_deliveries;
+  v_auth jsonb;
+  v_row public.notification_outbox_deliveries;
+  v_task public.notification_outbox;
+  v_status text;
+  v_worker_a text := 'push-outbox-edge:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  v_worker_b text := 'push-outbox-edge:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+begin
+  insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+  values (
+    'push-sec-call-reclaim', '61111111-1111-4111-8111-111111111111',
+    '62222222-2222-4222-8222-222222222222', 'audio', 'ringing', '{"type":"offer","sdp":"v=0 ra"}'::jsonb
+  );
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_worker_a, 100) as claimed
+  where claimed.dedupe_key = 'call:push-sec-call-reclaim';
+  if v_task_id is null then
+    raise exception 'ASSERT: case A: the call task must be claimed by worker A';
+  end if;
+  perform public.aani_ensure_notification_deliveries(v_task_id);
+  select * into v_delivery
+  from public.notification_outbox_deliveries
+  where outbox_id = v_task_id
+  limit 1;
+  if v_delivery.id is null then
+    raise exception 'ASSERT: case A: the delivery row is missing';
+  end if;
+  v_auth := public.aani_authorize_push_dispatch(v_task_id, v_delivery.id, v_worker_a);
+  if (v_auth ->> 'allowed')::boolean is not true then
+    raise exception 'ASSERT: case A: worker A must be authorized before its lock expires, got %', v_auth;
+  end if;
+
+  -- انتهاء نافذة قفل A ثم إعادة حجز المهمة بالعامل B (هوية أخرى بالبادئة نفسها).
+  update public.notification_outbox
+  set locked_at = now() - interval '5 minutes'
+  where id = v_task_id;
+  update public.notification_outbox_deliveries
+  set dispatch_authorized_at = now() - interval '5 minutes'
+  where id = v_delivery.id;
+
+  select * into v_task
+  from public.aani_claim_notification_outbox(v_worker_b, 100) as claimed
+  where claimed.id = v_task_id;
+  if v_task.id is null or v_task.status <> 'processing' or v_task.locked_by <> v_worker_b then
+    raise exception 'ASSERT: case A: worker B must re-claim the expired task, got % / %', v_task.status, v_task.locked_by;
+  end if;
+
+  -- العامل القديم A لا ينهي التسليم ولا يغيّر الصف.
+  if public.aani_complete_notification_delivery(
+    v_delivery.id, v_worker_a, 'sent', null, 'projects/x/messages/a', false
+  ) then
+    raise exception 'ASSERT: case A: the old worker must not complete the delivery';
+  end if;
+  select * into v_row from public.notification_outbox_deliveries where id = v_delivery.id;
+  if v_row.status <> 'pending'
+     or v_row.attempts <> 0
+     or v_row.sent_at is not null
+     or v_row.provider_message_id is not null then
+    raise exception 'ASSERT: case A: the old worker must leave the delivery untouched, got %/%/%',
+      v_row.status, v_row.attempts, v_row.provider_message_id;
+  end if;
+
+  -- ولا ينهي المهمة التي أعيد حجزها.
+  if public.aani_complete_notification_outbox(
+    v_task_id, 'sent', v_worker_a, null, 'projects/x/messages/a', null
+  ) then
+    raise exception 'ASSERT: case A: the old worker must not finish the re-claimed task';
+  end if;
+  select * into v_task from public.notification_outbox where id = v_task_id;
+  if v_task.status <> 'processing' or v_task.locked_by <> v_worker_b then
+    raise exception 'ASSERT: case A: the task must stay processing for worker B, got %/%',
+      v_task.status, v_task.locked_by;
+  end if;
+
+  -- العامل B وحده يستطيع التفويض والإكمال الصحيح.
+  v_auth := public.aani_authorize_push_dispatch(v_task_id, v_delivery.id, v_worker_b);
+  if (v_auth ->> 'allowed')::boolean is not true then
+    raise exception 'ASSERT: case A: the new owner must be authorized, got %', v_auth;
+  end if;
+  if not public.aani_complete_notification_delivery(
+    v_delivery.id, v_worker_b, 'sent', null, 'projects/x/messages/a', false
+  ) then
+    raise exception 'ASSERT: case A: the new owner must complete the delivery';
+  end if;
+  if not public.aani_complete_notification_outbox(
+    v_task_id, 'sent', v_worker_b, null, 'projects/x/messages/a', null
+  ) then
+    raise exception 'ASSERT: case A: the new owner must complete the task';
+  end if;
+  select status into v_status from public.notification_outbox where id = v_task_id;
+  if v_status <> 'sent' then
+    raise exception 'ASSERT: case A: the task must end sent, got %', v_status;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 10) الحالة B: العامل القديم بعد انتهاء قفله (بلا إعادة حجز)
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_task_id uuid;
+  v_delivery public.notification_outbox_deliveries;
+  v_auth jsonb;
+  v_row public.notification_outbox_deliveries;
+  v_worker text := 'push-outbox-edge:cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+begin
+  insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+  values (
+    'push-sec-call-lock-expired', '61111111-1111-4111-8111-111111111111',
+    '62222222-2222-4222-8222-222222222222', 'audio', 'ringing', '{"type":"offer","sdp":"v=0 rb"}'::jsonb
+  );
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_worker, 100) as claimed
+  where claimed.dedupe_key = 'call:push-sec-call-lock-expired';
+  perform public.aani_ensure_notification_deliveries(v_task_id);
+  select * into v_delivery from public.notification_outbox_deliveries where outbox_id = v_task_id limit 1;
+  if v_delivery.id is null then
+    raise exception 'ASSERT: case B: the delivery row is missing';
+  end if;
+  v_auth := public.aani_authorize_push_dispatch(v_task_id, v_delivery.id, v_worker);
+  if (v_auth ->> 'allowed')::boolean is not true then
+    raise exception 'ASSERT: case B: the owner must be authorized while the lock is valid, got %', v_auth;
+  end if;
+
+  -- انتهاء نافذة القفل بلا إعادة حجز.
+  update public.notification_outbox
+  set locked_at = now() - interval '5 minutes'
+  where id = v_task_id;
+
+  if public.aani_complete_notification_delivery(v_delivery.id, v_worker, 'sent', null, null, false) then
+    raise exception 'ASSERT: case B: an expired lock must not complete the delivery';
+  end if;
+  select * into v_row from public.notification_outbox_deliveries where id = v_delivery.id;
+  if v_row.status <> 'pending' or v_row.attempts <> 0 or v_row.sent_at is not null then
+    raise exception 'ASSERT: case B: the delivery must stay untouched, got %/%', v_row.status, v_row.attempts;
+  end if;
+  if public.aani_complete_notification_outbox(v_task_id, 'sent', v_worker, null, null, null) then
+    raise exception 'ASSERT: case B: an expired lock must not complete the task';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 11) الحالة C: اختلاف العامل مع بقاء المهمة processing بقفل صالح
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_task_id uuid;
+  v_delivery public.notification_outbox_deliveries;
+  v_auth jsonb;
+  v_row public.notification_outbox_deliveries;
+  v_task public.notification_outbox;
+  v_worker_a text := 'push-outbox-edge:dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  v_worker_b text := 'push-outbox-edge:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+begin
+  insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+  values (
+    'push-sec-call-wrong-worker', '61111111-1111-4111-8111-111111111111',
+    '62222222-2222-4222-8222-222222222222', 'audio', 'ringing', '{"type":"offer","sdp":"v=0 rc"}'::jsonb
+  );
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_worker_b, 100) as claimed
+  where claimed.dedupe_key = 'call:push-sec-call-wrong-worker';
+  perform public.aani_ensure_notification_deliveries(v_task_id);
+  select * into v_delivery from public.notification_outbox_deliveries where outbox_id = v_task_id limit 1;
+  v_auth := public.aani_authorize_push_dispatch(v_task_id, v_delivery.id, v_worker_b);
+  if (v_auth ->> 'allowed')::boolean is not true then
+    raise exception 'ASSERT: case C: the lock owner must be authorized, got %', v_auth;
+  end if;
+
+  select * into v_task from public.notification_outbox where id = v_task_id;
+  if v_task.status <> 'processing'
+     or v_task.locked_by <> v_worker_b
+     or v_task.locked_at < now() - interval '2 minutes' then
+    raise exception 'ASSERT: case C: the task must be processing under a valid lock owned by worker B';
+  end if;
+
+  -- عامل آخر يحاول الإنهاء رغم أن القفل صالح — لكنه ليس مالكه.
+  if public.aani_complete_notification_delivery(v_delivery.id, v_worker_a, 'sent', null, null, false) then
+    raise exception 'ASSERT: case C: a worker that does not own the lock must be refused';
+  end if;
+  select * into v_row from public.notification_outbox_deliveries where id = v_delivery.id;
+  if v_row.status <> 'pending' or v_row.attempts <> 0 or v_row.sent_at is not null then
+    raise exception 'ASSERT: case C: the refused completion must leave the delivery untouched';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 12) الحالة D: المالك الحالي يكمل التسليم والمهمة
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_task_id uuid;
+  v_delivery public.notification_outbox_deliveries;
+  v_auth jsonb;
+  v_row public.notification_outbox_deliveries;
+  v_task public.notification_outbox;
+  v_worker text := 'push-outbox-edge:ffffffff-ffff-4fff-8fff-ffffffffffff';
+begin
+  insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+  values (
+    'push-sec-call-owner-ok', '61111111-1111-4111-8111-111111111111',
+    '62222222-2222-4222-8222-222222222222', 'audio', 'ringing', '{"type":"offer","sdp":"v=0 rd"}'::jsonb
+  );
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_worker, 100) as claimed
+  where claimed.dedupe_key = 'call:push-sec-call-owner-ok';
+  perform public.aani_ensure_notification_deliveries(v_task_id);
+  select * into v_delivery from public.notification_outbox_deliveries where outbox_id = v_task_id limit 1;
+  if v_delivery.id is null then
+    raise exception 'ASSERT: case D: the delivery row is missing';
+  end if;
+  v_auth := public.aani_authorize_push_dispatch(v_task_id, v_delivery.id, v_worker);
+  if (v_auth ->> 'allowed')::boolean is not true then
+    raise exception 'ASSERT: case D: the owner must be authorized, got %', v_auth;
+  end if;
+  if not public.aani_complete_notification_delivery(
+    v_delivery.id, v_worker, 'sent', null, 'projects/x/messages/d', false
+  ) then
+    raise exception 'ASSERT: case D: the lock owner must complete the delivery';
+  end if;
+  select * into v_row from public.notification_outbox_deliveries where id = v_delivery.id;
+  if v_row.status <> 'sent'
+     or v_row.attempts <> 1
+     or v_row.sent_at is null
+     or v_row.provider_message_id <> 'projects/x/messages/d' then
+    raise exception 'ASSERT: case D: the completed delivery must keep its sent proof';
+  end if;
+  if not public.aani_complete_notification_outbox(
+    v_task_id, 'sent', v_worker, null, 'projects/x/messages/d', null
+  ) then
+    raise exception 'ASSERT: case D: the lock owner must complete the task';
+  end if;
+  select * into v_task from public.notification_outbox where id = v_task_id;
+  if v_task.status <> 'sent' then
+    raise exception 'ASSERT: case D: the task must end sent, got %', v_task.status;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 13) الحالة E: skipped بسبب device_missing يُستثنى من التفويض المسبق لكنه يظل
+--     مشروطاً بملكية القفل وصلاحيته
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_task_id uuid;
+  v_delivery public.notification_outbox_deliveries;
+  v_auth jsonb;
+  v_row public.notification_outbox_deliveries;
+  v_expired_id uuid;
+  v_owner text := 'push-outbox-edge:11111111-1111-4111-8111-111111111111';
+  v_stale text := 'push-outbox-edge:99999999-9999-4999-8999-999999999999';
+  v_new_owner text := 'push-outbox-edge:22222222-2222-4222-8222-222222222222';
+begin
+  -- E1: المالك بقفل صالح ينهي skipped/device_missing بلا علامة تفويض.
+  insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+  values (
+    'push-sec-call-device-missing', '61111111-1111-4111-8111-111111111111',
+    '62222222-2222-4222-8222-222222222222', 'audio', 'ringing', '{"type":"offer","sdp":"v=0 re1"}'::jsonb
+  );
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_owner, 100) as claimed
+  where claimed.dedupe_key = 'call:push-sec-call-device-missing';
+  perform public.aani_ensure_notification_deliveries(v_task_id);
+  select * into v_delivery from public.notification_outbox_deliveries where outbox_id = v_task_id limit 1;
+  if v_delivery.id is null or v_delivery.dispatch_authorized_at is not null then
+    raise exception 'ASSERT: case E: the delivery must start pending without a dispatch mark';
+  end if;
+  if not public.aani_complete_notification_delivery(
+    v_delivery.id, v_owner, 'skipped', 'device_missing', null, false
+  ) then
+    raise exception 'ASSERT: case E: the lock owner must complete the device_missing skip without authorization';
+  end if;
+  select * into v_row from public.notification_outbox_deliveries where id = v_delivery.id;
+  if v_row.status <> 'skipped' or v_row.last_error <> 'device_missing' or v_row.attempts <> 1 then
+    raise exception 'ASSERT: case E: the skipped delivery must be recorded, got %/%', v_row.status, v_row.last_error;
+  end if;
+
+  -- E2: عامل آخر لا يملك القفل يُرفض حتى في مسار device_missing.
+  insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+  values (
+    'push-sec-call-device-missing-old', '61111111-1111-4111-8111-111111111111',
+    '62222222-2222-4222-8222-222222222222', 'audio', 'ringing', '{"type":"offer","sdp":"v=0 re2"}'::jsonb
+  );
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_owner, 100) as claimed
+  where claimed.dedupe_key = 'call:push-sec-call-device-missing-old';
+  perform public.aani_ensure_notification_deliveries(v_task_id);
+  select * into v_delivery from public.notification_outbox_deliveries where outbox_id = v_task_id limit 1;
+  if public.aani_complete_notification_delivery(
+    v_delivery.id, v_stale, 'skipped', 'device_missing', null, false
+  ) then
+    raise exception 'ASSERT: case E: a foreign worker must not complete a device_missing skip';
+  end if;
+  select * into v_row from public.notification_outbox_deliveries where id = v_delivery.id;
+  if v_row.status <> 'pending' or v_row.attempts <> 0 then
+    raise exception 'ASSERT: case E: the refused skip must leave the delivery untouched';
+  end if;
+
+  -- E3: المالك نفسه بعد انتهاء قفله يُرفض أيضاً.
+  update public.notification_outbox
+  set locked_at = now() - interval '5 minutes'
+  where id = v_task_id;
+  if public.aani_complete_notification_delivery(
+    v_delivery.id, v_owner, 'skipped', 'device_missing', null, false
+  ) then
+    raise exception 'ASSERT: case E: an expired lock must not complete a device_missing skip';
+  end if;
+  select * into v_row from public.notification_outbox_deliveries where id = v_delivery.id;
+  if v_row.status <> 'pending' or v_row.attempts <> 0 then
+    raise exception 'ASSERT: case E: the expired lock must leave the delivery untouched';
+  end if;
+
+  -- E4: بعد إعادة الحجز بمالك جديد يستطيع المالك الجديد الإكمال.
+  v_expired_id := v_task_id;
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_new_owner, 100) as claimed
+  where claimed.id = v_expired_id;
+  if v_task_id is null then
+    raise exception 'ASSERT: case E: the new owner must re-claim the expired task';
+  end if;
+  if not public.aani_complete_notification_delivery(
+    v_delivery.id, v_new_owner, 'skipped', 'device_missing', null, false
+  ) then
+    raise exception 'ASSERT: case E: the new lock owner must complete the device_missing skip';
+  end if;
+
+  -- E5: skipped لسبب آخر (invalid_token) يظل مشروطاً بعلامة التفويض.
+  insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
+  values (
+    'push-sec-call-invalid-token', '61111111-1111-4111-8111-111111111111',
+    '62222222-2222-4222-8222-222222222222', 'audio', 'ringing', '{"type":"offer","sdp":"v=0 re5"}'::jsonb
+  );
+  select claimed.id into v_task_id
+  from public.aani_claim_notification_outbox(v_owner, 100) as claimed
+  where claimed.dedupe_key = 'call:push-sec-call-invalid-token';
+  perform public.aani_ensure_notification_deliveries(v_task_id);
+  select * into v_delivery from public.notification_outbox_deliveries where outbox_id = v_task_id limit 1;
+  if public.aani_complete_notification_delivery(
+    v_delivery.id, v_owner, 'skipped', 'invalid_token', null, false
+  ) then
+    raise exception 'ASSERT: case E: a skipped invalid_token must require a dispatch authorization';
+  end if;
+  v_auth := public.aani_authorize_push_dispatch(v_task_id, v_delivery.id, v_owner);
+  if (v_auth ->> 'allowed')::boolean is not true then
+    raise exception 'ASSERT: case E: the owner must be authorized for invalid_token, got %', v_auth;
+  end if;
+  if not public.aani_complete_notification_delivery(
+    v_delivery.id, v_owner, 'skipped', 'invalid_token', null, false
+  ) then
+    raise exception 'ASSERT: case E: the authorized invalid_token skip must complete';
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 14) الحالة F: التوقيع القديم اختفى، والجديد موجود وصلاحياته صحيحة
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_proc record;
+  v_grantee record;
+  v_overloads integer;
+  v_new constant text := 'public.aani_complete_notification_delivery(uuid,text,text,text,text,boolean)';
+  v_old constant text := 'public.aani_complete_notification_delivery(uuid,text,text,text,boolean)';
+begin
+  if to_regprocedure(v_old) is not null then
+    raise exception 'ASSERT: case F: the old 5-argument signature must be dropped';
+  end if;
+  if to_regprocedure(v_new) is null then
+    raise exception 'ASSERT: case F: the new worker-aware signature must exist';
+  end if;
+  select count(*) into v_overloads
+  from pg_proc as proc
+  join pg_namespace as namespace on namespace.oid = proc.pronamespace
+  where namespace.nspname = 'public'
+    and proc.proname = 'aani_complete_notification_delivery';
+  if v_overloads <> 1 then
+    raise exception 'ASSERT: case F: exactly one completion overload must remain, found %', v_overloads;
+  end if;
+  select proc.prosecdef, proc.proconfig, proc.prosrc into v_proc
+  from pg_proc as proc
+  where proc.oid = v_new::regprocedure;
+  if v_proc.prosecdef is not true then
+    raise exception 'ASSERT: case F: the completion function must be SECURITY DEFINER';
+  end if;
+  if not exists (
+    select 1 from unnest(coalesce(v_proc.proconfig, array[]::text[])) as cfg
+    where cfg like 'search_path=%'
+  ) then
+    raise exception 'ASSERT: case F: the completion function must set search_path';
+  end if;
+  if position('locked_by' in lower(coalesce(v_proc.prosrc, ''))) = 0
+     or position('locked_at' in lower(coalesce(v_proc.prosrc, ''))) = 0
+     or position('dispatch_authorized_at' in lower(coalesce(v_proc.prosrc, ''))) = 0 then
+    raise exception 'ASSERT: case F: the completion function must verify lock ownership and dispatch authorization';
+  end if;
+  if not has_function_privilege('service_role', v_new, 'EXECUTE') then
+    raise exception 'ASSERT: case F: service_role must execute the completion function';
+  end if;
+  if has_function_privilege('authenticated', v_new, 'EXECUTE')
+     or has_function_privilege('anon', v_new, 'EXECUTE') then
+    raise exception 'ASSERT: case F: no client role may execute the completion function';
+  end if;
+  for v_grantee in
+    select acl.grantee
+    from pg_proc as proc
+    cross join lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) as acl
+    where proc.oid = v_new::regprocedure
+      and acl.privilege_type = 'EXECUTE'
+      and acl.grantee = 0
+  loop
+    raise exception 'ASSERT: case F: PUBLIC must not execute the completion function';
+  end loop;
 end $$;
 
 \echo 'hidden push dispatch security: all assertions passed'

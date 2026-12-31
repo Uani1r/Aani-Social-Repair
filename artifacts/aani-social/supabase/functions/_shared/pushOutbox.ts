@@ -59,6 +59,10 @@ export type SendOutcome = {
 export type DeliveryCompletion = {
   id: string;
   /**
+   * هوية تشغيل العامل الفريدة التي حجزت المهمة: شرط ملكية القفل في القاعدة.
+   */
+  worker: string;
+  /**
    * sent: نجح الإرسال. skipped: رمز غير صالح/جهاز غائب. failed: فشل نهائي.
    * pending: فشل مؤقت — يعود للمحاولة القادمة، والأجهزة التي نجحت لا تُعاد.
    */
@@ -679,7 +683,12 @@ export async function runPushOutboxBatch(
     for (const delivery of pending) {
       const device = deviceById.get(delivery.device_token_id);
       if (!device) {
-        await deps.completeDelivery({ id: delivery.id, status: 'skipped', error: 'device_missing' });
+        await deps.completeDelivery({
+          id: delivery.id,
+          worker: workerName,
+          status: 'skipped',
+          error: 'device_missing',
+        });
         skippedForTask += 1;
         continue;
       }
@@ -728,6 +737,7 @@ export async function runPushOutboxBatch(
         terminalError = terminalError || 'payload_too_large';
         await deps.completeDelivery({
           id: delivery.id,
+          worker: workerName,
           status: 'failed',
           error: 'payload_too_large',
         });
@@ -746,6 +756,7 @@ export async function runPushOutboxBatch(
         providerMessageId = providerMessageId || outcome.providerMessageId;
         await deps.completeDelivery({
           id: delivery.id,
+          worker: workerName,
           status: 'sent',
           providerMessageId: outcome.providerMessageId,
         });
@@ -756,6 +767,7 @@ export async function runPushOutboxBatch(
         skippedForTask += 1;
         await deps.completeDelivery({
           id: delivery.id,
+          worker: workerName,
           status: 'skipped',
           error: 'invalid_token',
           revokeToken: true,
@@ -769,6 +781,7 @@ export async function runPushOutboxBatch(
       // الأجهزة التي نجحت (sent) لا تدخل في قائمة pending ولا تُعاد.
       await deps.completeDelivery({
         id: delivery.id,
+        worker: workerName,
         status: outcome.retryable ? 'pending' : 'failed',
         error: outcome.error || 'send_failed',
       });
@@ -845,6 +858,7 @@ export function constantTimeEquals(left: string, right: string): boolean {
 
 export type PushOutboxHandlerOptions = {
   secret: string;
+  /** بادئة تعريفية فقط (PUSH_WORKER_NAME)؛ لكل طلب تُلحق بها هوية UUID فريدة. */
   worker: string;
   limit?: number;
 };
@@ -855,7 +869,28 @@ const jsonResponse = (body: Record<string, unknown>, status = 200): Response =>
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
 
-/** معالج HTTP: POST + سرّ العامل، ثم دفعة واحدة. لا كشف للأسرار. */
+const WORKER_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * هوية تشغيل العامل: البادئة التعريفية ثم UUID فريد لكل طلب HTTP مقبول، مثل
+ * `push-outbox-edge:8f14e45f-...`. تشغيلان متزامنان بالبادئة نفسها يظهران في
+ * القاعدة بهويتين مختلفتين، فملكية القفل تخصّ التشغيل لا اسم البادئة.
+ * يفشل (يرمي) إذا تعذّر إنشاء معرّف فريد صالح، فلا يُحجز أي عمل بهوية ناقصة.
+ */
+export function createWorkerRunId(
+  prefix: string,
+  generate: () => string = () => crypto.randomUUID(),
+): string {
+  const base = safeText(prefix);
+  if (!base) throw new Error('push-outbox: worker prefix is required');
+  const unique = safeText(generate());
+  if (!WORKER_UUID_PATTERN.test(unique)) {
+    throw new Error('push-outbox: worker run identity is invalid');
+  }
+  return `${base}:${unique}`;
+}
+
+/** معالج HTTP: POST + سرّ العامل، ثم دفعة كهوية تشغيل فريدة. لا كشف للأسرار. */
 export function createPushOutboxHandler(
   deps: PushOutboxDeps,
   options: PushOutboxHandlerOptions,
@@ -869,8 +904,17 @@ export function createPushOutboxHandler(
       return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
     }
 
+    // الهوية الفريدة تُنشأ بعد التحقق من السر وقبل أي حجز: تعذّر إنشائها يوقف
+    // الطلب بلا claim ولا تفويض ولا إرسال.
+    let runWorker: string;
     try {
-      const summary = await runPushOutboxBatch(deps, options.worker, options.limit ?? 10);
+      runWorker = createWorkerRunId(options.worker);
+    } catch {
+      return jsonResponse({ ok: false, error: 'worker_identity_failed' }, 503);
+    }
+
+    try {
+      const summary = await runPushOutboxBatch(deps, runWorker, options.limit ?? 10);
       return jsonResponse({ ok: true, ...summary });
     } catch {
       return jsonResponse({ ok: false, error: 'worker_failed' }, 500);

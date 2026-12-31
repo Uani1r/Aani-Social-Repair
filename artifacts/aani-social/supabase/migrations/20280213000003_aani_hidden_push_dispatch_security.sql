@@ -54,7 +54,12 @@ begin
     raise exception 'apply 20280213000001 (hidden accounts) before 20280213000003';
   end if;
   if to_regprocedure('public.aani_ensure_notification_deliveries(uuid)') is null
-     or to_regprocedure('public.aani_complete_notification_delivery(uuid,text,text,text,boolean)') is null
+     -- يكفي وجود أحد توقيعي complete_notification_delivery: التوقيع القديم قبل
+     -- الترحيل التصحيحي 20280213000004، أو الجديد بعده عند إعادة تطبيق هذا الترحيل.
+     or (
+       to_regprocedure('public.aani_complete_notification_delivery(uuid,text,text,text,boolean)') is null
+       and to_regprocedure('public.aani_complete_notification_delivery(uuid,text,text,text,text,boolean)') is null
+     )
      or to_regprocedure('public.aani_complete_notification_outbox(uuid,text,text,text,text,integer)') is null
      or to_regprocedure('public.aani_admin_hide_account(uuid)') is null then
     raise exception 'the push outbox and hidden account functions must exist before 20280213000003';
