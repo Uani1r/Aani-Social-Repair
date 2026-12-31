@@ -910,6 +910,33 @@ test('مسارات الإدارة: تتطلب admin.support_chats.manage خاد�
   });
   assert.equal(other.status, 403);
 
+  // الرد وتفاصيل المحادثة وتغيير الحالة وروابط المرفقات تُرفض أيضاً بلا الصلاحية.
+  state.rpcCalls = [];
+  const deniedDetails = await fetch(`${apiBase}/api/support/admin/threads/${threadId}`, {
+    headers: { authorization: 'Bearer token-admin-denied' },
+  });
+  assert.equal(deniedDetails.status, 403);
+  const deniedReply = await fetch(`${apiBase}/api/support/admin/threads/${threadId}/reply`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer token-admin-denied', 'content-type': 'application/json' },
+    body: JSON.stringify({ body: 'رد', idempotencyKey: 'denied-key' }),
+  });
+  assert.equal(deniedReply.status, 403);
+  const deniedStatus = await fetch(`${apiBase}/api/support/admin/threads/${threadId}/status`, {
+    method: 'PATCH',
+    headers: { authorization: 'Bearer token-admin-denied', 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'closed' }),
+  });
+  assert.equal(deniedStatus.status, 403);
+  const deniedAttachment = await fetch(`${apiBase}/api/support/admin/attachments/${randomUUID()}/url`, {
+    headers: { authorization: 'Bearer token-admin-denied' },
+  });
+  assert.equal(deniedAttachment.status, 403);
+  assert.equal(state.rpcCalls.some((call) => call.name === 'aani_admin_support_reply'), false);
+  assert.equal(state.rpcCalls.some((call) => call.name === 'aani_admin_support_thread'), false);
+  assert.equal(state.rpcCalls.some((call) => call.name === 'aani_admin_support_set_status'), false);
+  assert.equal(state.rpcCalls.some((call) => call.name === 'aani_admin_support_attachment'), false);
+
   state.rpcCalls = [];
   const allowed = await fetch(`${apiBase}/api/support/admin/threads`, {
     headers: { authorization: 'Bearer token-admin-allowed' },

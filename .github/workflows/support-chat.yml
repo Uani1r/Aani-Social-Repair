@@ -19,7 +19,7 @@ on:
       - 'artifacts/aani-social/src/features/admin-panel/permissions/catalog.ts'
       - 'artifacts/aani-social/src/pages/ProfilePage.tsx'
       - 'artifacts/aani-social/src/App.tsx'
-      - 'artifacts/aani-social/supabase/migrations/20280210000000_aani_support_chat.sql'
+      - 'artifacts/aani-social/supabase/migrations/20280211000000_aani_support_chat.sql'
       - 'artifacts/aani-social/supabase/tests/aani_support_chat.test.sql'
       - 'artifacts/aani-social/supabase/tests/harness/aani_support_chat_schema.sql'
       - 'artifacts/aani-social/tests/browser/support-chat.spec.ts'
@@ -118,7 +118,10 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d aani_support_chat_test -v ON_ERROR_STOP=1 \
             -f artifacts/aani-social/supabase/tests/harness/aani_support_chat_schema.sql
           psql -h 127.0.0.1 -U postgres -d aani_support_chat_test -v ON_ERROR_STOP=1 \
-            -f artifacts/aani-social/supabase/migrations/20280210000000_aani_support_chat.sql
+            -f artifacts/aani-social/supabase/migrations/20280211000000_aani_support_chat.sql
+          # إعادة تطبيق الترحيل نفسه للتأكد من أنه idempotent (قابل للتطبيق مرتين بلا أخطاء).
+          psql -h 127.0.0.1 -U postgres -d aani_support_chat_test -v ON_ERROR_STOP=1 \
+            -f artifacts/aani-social/supabase/migrations/20280211000000_aani_support_chat.sql
 
       - name: Run the support chat behavioral SQL test
         run: |

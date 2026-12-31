@@ -200,7 +200,7 @@ test('صلاحية admin.support_chats.manage مستقلة واختيارية و
   const section = CONSOLE_SECTIONS.find((item) => item.id === 'support-chats');
   assert.ok(section);
   assert.equal(section?.permission, 'admin.support_chats.manage');
-  assert.equal(section?.label, 'محادثات الدعم');
+  assert.equal(section?.label, 'طلبات الدعم');
   assert.equal(section?.order, 16);
 });
 

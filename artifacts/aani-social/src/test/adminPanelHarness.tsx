@@ -110,9 +110,20 @@ const usernamesReserveFail = params.get('usernames-reserve-fail') === '1';
 const usernamesDenied = params.get('usernames-denied') === '1';
 /** «خادم» قسم محادثات الدعم المحاكى: محادثة واحدة وحالة ورسائل في الذاكرة. */
 const supportThreadId = '91000000-0000-4000-8000-000000000001';
+const supportReplyFailOnce = params.get('support-reply-fail') === '1';
+let supportReplyFailuresLeft = supportReplyFailOnce ? 1 : 0;
+let supportLastReplyKey: string | null = null;
+let supportLastReplyId: string | null = null;
 const supportState: {
   status: string;
-  messages: Array<{ id: string; senderType: string; body: string; createdAt: string; attachment: null }>;
+  messages: Array<{
+    id: string;
+    senderType: string;
+    body: string;
+    createdAt: string;
+    idempotencyKey?: string | null;
+    attachment: { id: string; fileName: string; mimeType: string; fileSize: number } | null;
+  }>;
 } = {
   status: 'pending',
   messages: [{
@@ -120,8 +131,48 @@ const supportState: {
     senderType: 'user',
     body: 'أحتاج مساعدة في الحساب',
     createdAt: '2026-12-01T10:00:00.000Z',
-    attachment: null,
+    attachment: {
+      id: 'support-attachment-1',
+      fileName: 'screenshot.png',
+      mimeType: 'image/png',
+      fileSize: 2048,
+    },
   }],
+};
+
+type AdminBroadcastHandler = { event: string; callback: (message: unknown) => void };
+const adminBroadcastHandlers: AdminBroadcastHandler[] = [];
+(
+  window as unknown as {
+    __aaniSupportAdminEmit?: (event: string, payload: unknown) => void;
+    __aaniSupportAdminPushUserMessage?: (body: string) => string;
+  }
+).__aaniSupportAdminEmit = (event, payload) => {
+  for (const handler of [...adminBroadcastHandlers]) {
+    if (handler.event === event) handler.callback({ payload });
+  }
+};
+(
+  window as unknown as { __aaniSupportAdminPushUserMessage?: (body: string) => string }
+).__aaniSupportAdminPushUserMessage = (body) => {
+  const id = `support-message-${supportState.messages.length + 1}`;
+  supportState.messages.push({
+    id,
+    senderType: 'user',
+    body,
+    createdAt: '2026-12-01T10:10:00.000Z',
+    attachment: null,
+  });
+  supportState.status = 'pending';
+  (
+    window as unknown as { __aaniSupportAdminEmit?: (event: string, payload: unknown) => void }
+  ).__aaniSupportAdminEmit?.('support-thread-updated', {
+    threadId: supportThreadId,
+    status: supportState.status,
+    messageId: id,
+    senderType: 'user',
+  });
+  return id;
 };
 
 /**
@@ -339,17 +390,44 @@ interface HarnessRpcParams {
   p_username?: string;
   p_target_username?: string;
   p_query?: string;
+  p_idempotency_key?: string | null;
+  p_status?: string;
+  p_thread_id?: string;
+  p_attachment_id?: string;
 }
 
 const fakeClient = {
   auth: {
     getSession: async () => ({ data: { session: { access_token: 'admin-test-token' } }, error: null }),
   },
-  channel: () => ({
-    on: () => undefined,
-    subscribe: () => undefined,
-    unsubscribe: () => undefined,
-  }),
+  channel: () => {
+    const local: AdminBroadcastHandler[] = [];
+    const channel = {
+      on: (eventName: string, configOrCallback: unknown, maybeCallback?: unknown) => {
+        if (eventName === 'broadcast' && typeof maybeCallback === 'function') {
+          const config = (configOrCallback && typeof configOrCallback === 'object')
+            ? configOrCallback as { event?: string }
+            : {};
+          const entry: AdminBroadcastHandler = {
+            event: String(config.event ?? ''),
+            callback: maybeCallback as (message: unknown) => void,
+          };
+          adminBroadcastHandlers.push(entry);
+          local.push(entry);
+        }
+        return channel;
+      },
+      subscribe: () => channel,
+      unsubscribe: () => {
+        for (const entry of local) {
+          const index = adminBroadcastHandlers.indexOf(entry);
+          if (index >= 0) adminBroadcastHandlers.splice(index, 1);
+        }
+        local.length = 0;
+      },
+    };
+    return channel;
+  },
   // التخزين: رابط موقّع قصير الصلاحية يُنشأ كما في الإنتاج، ويسجّل المسار
   // المطلوب وحده (لا الرابط) حتى يتحقق الاختبار من مسار العرض.
   storage: {
@@ -463,11 +541,21 @@ const fakeClient = {
     }
 
     if (name === 'aani_admin_support_reply') {
+      if (supportReplyFailuresLeft > 0) {
+        supportReplyFailuresLeft -= 1;
+        return { data: null, error: { message: 'تعذّر إرسال الرد الآن.' } };
+      }
       const body = String(query.p_body ?? '');
+      const key = typeof query.p_idempotency_key === 'string' ? query.p_idempotency_key : null;
+      if (key && key === supportLastReplyKey && supportLastReplyId) {
+        return { data: { id: supportLastReplyId, createdAt: '2026-12-01T10:05:00.000Z', duplicate: true }, error: null };
+      }
       const id = `support-message-${supportState.messages.length + 1}`;
       const createdAt = '2026-12-01T10:05:00.000Z';
-      supportState.messages.push({ id, senderType: 'support', body, createdAt, attachment: null });
+      supportState.messages.push({ id, senderType: 'support', body, createdAt, idempotencyKey: key, attachment: null });
       supportState.status = 'open';
+      supportLastReplyKey = key;
+      supportLastReplyId = id;
       return { data: { id, createdAt, duplicate: false }, error: null };
     }
 

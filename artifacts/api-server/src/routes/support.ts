@@ -369,12 +369,19 @@ function supportUploadPreflight(req: Request, res: Response, next: NextFunction)
     const config = requireConfig(res);
     if (!config) return;
     const actor = await resolveActor(config, req);
-    if (!actor) return fail(res, 401, "جلسة الدعم غير موجودة.");
+    if (!actor) {
+      fail(res, 401, "جلسة الدعم غير موجودة.");
+      return;
+    }
     const threadId = req.header("x-aani-thread-id") || "";
     const thread = await verifyThreadOwnership(config, actor, threadId);
-    if (!thread) return fail(res, 404, "المحادثة غير موجودة أو لا تملكها.");
+    if (!thread) {
+      fail(res, 404, "المحادثة غير موجودة أو لا تملكها.");
+      return;
+    }
     if (rateLimited(`support:upload:${actorBucketKey(actor)}`, 20)) {
-      return fail(res, 429, "طلبات رفع كثيرة؛ حاول لاحقاً.");
+      fail(res, 429, "طلبات رفع كثيرة؛ حاول لاحقاً.");
+      return;
     }
     const context: SupportUploadContext = { config, actor, thread };
     res.locals[UPLOAD_CONTEXT_LOCAL] = context;

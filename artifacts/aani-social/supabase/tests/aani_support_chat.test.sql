@@ -1,4 +1,4 @@
--- اختبارات سلوكية لترحيل نظام محادثات الدعم (20280210000000).
+-- اختبارات سلوكية لترحيل نظام محادثات الدعم (20280211000000).
 -- يشغَّل على قاعدة معزولة بعد harness/aani_support_chat_schema.sql ثم الترحيل.
 begin;
 
@@ -255,10 +255,23 @@ end $$;
 do $$
 declare
   v_thread uuid;
+  v_attachment uuid;
+  v_attachment_view jsonb;
   v_page jsonb;
   v_details jsonb;
 begin
   v_thread := (public.aani_support_ensure_thread(null, (select id from public.support_guest_identities where token_hash = repeat('1',64)), 'web')->>'id')::uuid;
+  insert into public.support_attachments (thread_id, storage_path, file_name, mime_type, file_size)
+  values (v_thread, v_thread::text || '/admin/secret.png', 'secret.png', 'image/png', 2048)
+  returning id into v_attachment;
+
+  -- الصلاحيات الاختيارية السابقة محفوظة مع الصلاحية الجديدة (لا فقدان عند إعادة التعريف).
+  if not ('admin.problem_reports.read' = any (public._aani_admin_opt_in_permissions()))
+     or not ('admin.gifts.grant' = any (public._aani_admin_opt_in_permissions()))
+     or not ('profile.visitors.read' = any (public._aani_admin_opt_in_permissions()))
+     or not ('admin.support_chats.manage' = any (public._aani_admin_opt_in_permissions())) then
+    raise exception 'ASSERT: opt-in permissions list must preserve all existing permissions plus support';
+  end if;
 
   -- إداري بلا منحة صريحة: الصلاحية اختيارية → مرفوض.
   perform set_config('request.jwt.claim.sub', 'b2000000-0000-4000-8000-0000000000b2', true);
@@ -270,6 +283,30 @@ begin
   begin
     perform public.aani_admin_support_threads(null, 10, 0);
     raise exception 'ASSERT: admin without support permission must be refused';
+  exception when sqlstate '42501' then
+    null;
+  end;
+  begin
+    perform public.aani_admin_support_thread(v_thread);
+    raise exception 'ASSERT: admin thread details must require support permission';
+  exception when sqlstate '42501' then
+    null;
+  end;
+  begin
+    perform public.aani_admin_support_reply(v_thread, 'رد ممنوع', 'denied-reply-key');
+    raise exception 'ASSERT: admin reply must require support permission';
+  exception when sqlstate '42501' then
+    null;
+  end;
+  begin
+    perform public.aani_admin_support_set_status(v_thread, 'closed');
+    raise exception 'ASSERT: admin status change must require support permission';
+  exception when sqlstate '42501' then
+    null;
+  end;
+  begin
+    perform public.aani_admin_support_attachment(v_attachment);
+    raise exception 'ASSERT: admin attachment metadata must require support permission';
   exception when sqlstate '42501' then
     null;
   end;
@@ -303,12 +340,31 @@ begin
   if v_details ? 'admin_id' or v_details ? 'staff_name' then
     raise exception 'ASSERT: staff identity must not be part of thread payload';
   end if;
+  v_attachment_view := public.aani_admin_support_attachment(v_attachment);
+  if v_attachment_view->>'storagePath' is null or v_attachment_view->>'storagePath' <> v_thread::text || '/admin/secret.png' then
+    raise exception 'ASSERT: admin attachment metadata must be returned only with permission';
+  end if;
   perform public.aani_admin_support_reply(v_thread, 'رد الدعم', 'reply-key-1');
   if (select count(*) from public.support_messages where thread_id = v_thread and sender_type = 'support') <> 1 then
     raise exception 'ASSERT: admin reply must insert one support message';
   end if;
   if (select status from public.support_threads where id = v_thread) is distinct from 'open' then
     raise exception 'ASSERT: support reply must set thread open';
+  end if;
+  -- رد الإدارة يُبث على قناة المحادثة الخاصة ليصل إلى المستخدم فوراً، بلا هوية الموظف.
+  if not exists (
+    select 1 from realtime.messages
+    where topic = 'support:' || v_thread::text || ':' ||
+        (select channel_secret from public.support_threads where id = v_thread)
+      and event = 'support-message'
+      and private is true
+      and payload ->> 'senderType' = 'support'
+      and payload ->> 'body' = 'رد الدعم'
+      and payload::text not like '%b2000000-0000-4000-8000-0000000000b2%'
+      and not (payload ? 'adminId')
+      and not (payload ? 'staffName')
+  ) then
+    raise exception 'ASSERT: admin reply must broadcast to the private user thread channel without staff identity';
   end if;
   perform public.aani_admin_support_set_status(v_thread, 'closed');
   if (select status from public.support_threads where id = v_thread) is distinct from 'closed' then
@@ -372,6 +428,7 @@ declare
   v_def text;
   v_count integer;
 begin
+  perform set_config('request.jwt.claim.sub', 'b2000000-0000-4000-8000-0000000000b2', true);
   perform set_config('test.capability', 'admin', true);
   perform set_config('test.granted', 'admin.support_chats.manage', true);
   insert into public.support_guest_identities (token_hash, platform)
@@ -430,6 +487,7 @@ begin
   if v_count <> 1 then
     raise exception 'ASSERT: exactly one active thread per identity required (found %)', v_count;
   end if;
+  perform set_config('request.jwt.claim.sub', '', true);
 end $$;
 
 -- 8) حجز Outbox حذف مرفقات Support ذرّي: عامل ثانٍ لا يحجز صفاً محجوزاً داخل

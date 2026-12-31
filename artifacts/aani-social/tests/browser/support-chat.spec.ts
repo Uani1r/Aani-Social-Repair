@@ -351,6 +351,51 @@ test('رفع صورة: معاينة قبل الإرسال، إزالتها، ث�
   await expect(page.getByTestId('support-chat-image-viewer')).toHaveCount(0);
 });
 
+test('الرد من الإدارة يصل إلى المستخدم عبر Realtime ويظهر كرسالة دعم ويحدّث الرسائل', async ({ page }) => {
+  const state = await installSupportRoutes(page);
+  // جلسة زائر مع عميل التشغيل المحقون حتى تعمل قناة Realtime المحاكاة بلا شبكة.
+  await page.goto('/support?auth=user&guest=1', { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+  const screen = page.getByTestId('support-chat-page');
+  await expect(screen).toBeVisible({ timeout: 15_000 });
+  await expect(screen).toHaveAttribute('data-actor', 'guest');
+  const body = page.getByTestId('support-chat-messages');
+  await expect(body.getByText('أهلاً بك في أني')).toHaveCount(1);
+
+  const topic = `support:${GUEST_THREAD_ID}:secretsecretsecretsecretsecretsecretsecret`;
+  await expect.poll(async () => page.evaluate((t) => {
+    const log = (window as unknown as { __aaniChannelLog?: Array<{ topic: string }> }).__aaniChannelLog ?? [];
+    return log.some((entry) => entry.topic === t);
+  }, topic)).toBe(true);
+
+  // الخادم حفظ رد الإدارة (aani_admin_support_reply يكتب sender_type='support') ثم بثّه على قناة المحادثة الخاصة.
+  state.guestMessages.push({
+    id: 'm-support-reply',
+    senderType: 'support',
+    body: 'رد الدعم على رسالتك',
+    createdAt: '2026-01-01T10:05:00.000Z',
+    idempotencyKey: null,
+    attachment: null,
+  });
+  await page.evaluate(({ threadId, topic: channelTopic }) => {
+    (
+      window as unknown as { __aaniSupportEmitBroadcast?: (topic: string, event: string, payload: unknown) => void }
+    ).__aaniSupportEmitBroadcast?.(channelTopic, 'support-message', {
+      threadId,
+      messageId: 'm-support-reply',
+      senderType: 'support',
+      body: 'رد الدعم على رسالتك',
+      createdAt: '2026-01-01T10:05:00.000Z',
+    });
+  }, { threadId: GUEST_THREAD_ID, topic });
+
+  await expect(body.getByText('رد الدعم على رسالتك')).toHaveCount(1);
+  await expect(body.locator('.aani-support-chat__row--support')).toHaveCount(1);
+  await expect(body.getByText('رد الدعم على رسالتك')).toBeVisible();
+  // الرسالة تظهر من «الدعم» فقط دون كشف اسم أي موظف إداري.
+  await expect(body.getByText(/الموظف|admin|مشرف/)).toHaveCount(0);
+});
+
 test('رفض الملفات غير المسموحة (ZIP وHTML) قبل الرفع', async ({ page }) => {
   await installSupportRoutes(page);
   await page.goto('/support', { waitUntil: 'domcontentloaded' });
