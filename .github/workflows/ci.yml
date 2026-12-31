@@ -2838,6 +2838,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-panel-mobile.spec.ts
 
+      # قسم سجلات التدقيق: إعادة تعيين السجلات بعد تأكيد صريح، الطلب الواحد،
+      # النجاح، ورفض الخادم، وإخفاء الزر بلا صلاحية admin.audit.read.
+      - name: Run the admin audit reset browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-audit-reset.spec.ts --project=chromium
+
       # الطعن: الرفع الفعلي (صورة أو مستند PDF) والطلب الخادمي وصفحات الحالة
       # وقيد المراجعة والنتيجة على الهاتف وسطح المكتب — على harness بعميل
       # محقون، فلا Supabase ولا شبكة.
@@ -4592,16 +4598,26 @@ jobs:
       - name: Run the admin console tests (counts, users, appeals, reports, audit)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
 
+      - name: Apply the admin audit reset migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280212000000_aani_admin_audit_reset.sql
+
+      - name: Run the admin audit reset tests
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_audit_reset.test.sql
+
       # إعادة التطبيق على قاعدة تحمل بيانات: كل العبارات idempotent.
-      - name: Re-apply all four migrations over existing data (idempotency)
+      - name: Re-apply all five migrations over existing data (idempotency)
         run: |
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000000_aani_admin_panel_rbac.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271201000001_aani_admin_panel_actions.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20261129155915_aani_admin_console.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20271225000000_aani_admin_reports_stage2.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280212000000_aani_admin_audit_reset.sql
 
       - name: Re-run the admin console tests after the second apply
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_console.test.sql
+
+      - name: Re-run the admin audit reset tests after the second apply
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_audit_reset.test.sql
 
   # إثبات SQL لحذف المنشور الإداري وهويات التوثيق في لوحة الإدارة (ترحيلات 20280201).
   admin-post-delete-verified-identities-sql:

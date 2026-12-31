@@ -411,6 +411,35 @@ test('زر «تواصل مع الدعم» في شاشة تسجيل الدخول 
   await expect(page.getByTestId('support-chat-messages').getByText('أهلاً بك في أني')).toHaveCount(1);
 });
 
+test('شاشة تسجيل الدخول لا تعرض «جديد هنا؟» ولا رابط «إنشاء حساب»', async ({ page }) => {
+  await installSupportRoutes(page);
+  await page.goto('/login', { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+
+  await expect(page.getByRole('button', { name: 'تواصل مع الدعم' })).toBeVisible();
+  await expect(page.getByText('جديد هنا؟')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'إنشاء حساب' })).toHaveCount(0);
+});
+
+test('التسجيل الاحتياطي: حقل المعرف بلا placeholder ولا أمثلة مع بقاء التسمية', async ({ page }) => {
+  await installSupportRoutes(page);
+  await page.goto('/login', { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+
+  await page.getByRole('button', { name: 'التسجيل الاحتياطي' }).click();
+  const identifier = page.locator('#fallback-identifier');
+  await expect(identifier).toBeVisible();
+  expect(await identifier.getAttribute('placeholder')).toBeNull();
+  await expect(identifier).toHaveValue('');
+  await expect(page.locator('label[for="fallback-identifier"]')).toHaveText(
+    'رقم الهاتف أو اسم المستخدم أو البريد الإلكتروني',
+  );
+  const bodyText = await page.locator('body').innerText();
+  expect(bodyText).not.toContain('07701234567');
+  expect(bodyText).not.toContain('username');
+  expect(bodyText).not.toContain('email@example.com');
+});
+
 test('رفض الملفات غير المسموحة (ZIP وHTML) قبل الرفع', async ({ page }) => {
   await installSupportRoutes(page);
   await page.goto('/support', { waitUntil: 'domcontentloaded' });
