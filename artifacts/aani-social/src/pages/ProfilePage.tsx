@@ -932,7 +932,7 @@ export default function ProfilePage({
 
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const pageDirection = typeof document !== 'undefined' && document.documentElement.dir === 'ltr' ? 'ltr' : 'rtl';
-  const { posts, textPosts, textPostsError, loading, refresh, error, repostsError } = usePosts('profile', activeUserId, currentUserId);
+  const { posts, textPosts, textPostsError, textPostsLoading, loading, refresh, error, repostsError } = usePosts('profile', activeUserId, currentUserId);
   // جلب بيانات الملف نفسه (المتابعون والأبرز والوسام): يُحفظ هنا ليُعاد تنفيذه ضمن
   // دورة التحديث الموحّدة مع usePosts عند السحب للتحديث — بلا إعادة تهيئة الصفحة
   // ولا مساس ببيانات التحرير أو التفضيلات.
@@ -4205,7 +4205,7 @@ export default function ProfilePage({
               </button>
             </div>
           </div>
-        ) : loading ? null : profileTextPosts.length > 0 ? (
+        ) : textPostsLoading ? null : profileTextPosts.length > 0 ? (
           <div className="mt-4 flex flex-col gap-3 px-4 profile-page-reveal">
             {profileTextPosts.map(post => (
               <FeedPostCard

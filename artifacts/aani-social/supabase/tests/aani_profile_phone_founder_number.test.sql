@@ -75,6 +75,18 @@ select public.aani_pf_test_assert(
   'legacy profiles that used to be visible must be hidden after the private-by-default migration'
 );
 
+-- إثبات Backfill صريح: الصف الذي أُنشئ قبل الترحيل بقيمة true (مع رقم 0) يجب
+-- أن يوجد الآن بقيمة false مع بقاء founder_number = 0. يفشل الاختبار إن لم يوجد.
+select public.aani_pf_test_assert(
+  exists (
+    select 1 from public.profiles
+    where id = 'f0000000-0000-4000-8000-000000000001'::uuid
+      and founder_number = 0
+      and show_founder_number = false
+  ),
+  'the legacy profile seeded with show_founder_number=true before the migration must be hidden with founder_number 0'
+);
+
 -- إعداد: قيم للحساب A (مخفي) وB (ظاهر).
 reset role;
 update public.profiles

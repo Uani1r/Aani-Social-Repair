@@ -24,6 +24,9 @@ import { BLOCK_CHANGED_EVENT, type BlockChangedDetail } from '@/lib/blockState';
 // السحب للتحديث القسري (Pull to Refresh) أو عند النشر/الريبوست.
 // المفتاح يشمل المستخدم الحالي، فلا تتشارك الحسابات مدخلات الذاكرة.
 const postsCache = new Map<string, Post[]>();
+// كاش مستقل للمنشورات الكتابية لكل مفتاح (نفس cacheKey): وجود كاش الملف
+// العادي لا يعني وجود المنشورات الكتابية، وإعادة فتح الملف تستعيدها من هنا.
+const profileTextPostsCache = new Map<string, Post[]>();
 // جيل مستقل لكل مفتاح: طلب أقدم لنفس المفتاح لا يستبدل نتيجة طلب أحدث منه.
 const postsCacheGeneration = new Map<string, number>();
 // بصمة آخر جلب ريلز ناجح لكل مفتاح: جلسة العرض + الوقت. تمنع طلبًا جديدًا عند
@@ -31,9 +34,9 @@ const postsCacheGeneration = new Map<string, number>();
 // على ترتيب جديد من الخادم. لا تُستخدم إلا لمفتاح الريلز.
 const postsCacheFetchMark = new Map<string, { session: number; at: number }>();
 const REELS_CACHE_TTL_MS = 5 * 60 * 1000;
-// حجم صفحة المنشورات الكتابية وسقف عدد الصفحات (حماية من استجابة تتجاهل range).
+// حجم صفحة المنشورات الكتابية (حد PostgREST). الترقيم يستمر حتى آخر صفحة
+// فعلية، مع حماية من صفحة مكررة بدل سقف عدد صفحات يخفي المنشورات القديمة.
 const PROFILE_TEXT_POSTS_PAGE_SIZE = 40;
-const MAX_PROFILE_TEXT_POST_PAGES = 500;
 
 // تنظيف ذاكرة المنشورات من الطرف المحظور فور أي حظر، حتى لو لم تكن شاشة
 // الرئيسية/الريلز/الملف مثبّتة وقت الحظر، فلا تعود منشوراته عند فتحها لاحقاً.
@@ -45,6 +48,10 @@ if (typeof window !== 'undefined') {
     postsCache.forEach((cached, key) => {
       const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
       if (next.length !== cached.length) postsCache.set(key, next);
+    });
+    profileTextPostsCache.forEach((cached, key) => {
+      const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+      if (next.length !== cached.length) profileTextPostsCache.set(key, next);
     });
   });
 }
@@ -950,8 +957,17 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
   }));
   const [loadingState, setLoading] = useState(!hadCachedPosts);
   // المنشورات الكتابية قائمة مستقلة مربوطة بمفتاح الطلب، فلا تتسرب بين الحسابات.
-  const [textPostState, setTextPostState] = useState<{ key: string; posts: Post[] }>(() => ({ key: '', posts: [] }));
+  const [textPostState, setTextPostState] = useState<{ key: string; posts: Post[] }>(() => ({
+    key: cacheKey,
+    posts: profileTextPostsCache.get(cacheKey) ?? [],
+  }));
   const [textPostsErrorState, setTextPostsErrorState] = useState<{ key: string; message: string }>(() => ({ key: '', message: '' }));
+  // حالة تحميل مستقلة للتبويب الكتابي: مربوطة بمفتاح الطلب، فلا يظهر EmptyState
+  // قبل انتهاء جلب المنشورات الكتابية عند إعادة فتح ملف موجود في كاش المنشورات العادية.
+  const [textPostsLoadingState, setTextPostsLoadingState] = useState<{ key: string; loading: boolean }>(() => ({
+    key: cacheKey,
+    loading: !profileTextPostsCache.has(cacheKey),
+  }));
   const [error, setError] = useState('');
   // خطأ قراءة سجلات إعادة النشر (RLS/جدول مفقود) — يُعرض في تبويب إعادة النشر
   // بدل إظهار تبويب فارغ يوحي بعدم وجود إعادة نشر.
@@ -966,8 +982,13 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
   // نقرأ مفتاح اللحظة الحالية من الذاكرة (أو لا شيء)، فلا تتسرّب بيانات سابقة
   // إلى أي render قبل تنفيذ التأثير.
   const posts = postState.key === cacheKey ? postState.posts : (postsCache.get(cacheKey) || []);
-  const textPosts = textPostState.key === cacheKey ? textPostState.posts : [];
+  const textPosts = textPostState.key === cacheKey
+    ? textPostState.posts
+    : (profileTextPostsCache.get(cacheKey) ?? []);
   const textPostsError = textPostsErrorState.key === cacheKey ? textPostsErrorState.message : '';
+  const textPostsLoading = textPostsLoadingState.key === cacheKey
+    ? textPostsLoadingState.loading
+    : !profileTextPostsCache.has(cacheKey);
   const loading = postState.key === cacheKey ? loadingState : !hadCachedPosts;
   // أحدث قائمة معروضة: تُقرأ داخل refresh لمعرفة هل هناك دفعة يشاهدها المستخدم
   // الآن. مرجع لا اعتمادية: إدخال postState في اعتماديات useCallback كان
@@ -975,7 +996,7 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
   const visiblePostsRef = useRef<Post[]>(posts);
   visiblePostsRef.current = posts;
 
-  const refresh = useCallback(async (silent = false, applyMode: 'initial' | 'background' = 'background') => {
+  const refresh = useCallback(async (silent = false, applyMode: 'initial' | 'background' = 'background', textOnly = false) => {
     // جيل هذا الطلب: أي طلب أحدث منه يُلغي صلاحيته للكتابة على حالة الشاشة.
     const requestId = ++requestIdRef.current;
     const isLatestRequest = () => requestId === requestIdRef.current;
@@ -999,6 +1020,13 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     const setPosts = (value: Post[]) => {
       if (isLatestForKey()) postsCache.set(cacheKey, value);
       commitState(() => setPostState({ key: cacheKey, posts: value }));
+    };
+
+    // المنشورات الكتابية تُكتب في كاشها المستقل وفي حالتها معاً، وبنفس جيل
+    // المفتاح: طلب أقدم لنفس المفتاح لا يستبدل نتيجة طلب أحدث.
+    const setTextPosts = (value: Post[]) => {
+      if (isLatestForKey()) profileTextPostsCache.set(cacheKey, value);
+      commitState(() => setTextPostState({ key: cacheKey, posts: value }));
     };
 
     // جلسة العرض الحالية: جلسة جديدة لا تُقيَّد بمدة التخزين المؤقت.
@@ -1173,11 +1201,14 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
         setPosts(await hydratePostInteractions(feedPosts, currentUserId));
       } else if (query === 'profile' && targetUserId) {
         // منشورات كتابية مستقلة: فشلها لا يفرّغ شبكة الصور والفيديو ولا يغيّر حالة الريلز/الريبوست.
-        const profileTextPostsPromise = (async () => {
+        const loadProfileTextPosts = async () => {
+          commitState(() => setTextPostsLoadingState({ key: cacheKey, loading: true }));
           try {
             const collected: PostRow[] = [];
-            for (let pageIndex = 0; pageIndex < MAX_PROFILE_TEXT_POST_PAGES; pageIndex += 1) {
-              const start = pageIndex * PROFILE_TEXT_POSTS_PAGE_SIZE;
+            // حماية الترقيم: معرفات الصفوف الخام المستلمة. صفحة مكررة = خطأ واضح
+            // بدل استمرار بلا تقدم أو عرض قائمة ناقصة باعتبارها كاملة.
+            const seenIds = new Set<string>();
+            for (let start = 0; ; start += PROFILE_TEXT_POSTS_PAGE_SIZE) {
               const page = { from: start, to: start + PROFILE_TEXT_POSTS_PAGE_SIZE - 1 };
               let pageResult = await fetchPostRows('profile', targetUserId, undefined, true, page);
               if (pageResult.error && (/display_order/i.test(pageResult.error.message) || isPostsPermissionError(pageResult.error))) {
@@ -1185,8 +1216,18 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
               }
               if (pageResult.error) throw pageResult.error;
               const rawPage = Array.isArray(pageResult.data) ? pageResult.data : [];
+              const pageIds: string[] = [];
+              for (const row of rawPage) {
+                const id = isRecord(row) && typeof row.id === 'string' ? row.id : '';
+                if (id && (seenIds.has(id) || pageIds.includes(id))) {
+                  throw new Error('profile text posts pagination did not advance: server returned a repeated page');
+                }
+                if (id) pageIds.push(id);
+              }
+              pageIds.forEach(id => seenIds.add(id));
               const normalizedPage = await normalizePostRowsWithVisibility(rawPage);
               collected.push(...normalizedPage);
+              // نهاية الصفحات تُقاس بعدد الصفوف الخام، لا بعدد المنشورات بعد الفلترة.
               if (rawPage.length < PROFILE_TEXT_POSTS_PAGE_SIZE) break;
             }
 
@@ -1212,9 +1253,10 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
                 }));
             }
             const hydrated = await hydratePostInteractions(formattedTextPosts, currentUserId);
+            setTextPosts(hydrated);
             commitState(() => {
-              setTextPostState({ key: cacheKey, posts: hydrated });
               setTextPostsErrorState({ key: cacheKey, message: '' });
+              setTextPostsLoadingState({ key: cacheKey, loading: false });
             });
           } catch (textError) {
             if (!isLatestRequest()) return;
@@ -1224,11 +1266,20 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
                 key: cacheKey,
                 message: isPostsPermissionError(textError)
                   ? 'تعذر قراءة المنشورات الكتابية بسبب صلاحيات جدول posts. راجع GRANT وسياسات RLS في Supabase لدور authenticated.'
-                  : 'تعذر تحميل المنشورات الكتابية. أعد المحاولة بعد لحظات.',
+                  : textError instanceof Error && textError.message.includes('pagination did not advance')
+                    ? 'تعذر إكمال تحميل المنشورات الكتابية لأن ترقيم الصفحات لم يتقدم. أعد المحاولة بعد لحظات.'
+                    : 'تعذر تحميل المنشورات الكتابية. أعد المحاولة بعد لحظات.',
               });
+              setTextPostsLoadingState({ key: cacheKey, loading: false });
             });
           }
-        })();
+        };
+        const profileTextPostsPromise = loadProfileTextPosts();
+        if (textOnly) {
+          // المنشورات العادية محفوظة في كاشها: نجلب المنشورات الكتابية وحدها.
+          await profileTextPostsPromise;
+          return;
+        }
         let profileRowsResult = await fetchPostRows('profile', targetUserId);
         if (profileRowsResult.error && (/display_order/i.test(profileRowsResult.error.message) || isPostsPermissionError(profileRowsResult.error))) {
           profileRowsResult = await fetchPostRows('profile', targetUserId, undefined, false);
@@ -1444,9 +1495,11 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     // ذاكرة الحساب الجديد إن وُجدت، وإلا حالة التحميل (Skeleton).
     const pendingBatch = query === 'reel' ? getPendingReelsBatch<Post>(cacheKey) : undefined;
     const cachedPosts = pendingBatch ?? postsCache.get(cacheKey);
+    const cachedTextPosts = profileTextPostsCache.get(cacheKey);
     setPostState({ key: cacheKey, posts: cachedPosts ?? [] });
-    setTextPostState({ key: cacheKey, posts: [] });
+    setTextPostState({ key: cacheKey, posts: cachedTextPosts ?? [] });
     setTextPostsErrorState({ key: cacheKey, message: '' });
+    setTextPostsLoadingState({ key: cacheKey, loading: cachedTextPosts === undefined });
     setLoading(!cachedPosts);
     if (pendingBatch) {
       // جلسة عرض جديدة تبدأ بترتيب الخادم الأحدث: تُثبَّت الدفعة في الذاكرة
@@ -1467,6 +1520,7 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
       ttlMs: REELS_CACHE_TTL_MS,
     });
     const hasCache = postsCache.has(cacheKey);
+    const hasTextCache = cachedTextPosts !== undefined;
     // لا تُستدعى عملية جلب تلقائيّة لمجرد العودة إلى تبويب سبق زيارته dentro من
     // جلسة التطبيق الحالية: إذا كانت بيانات المفتاح موجودة في الكاش، اعرضها كما
     // هي. تُستدعى الجلبة فقط عند عدم وجود كاش سابق، أو عند السحب للتحديث الصريح.
@@ -1474,6 +1528,10 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
       if (!cacheIsFresh) void refresh(hasCache, 'initial');
     } else if (!hasCache) {
       void refresh(hasCache, 'initial');
+    } else if (query === 'profile' && targetUserId && !hasTextCache) {
+      // كاش المنشورات العادية موجود لكن المنشورات الكتابية غير محفوظة بعد:
+      // نفّذ استعلام المنشورات الكتابية وحده حتى لا يظهر تبويب فارغ.
+      void refresh(true, 'initial', true);
     }
     // الأحداث: aani:post-created يحدّث بعد النشر، aani:content-refresh للتحديث
     // الصريح في الرئيسية/الريلز، وaani:repost-changed للملف الشخصي وحده فلا
@@ -1490,7 +1548,17 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
           const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
           if (next.length !== cached.length) postsCache.set(key, next);
         });
+        profileTextPostsCache.forEach((cached, key) => {
+          if (!key.endsWith(`:${currentUserId}`)) return;
+          const next = cached.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+          if (next.length !== cached.length) profileTextPostsCache.set(key, next);
+        });
         setPostState(current => {
+          if (current.key !== cacheKey) return current;
+          const next = current.posts.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
+          return next.length === current.posts.length ? current : { key: current.key, posts: next };
+        });
+        setTextPostState(current => {
           if (current.key !== cacheKey) return current;
           const next = current.posts.filter(post => post.user_id !== targetId && post.reposter_id !== targetId);
           return next.length === current.posts.length ? current : { key: current.key, posts: next };
@@ -1519,5 +1587,5 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
     [textPosts, currentUserId, interactionVersion],
   );
 
-  return { posts: currentPosts, textPosts: currentTextPosts, textPostsError, loading, error, repostsError, refresh, reelsBatchReplaced };
+  return { posts: currentPosts, textPosts: currentTextPosts, textPostsError, textPostsLoading, loading, error, repostsError, refresh, reelsBatchReplaced };
 }
