@@ -372,6 +372,7 @@ declare
   v_def text;
   v_count integer;
 begin
+  perform set_config('request.jwt.claim.sub', 'b2000000-0000-4000-8000-0000000000b2', true);
   perform set_config('test.capability', 'admin', true);
   perform set_config('test.granted', 'admin.support_chats.manage', true);
   insert into public.support_guest_identities (token_hash, platform)

@@ -339,6 +339,7 @@ interface HarnessRpcParams {
   p_username?: string;
   p_target_username?: string;
   p_query?: string;
+  p_status?: string;
 }
 
 const fakeClient = {
