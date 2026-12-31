@@ -607,6 +607,73 @@ export async function consoleSearchFollowListAccounts(
   }
 }
 
+// ——— إخفاء الحسابات: بحث خادمي وإخفاء/إلغاء إخفاء بصلاحية admin.users.manage ———
+export const CONSOLE_SEARCH_HIDDEN_ACCOUNTS_RPC = 'aani_admin_search_hidden_accounts';
+export const CONSOLE_HIDE_ACCOUNT_RPC = 'aani_admin_hide_account';
+export const CONSOLE_UNHIDE_ACCOUNT_RPC = 'aani_admin_unhide_account';
+
+export async function consoleHideAccount(userId: string): Promise<AdminRpcResult<{ ok: true; hidden: boolean }>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_HIDE_ACCOUNT_RPC, { p_user_id: userId });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    const parsed = parseHideResult(data, true, 'رُفض إخفاء الحساب على الخادم.');
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    if (isRecord(data) && typeof data.user_id === 'string' && data.user_id !== userId) {
+      return { ok: false, error: 'نتيجة خادم لا تطابق الحساب المطلوب.' };
+    }
+    return { ok: true, data: { ok: true, hidden: parsed.hidden } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+export async function consoleUnhideAccount(userId: string): Promise<AdminRpcResult<{ ok: true; hidden: boolean }>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_UNHIDE_ACCOUNT_RPC, { p_user_id: userId });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    const parsed = parseHideResult(data, false, 'رُفض إلغاء إخفاء الحساب على الخادم.');
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    if (isRecord(data) && typeof data.user_id === 'string' && data.user_id !== userId) {
+      return { ok: false, error: 'نتيجة خادم لا تطابق الحساب المطلوب.' };
+    }
+    return { ok: true, data: { ok: true, hidden: parsed.hidden } };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
+/** بحث خادمي لقسم إخفاء الحسابات: يعيد الحقول المسموحة فقط مع الحالة الصريحة. */
+export async function consoleSearchHiddenAccounts(
+  search: string,
+  limit = 20,
+): Promise<AdminRpcResult<ConsoleFollowListAccount[]>> {
+  const supabase = getAdminPanelSupabaseClient();
+  if (!supabase) return { ok: false, error: 'عميل Supabase غير متاح؛ العملية لم تُنفّذ.' };
+  try {
+    const { data, error } = await supabase.rpc(CONSOLE_SEARCH_HIDDEN_ACCOUNTS_RPC, {
+      p_search: search,
+      p_limit: limit,
+    });
+    if (error) return { ok: false, error: error.message || 'فشل استدعاء الخادم.', code: error.code };
+    if (!isRecord(data) || !Array.isArray(data.rows)) {
+      return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفض البحث.' };
+    }
+    const rows: ConsoleFollowListAccount[] = [];
+    for (const row of data.rows as unknown[]) {
+      const parsed = parseFollowListAccountRow(row);
+      if (!parsed) return { ok: false, error: 'نتيجة خادم غير صالحة؛ رُفض البحث.' };
+      rows.push(parsed);
+    }
+    return { ok: true, data: rows };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'استثناء غير متوقع.' };
+  }
+}
+
 // ——— مكتبة الأصوات: بحث خادمي وحذف/تغيير اسم إداري آمن بصلاحية admin.content.moderate ———
 export const CONSOLE_LIST_SOUNDS_RPC = 'aani_admin_list_sounds';
 export const CONSOLE_DELETE_SOUND_RPC = 'aani_admin_delete_sound';

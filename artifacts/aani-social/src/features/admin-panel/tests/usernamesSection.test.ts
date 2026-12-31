@@ -42,7 +42,7 @@ test('القسم الرابع عشر «اليوزرات» بصلاحية admin.u
   assert.equal(section?.label, 'اليوزرات');
   assert.equal(section?.permission, 'admin.users.manage');
   assert.equal(section?.order, 14);
-  assert.equal(CONSOLE_SECTIONS.length, 16);
+  assert.equal(CONSOLE_SECTIONS.length, 17);
   assert.ok(SHELL_SOURCE.includes("openId === 'usernames' ? <UsernamesSection />"), 'القسم غير مربوط في الغلاف');
 });
 
@@ -79,12 +79,17 @@ test('العدّادات ثلاثة في حاوية خاصة بالقسم، وا
     assert.ok(SECTION_SOURCE.includes(`>${label}<`), `عنوان عدّاد مفقود: ${label}`);
   }
 
-  // الحجز اليدوي له حالة «محجوز» وبلا زر منح أو نافذة منح.
+  // الحجز اليدوي غير الممنوح له زر «منح» نفسه، والممنوح له «اليوزر ممنوح» ومالكه.
   assert.ok(SECTION_SOURCE.includes('manual_reserved'));
-  assert.ok(SECTION_SOURCE.includes('usernames-row-reserved'));
-  assert.ok(SECTION_SOURCE.includes('>محجوز<'));
   assert.ok(SECTION_SOURCE.includes('usernames-row-granted'));
   assert.ok(SECTION_SOURCE.includes('usernames-row-owner'));
+  assert.ok(SECTION_SOURCE.includes('>منح<'));
+  assert.ok(SECTION_SOURCE.includes('>اليوزر ممنوح<'));
+  assert.equal(SECTION_SOURCE.includes('usernames-row-reserved'), false, 'لم يعد للحجز اليدوي وسم «محجوز» دائماً');
+  assert.equal(SECTION_SOURCE.includes('>محجوز<'), false);
+  // نافذة منح واحدة فقط: الحجز اليدوي يفتح openGrant نفسها.
+  assert.equal(SECTION_SOURCE.split('<ConsoleModal').length - 1, 1, 'نافذة منح واحدة لا اثنتان');
+  assert.ok(/onClick=\{\(\) => openGrant\(row\.username\)\}/.test(SECTION_SOURCE));
   // الإجراء يسبق الاسم في DOM ليظهر أقصى اليمين في RTL.
   const rowBlock = SECTION_SOURCE.slice(
     SECTION_SOURCE.indexOf('data-testid="usernames-row"'),
@@ -187,13 +192,67 @@ test('محلّل قائمة اليوزرات يقبل premium ثم manual_reserv
     null,
   );
 
-  // الحجز اليدوي لا يُمنح ولا يملك مالكاً.
+  // الحجز اليدوي الممنوح: مالك نص غير فارغ، والحالتان المتناقضتان تُرفضان.
+  const grantedManualRow = {
+    kind: 'manual_reserved' as const,
+    username: 'mhmd',
+    granted: true as const,
+    ownerUsername: 'target_one',
+  };
+  const withGrantedManual = {
+    ...valid,
+    total: 37,
+    granted: 1,
+    available: 35,
+    rows: [...premiumRows, grantedManualRow],
+  };
+  const parsedGranted = parseAdminPremiumUsernames(withGrantedManual);
+  assert.ok(parsedGranted, 'الحجز اليدوي الممنوح مقبول');
+  assert.deepEqual(parsedGranted?.rows[36], grantedManualRow);
+  // منح حجز يدوي لا يغيّر granted ولا available.
+  assert.equal(parsedGranted?.granted, 1);
+  assert.equal(parsedGranted?.available, 35);
+  // ممنوح بلا مالك أو بمالك فارغ → رفض.
   assert.equal(
-    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...manualRow, granted: true }] }),
+    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...grantedManualRow, ownerUsername: null }] }),
     null,
   );
   assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...grantedManualRow, ownerUsername: '' }] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...grantedManualRow, ownerUsername: 'Bad Name' }] }),
+    null,
+  );
+  // غير ممنوح بممنوح متناقض → رفض.
+  assert.equal(
     parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...manualRow, ownerUsername: 'x' }] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({
+      ...valid,
+      rows: [...premiumRows, { ...manualRow, granted: true, ownerUsername: null }],
+    }),
+    null,
+  );
+
+  // صفوف مكررة (يدوياً أو مع اسم مميز) → رفض، واسم غير صالح → رفض.
+  assert.equal(
+    parseAdminPremiumUsernames({
+      ...valid,
+      total: 38,
+      rows: [...premiumRows, manualRow, { ...manualRow }],
+    }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...manualRow, username: 'a' }] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...manualRow, username: 'bad name' }] }),
     null,
   );
 

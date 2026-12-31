@@ -40,7 +40,8 @@ async function getAuthenticatedUserId(
 /**
  * يسأل قاعدة البيانات نفسها عن حق المشاهد في هذا الملف.
  *
- * يُستخدم القرار **المبوَّب** `aani_can_read_media_object_gated` لا الدالة
+ * يُستخدم القرار **المبوَّب** `aani_can_read_media_object_visible` (يغلّف
+ * `aani_can_read_media_object_gated` ويرفض وسائط الحساب المخفي إدارياً) لا الدالة
  * الأصلية: الأصلية تُستدعى من سياسة RLS، فلا تفحص تعطيل المستدعي، وكانت تمنح
  * الحساب المعطّل توقيعاً صالحاً لوسائط المجتمع عبر هذا المسار رغم أن القراءة
  * ممنوعة عليه في قاعدة البيانات.
@@ -53,7 +54,7 @@ async function getAuthenticatedUserId(
  *
  * يُستدعى بجلسة المستخدم (Authorization) لا بمفتاح الخدمة، فـ auth.uid() هو المشاهد.
  */
-const MEDIA_ACCESS_RPC = "aani_can_read_media_object_gated";
+const MEDIA_ACCESS_RPC = "aani_can_read_media_object_visible";
 const MEDIA_ACCESS_GATE_MISSING = "media_access_gate_missing";
 const MEDIA_ACCESS_GATE_UNAVAILABLE = "media_access_gate_unavailable";
 

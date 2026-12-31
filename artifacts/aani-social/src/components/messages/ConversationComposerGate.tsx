@@ -5,6 +5,7 @@
  *
  * المصدر الوحيد للحكم هو الخادم:
  *   - aani_conversation_partner_suspended (تعطيل الشريك)
+ *   - aani_conversation_partner_hidden (إخفاء الشريك إدارياً)
  *   - aani_get_block_state (blocked / blocked_by / none)
  * وإن فشل الطلب يبقى الصندوق ظاهراً (fail-open) لأن الإرسال محجوب خادمياً.
  */
@@ -23,6 +24,9 @@ import {
 import type { BlockRelationship } from '@/lib/blockState';
 import { subscribeBlockChanged } from '@/lib/blockState';
 
+/** لافتة الشريك المخفي إدارياً (النص المطلوب في المحادثة السابقة). */
+const HIDDEN_PARTNER_NOTICE = 'هذا الحساب غير متاح';
+
 type Props = {
   partnerId: string | null;
   viewerId?: string | null;
@@ -40,6 +44,7 @@ export default function ConversationComposerGate({
 }: Props) {
   const [state, setState] = useState<PartnerSuspensionState>('unknown');
   const [blockState, setBlockState] = useState<BlockRelationship>('none');
+  const [hiddenPartner, setHiddenPartner] = useState(false);
   const [unblocking, setUnblocking] = useState(false);
 
   useEffect(() => {
@@ -48,6 +53,7 @@ export default function ConversationComposerGate({
     // انتقال إلى محادثة أخرى: لا حكم قديم يُطبَّق على الشريك الجديد.
     setState('unknown');
     setBlockState('none');
+    setHiddenPartner(false);
     onBlockStateChange?.('none');
     if (!partnerId || !supabaseConfigured) return;
 
@@ -56,6 +62,13 @@ export default function ConversationComposerGate({
       .then(({ data, error }) => {
         if (cancelled) return;
         setState(error ? 'unknown' : normalizePartnerSuspension(data));
+      });
+
+    void supabase
+      .rpc('aani_conversation_partner_hidden', { p_partner_id: partnerId })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        setHiddenPartner(!error && data === true);
       });
 
     void supabase
@@ -99,6 +112,22 @@ export default function ConversationComposerGate({
       setUnblocking(false);
     }
   };
+
+  // الشريك المخفي إدارياً: «هذا الحساب غير متاح» وبلا صندوق كتابة أو إرسال.
+  if (hiddenPartner) {
+    return (
+      <div
+        className="messages-request-banner"
+        role="status"
+        aria-live="polite"
+        dir="rtl"
+        data-testid="messages-partner-hidden"
+        data-partner-state="hidden"
+      >
+        <p>{HIDDEN_PARTNER_NOTICE}</p>
+      </div>
+    );
+  }
 
   if (blockState === 'blocked_by') {
     return (

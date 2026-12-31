@@ -42,6 +42,7 @@ import SoundLibrarySection from './SoundLibrarySection';
 import UsernamesSection from './UsernamesSection';
 import HideFollowListsSection from './HideFollowListsSection';
 import SupportChatsSection from './SupportChatsSection';
+import HiddenAccountsSection from './HiddenAccountsSection';
 import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
@@ -245,6 +246,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'usernames' ? <UsernamesSection /> : null}
               {openId === 'hide-follow-lists' ? <HideFollowListsSection /> : null}
               {openId === 'support-chats' ? <SupportChatsSection panel={panel} /> : null}
+              {openId === 'hidden-accounts' ? <HiddenAccountsSection /> : null}
             </>
           ) : (
             <Notice tone="strong">

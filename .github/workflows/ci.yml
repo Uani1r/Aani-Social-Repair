@@ -4083,6 +4083,17 @@ jobs:
       - name: Assert manual reservations (mhmd), ordering, counters and unauthorized refusal
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_admin_reserved_list.test.sql
 
+      # منح الحجز الإداري اليدوي الموثّق (20280212000000): مسار منفصل عن الأسماء
+      # المميزة الـ36، بإثبات من السجل والتاريخ، وبلا مساس بالعدّادات.
+      - name: Apply the manual reserved username grant migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280212000000_aani_admin_manual_reserved_username_grant.sql
+
+      - name: Re-apply the manual reserved username grant migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280212000000_aani_admin_manual_reserved_username_grant.sql
+
+      - name: Assert manual reservation grants (proof, protected names, ownership, counters)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_manual_reserved_grant.test.sql
+
       - name: Two concurrent premium grants and manual reservations
         run: bash artifacts/aani-social/supabase/tests/username_reserved_admin_concurrency.sh
 

@@ -106,7 +106,7 @@ function startFakeSupabase(): Promise<Server> {
       }
       return json(res, 200, { id: USER_ID });
     }
-    if (url.pathname === "/rest/v1/rpc/aani_can_read_media_object_gated") {
+    if (url.pathname === "/rest/v1/rpc/aani_can_read_media_object_visible") {
       let rawBody = "";
       req.on("data", chunk => { rawBody += String(chunk); });
       req.on("end", () => {
