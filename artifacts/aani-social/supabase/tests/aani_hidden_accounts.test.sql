@@ -639,7 +639,12 @@ declare
 begin
   select count(*) into v_before from public.notifications
   where actor_id = '11111111-1111-4111-8111-111111111111';
-  if v_before <> 1 then
+  if v_before < 1 or not exists (
+    select 1 from public.notifications
+    where actor_id = '11111111-1111-4111-8111-111111111111'
+      and user_id = '22222222-2222-4222-8222-222222222222'
+      and content = 'بدأ بمتابعتك'
+  ) then
     raise exception 'ASSERT: the historical notification must still exist (%)', v_before;
   end if;
 
