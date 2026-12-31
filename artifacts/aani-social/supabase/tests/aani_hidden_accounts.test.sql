@@ -33,6 +33,9 @@ alter table public.message_conversation_settings
 -- حتى تختبر سياسات anon بدل رفض الصلاحية.
 -- هذا منح لقاعدة الاختبار المؤقتة فقط، ولا يعدّل أي ترحيل إنتاجي.
 grant select on public.posts, public.stories, public.comments to anon;
+-- منح تنفيذ بوابة الوسائط لـanon في قاعدة الاختبار فقط، لتُختبر حالة
+-- «بلا جلسة» في سلوك البوابة بدل رفض الصلاحية.
+grant execute on function public.aani_can_read_media_object_visible(text) to anon;
 
 -- ---------------------------------------------------------------------
 -- 0) الجدول يبدأ فارغاً، والصلاحيات وحدود الوصول
