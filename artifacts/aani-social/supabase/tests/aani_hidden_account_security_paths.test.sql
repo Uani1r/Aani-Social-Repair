@@ -112,7 +112,10 @@ values
   ('51111111-1111-4111-8111-111111111111', 'sec_owner', 'Security Owner'),
   ('52222222-2222-4222-8222-222222222222', 'sec_other', 'Security Other'),
   ('53333333-3333-4333-8333-333333333333', 'sec_viewer', 'Security Viewer'),
-  ('54444444-4444-4444-8444-444444444444', 'sec_admin', 'Security Admin');
+  ('54444444-4444-4444-8444-444444444444', 'sec_admin', 'Security Admin')
+on conflict (id) do update
+  set username = excluded.username,
+      full_name = excluded.full_name;
 insert into public.aani_admin_accounts (user_id, capability)
 values ('54444444-4444-4444-8444-444444444444', 'admin')
 on conflict (user_id) do update set capability = 'admin';
