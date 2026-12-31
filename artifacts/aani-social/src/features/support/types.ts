@@ -38,7 +38,7 @@ export interface SupportActor {
 }
 
 export interface SupportSessionResult {
-  ok: boolean;
+  success: boolean;
   actor: SupportActor;
   thread: SupportThread;
   messages: SupportMessage[];

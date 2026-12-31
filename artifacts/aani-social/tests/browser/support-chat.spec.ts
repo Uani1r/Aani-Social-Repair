@@ -204,12 +204,11 @@ test('رفع صورة: معاينة قبل الإرسال، إزالتها، ث�
   await expect(page.getByTestId('support-chat-attachment-preview')).toBeVisible();
   await page.getByTestId('support-chat-send').click();
 
-  await expect(page.getByTestId('support-chat-messages').getByText('image.png').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.aani-support-chat__attachment-image').first()).toBeVisible({ timeout: 15_000 });
   expect(state.messages.some((message) => message.attachment?.id === 'att-1')).toBe(true);
 
   // عارض الصور يفتح عند النقر على الصورة المرسلة.
   const image = page.locator('.aani-support-chat__attachment-image').first();
-  await expect(image).toBeVisible();
   await image.click();
   await expect(page.getByTestId('support-chat-image-viewer')).toBeVisible();
   await page.getByRole('button', { name: 'إغلاق المعاينة' }).click();

@@ -217,6 +217,12 @@ test('شاشة الدعم مستقلة: مسار قبل حواجز المصاد�
   // ربط مدخل مركز المساعدة الموجود بالشاشة بلا تغيير نصه أو موقعه.
   assert.ok(PROFILE_SOURCE.includes("onClick={() => { closeSettingsOverlay(); setLocation('/support'); }}"));
   assert.ok(PROFILE_SOURCE.includes('<span>مركز المساعدة</span>'));
+  // الخروج وتبديل الحساب ينهيان الاشتراك ويبطلان جلسة الزائر.
+  assert.ok(PAGE_SOURCE.includes("event === 'SIGNED_OUT'"));
+  assert.ok(PAGE_SOURCE.includes('adapter.closeGuestSession()'));
+  assert.ok(PAGE_SOURCE.includes('stopSubscription()'));
+  assert.ok(PAGE_SOURCE.includes("options.event === 'SIGNED_IN'"));
+  assert.ok(PAGE_SOURCE.includes("openSession('link')"));
 });
 
 test('أيقونة تبويب المنشورات الكتابية أخذت className الشرطي والأيقونات الأخرى لم تُمس', () => {

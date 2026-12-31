@@ -4,6 +4,9 @@ import test from 'node:test';
 import {
   generateGuestToken,
   hashGuestToken,
+  isThreadActive,
+  threadOwnedByGuest,
+  threadOwnedByUser,
   validateSupportAttachment,
 } from '../lib/supportDb';
 
@@ -57,4 +60,38 @@ test('رفض ZIP وHTML والتنفيذية والحجم الأكبر من 5MB 
   assert.equal(mismatch.ok, false);
   const exe = Buffer.from('MZ');
   assert.equal(validateSupportAttachment({ fileName: 'a.exe', mimeType: 'application/octet-stream', size: exe.length, bytes: exe }).ok, false);
+});
+
+test('الملكية تُفحص على الخادم: حساب آخر أو زائر آخر لا يملك المحادثة، والمنتهية غير نشطة', () => {
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const accountThread = {
+    id: 't1',
+    user_id: 'user-a',
+    guest_identity_id: null,
+    created_at: past,
+    last_activity_at: past,
+    expires_at: future,
+    status: 'open',
+    welcome_created_at: null,
+    merged_into: null,
+    created_via: 'account',
+    closed_at: null,
+    channel_secret: 'secret',
+  };
+  const guestThread = {
+    ...accountThread,
+    id: 't2',
+    user_id: null,
+    guest_identity_id: 'guest-a',
+  };
+  assert.equal(threadOwnedByUser(accountThread, 'user-a'), true);
+  assert.equal(threadOwnedByUser(accountThread, 'user-b'), false);
+  assert.equal(threadOwnedByGuest(accountThread, 'guest-a'), false);
+  assert.equal(threadOwnedByGuest(guestThread, 'guest-a'), true);
+  assert.equal(threadOwnedByGuest(guestThread, 'guest-b'), false);
+  assert.equal(isThreadActive(accountThread), true);
+  assert.equal(isThreadActive({ ...accountThread, expires_at: past }), false);
+  assert.equal(isThreadActive({ ...accountThread, merged_into: 't3' }), false);
+  assert.equal(isThreadActive({ ...accountThread, closed_at: past }), false);
 });

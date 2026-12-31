@@ -97,6 +97,24 @@ begin
   if (select status from public.support_threads where id = v_thread_id) is distinct from 'pending' then
     raise exception 'ASSERT: user message must move thread to pending';
   end if;
+
+  -- البث Realtime خاص بقناة المحادثة (وبقناة الإدارة) ولا يحمل هوية موظف.
+  if not exists (
+    select 1 from realtime.messages
+    where topic = 'support:' || v_thread_id::text || ':' ||
+        (select channel_secret from public.support_threads where id = v_thread_id)
+      and event = 'support-message'
+      and private is true
+      and payload ->> 'messageId' is not null
+  ) then
+    raise exception 'ASSERT: user message must broadcast on the private thread channel';
+  end if;
+  if not exists (
+    select 1 from realtime.messages
+    where topic = 'support:admin' and event = 'support-thread-updated' and private is true
+  ) then
+    raise exception 'ASSERT: admin channel must receive a thread update broadcast';
+  end if;
 end $$;
 
 -- 3) دمج محادثة الزائر بالحساب: ذرّي، idempotent، بلا تكرار، والمرفقات محفوظة.
@@ -192,6 +210,13 @@ begin
   if public.aani_support_channel_allowed('support:' || v_target::text || ':' ||
       (select channel_secret from public.support_threads where id = v_target)) is not true then
     raise exception 'ASSERT: account owner must read own support channel';
+  end if;
+  perform set_config('request.jwt.claim.sub', '', true);
+  -- مستخدم آخر لا ينضم لقناة محادثة ليست له.
+  perform set_config('request.jwt.claim.sub', 'b2000000-0000-4000-8000-0000000000b2', true);
+  if public.aani_support_channel_allowed('support:' || v_target::text || ':' ||
+      (select channel_secret from public.support_threads where id = v_target)) is not false then
+    raise exception 'ASSERT: another signed-in user must not read the support channel';
   end if;
   perform set_config('request.jwt.claim.sub', '', true);
   -- قناة الزائر القديمة لم تعد مقبولة بعد ترقية المحادثة للحساب.
