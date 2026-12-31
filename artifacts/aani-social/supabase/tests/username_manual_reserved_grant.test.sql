@@ -592,8 +592,8 @@ on conflict (id) do nothing;
 insert into public.profiles (id, username, full_name, created_at) values
   ('abababab-abab-4aba-8aba-abababababab', 'mismatchholder', 'Mismatch Holder', now() - interval '3 days')
 on conflict (id) do update set username = excluded.username;
-delete from public.username_registry_audit where username = 'manualmismatch';
-delete from public.username_registry where username = 'manualmismatch';
+delete from public.username_registry_audit where username in ('mismatchholder', 'manualmismatch');
+delete from public.username_registry where username in ('mismatchholder', 'manualmismatch');
 insert into public.username_registry
   (username, state, user_id, actor_id, actor_kind, reason, reserved_until, created_at, updated_at)
 values

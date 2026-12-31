@@ -380,6 +380,7 @@ end $$;
 reset role;
 
 -- الزائر anon لا يتجاوز الحماية عبر السياسات القديمة.
+select set_config('request.jwt.claim.sub', '', false);
 set role anon;
 
 do $$
@@ -514,6 +515,8 @@ end $$;
 
 reset role;
 
+-- بلا جلسة: هوية فارغة.
+select set_config('request.jwt.claim.sub', '', false);
 set role anon;
 
 do $$
