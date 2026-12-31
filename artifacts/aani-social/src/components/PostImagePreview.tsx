@@ -18,10 +18,12 @@ function distanceBetween(first: Point, second: Point) {
   return Math.hypot(second.x - first.x, second.y - first.y);
 }
 
-export default function PostImagePreview({ src, alt, className }: {
+export default function PostImagePreview({ src, alt, className, loading = 'lazy' }: {
   src: string;
   alt: string;
   className?: string;
+  /** الصور خارج مجال العرض الأولي تُحمَّل كسولاً؛ الصورة الظاهرة تُمرّر eager. */
+  loading?: 'lazy' | 'eager';
 }) {
   // توقيع داخلي: بعض المستدعين يمرّرون رابطاً مخزّناً كما هو (شبكة المحفوظات،
   // المشاركات). عند تفعيل التوقيع الإلزامي لا يُعرض رابط مخزّن ميت بدل الصورة:
@@ -180,6 +182,8 @@ export default function PostImagePreview({ src, alt, className }: {
       <img
         src={resolvedSrc ?? undefined}
         alt={alt}
+        loading={loading}
+        decoding="async"
         draggable={false}
         onDragStart={event => event.preventDefault()}
         onContextMenu={event => event.preventDefault()}

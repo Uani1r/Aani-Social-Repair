@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resetMessagesConversationMembershipCache } from '@/lib/messagesConversationMembership';
 import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
-import { mergeLoadedProfile, shouldPreserveLoadedProfile } from '@/lib/profileLoad';
+import { mergeLoadedProfile, shouldPreserveLoadedProfile, shouldReloadProfileOnOnline } from '@/lib/profileLoad';
 import { STORY_VIEWER_PLACEHOLDER_NAMES } from '@/lib/appShared';
 import { flushUploadLedgerQueue } from '@/lib/uploadLedgerQueue';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
@@ -62,6 +62,9 @@ export default function useAppSession() {
   const [onboarding, setOnboarding] = useState<OnboardingSnapshot | null>(null);
   const profileStateRef = useRef<ProfileLoadState>('idle');
   profileStateRef.current = profileState;
+  // مرجع موثوق لمعاينة Offline يقرأه مستمع online بدل إغلاق React قديم.
+  const offlinePreviewRef = useRef(false);
+  offlinePreviewRef.current = offlinePreview;
   const onboardingRef = useRef<OnboardingSnapshot | null>(null);
   onboardingRef.current = onboarding;
   // جلسة المصادقة هي مالك ذاكرة عضوية المحادثات: الخروج أو تبديل الحساب يفرّغها
@@ -374,10 +377,12 @@ export default function useAppSession() {
   useEffect(() => {
     if (!user?.id || typeof window === 'undefined') return undefined;
     const retryOnOnline = () => {
-      const hasCurrentProfile = profileRef.current?.id === user.id;
-      if (profileStateRef.current === 'failed' || hasCurrentProfile) {
-        void loadProfileData();
-      }
+      const shouldReload = shouldReloadProfileOnOnline({
+        profileLoaded: profileRef.current?.id === user.id,
+        offlinePreview: offlinePreviewRef.current,
+        profileFailed: profileStateRef.current === 'failed',
+      });
+      if (shouldReload) void loadProfileData();
     };
     const enterOfflinePreview = () => {
       if (profileRef.current?.id === user.id) setOfflinePreview(true);

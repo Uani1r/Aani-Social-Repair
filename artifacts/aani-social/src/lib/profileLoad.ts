@@ -29,6 +29,21 @@ export function shouldPreserveLoadedProfile(params: {
 }
 
 /**
+ * هل يُعاد تحميل الملف عند حدث online؟
+ *
+ * لا إعادة تحميل إذا كان الملف الحالي جاهزاً ولم يكن في معاينة Offline ولم
+ * يحدث فشل سابق. وتُعاد المحاولة عند فشل سابق أو معاينة Offline أو غياب
+ * الملف المطلوب. دالة نقية تُختبر وحدها.
+ */
+export function shouldReloadProfileOnOnline(params: {
+  profileLoaded: boolean;
+  offlinePreview: boolean;
+  profileFailed: boolean;
+}): boolean {
+  return params.profileFailed || params.offlinePreview || !params.profileLoaded;
+}
+
+/**
  * دمج صف الملف المقروء مع الحقول الشرطية والتفضيلات الشخصية.
  *
  * الخطأ الذي يمنعه: `fetchProfileVerification` يقرأ الشارة ويضيفها إلى صف الملف

@@ -1291,6 +1291,11 @@ export default function Shell({
     };
   }, [userId, unreadRealtimeEpoch, unreadRealtimeLifecycle, messagesDeliveryReceipts, refreshMessagesUnreadCount]);
 
+  // أحدث قيمة من إعدادات الإشعارات يقرأها مستمع القناة عند وصول الحدث، بلا
+  // إعادة إنشاء القناة عند تغيّر هوية الإعدادات أو دوال المعالجة.
+  const notificationMessagesEnabledRef = useRef(profile?.notification_settings?.messages !== false);
+  notificationMessagesEnabledRef.current = profile?.notification_settings?.messages !== false;
+
   useEffect(() => {
     if (!supabaseConfigured || !userId) return undefined;
     let countRefreshTimer: number | null = null;
@@ -1323,7 +1328,7 @@ export default function Shell({
           // العامة ولا تُنبّه؛ مسار الرسائل/المكالمات يبقى كما هو.
           if (!isLegacyMessageCallNotification(notificationType)) {
             if (['message', 'new_message'].includes(notificationType)
-              && profile?.notification_settings?.messages !== false) playMessageChime();
+              && notificationMessagesEnabledRef.current) playMessageChime();
             // زيادة فورية للشارة قبل وصول نتيجة الاستعلام المضاد
             if (notification.is_read === false) setUnreadCount(current => current + 1);
           }
@@ -1341,7 +1346,7 @@ export default function Shell({
       if (countRefreshTimer !== null) window.clearTimeout(countRefreshTimer);
       void supabase.removeChannel(channel);
     };
-  }, [profile?.notification_settings?.messages, requestOpenFollowRequests, setLocation, userId, onOpenComments, onOpenStory]);
+  }, [userId]);
 
   // إعادة الاتصال التلقائي: عند عودة التطبيق من الخلفية أو رجوع الشبكة
   // تُعاد القنوات للاشتراك (عبر realtimeReconnect) ويُعاد حساب كل عدّادات

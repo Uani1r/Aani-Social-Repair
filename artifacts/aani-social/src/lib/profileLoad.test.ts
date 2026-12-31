@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { applyLoadedVerification, mergeLoadedProfile, shouldPreserveLoadedProfile } from './profileLoad';
+import { applyLoadedVerification, mergeLoadedProfile, shouldPreserveLoadedProfile, shouldReloadProfileOnOnline } from './profileLoad';
 import type { ConditionalProfileFieldsResult } from './profileFields';
 
 // اختبار رجعي: الشارة المقروءة من `fetchProfileVerification` تُضاف إلى صف الملف
@@ -253,4 +253,46 @@ test('صفحة الملف تحفظ القيم السابقة عند فشل ال�
   assert.match(source, /disabled=\{conditionalFieldsStatus !== 'ready'\}/);
   assert.match(source, /data-testid="conditional-fields-load-state"/);
   assert.match(source, /retryConditionalProfileFields/);
+});
+
+// prevent unnecessary profile reloads on online events: a ready profile with no
+// offline preview and no previous failure must not trigger loadProfileData.
+
+test('عودة الاتصال لا تعيد تحميل ملف جاهز دون انقطاع أو فشل', () => {
+  assert.equal(
+    shouldReloadProfileOnOnline({ profileLoaded: true, offlinePreview: false, profileFailed: false }),
+    false,
+    'ملف جاهز دون انقطاع: لا إعادة تحميل',
+  );
+  // ملف في معاينة Offline: إعادة محاولة واحدة عند عودة الاتصال.
+  assert.equal(
+    shouldReloadProfileOnOnline({ profileLoaded: true, offlinePreview: true, profileFailed: false }),
+    true,
+    'معاينة Offline تستحق إعادة المحاولة',
+  );
+  // فشل سابق: يُسمح بإعادة المحاولة حتى لو بلا ملف.
+  assert.equal(
+    shouldReloadProfileOnOnline({ profileLoaded: false, offlinePreview: false, profileFailed: true }),
+    true,
+    'فشل سابق يسمح بإعادة المحاولة',
+  );
+  // غياب الملف المطلوب (مثلاً بعد تبديل حساب): يعاد الجلب لحساب المستخدم الحالي فقط.
+  assert.equal(
+    shouldReloadProfileOnOnline({ profileLoaded: false, offlinePreview: false, profileFailed: false }),
+    true,
+    'غياب الملف المطلوب يعيد المحاولة',
+  );
+});
+
+test('الخطاف يستعمل مراجع الحالة الحالية في مستمع online بدل إغلاق قديم', () => {
+  const source = readFileSync(new URL('../hooks/useAppSession.ts', import.meta.url), 'utf8');
+  assert.match(source, /const offlinePreviewRef = useRef\(false\);/);
+  assert.match(source, /offlinePreviewRef\.current = offlinePreview;/);
+  assert.match(source, /const shouldReload = shouldReloadProfileOnOnline\(\{/);
+  assert.match(source, /profileLoaded: profileRef\.current\?\.id === user\.id/);
+  assert.match(source, /offlinePreview: offlinePreviewRef\.current/);
+  assert.match(source, /profileFailed: profileStateRef\.current === 'failed'/);
+  assert.match(source, /if \(shouldReload\) void loadProfileData\(\);/);
+  // تبديل الحساب: معرّف الملف السابق لا يُعدّ ملفاً جاهزاً للحساب الجديد.
+  assert.match(source, /profileRef\.current\?\.id === user\.id/);
 });
