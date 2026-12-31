@@ -11,7 +11,6 @@ import { RefreshCw } from 'lucide-react';
 import type { UseAdminPanelResult } from '../../hooks/useAdminPanel';
 import { ADMIN_PERMISSION_BY_KEY } from '../../permissions/catalog';
 import { formatAdminDate } from '../../console/format';
-import { getAdminPanelSupabaseClient } from '../../services/client';
 import {
   listSupportThreads,
   replyToSupportThread,
@@ -113,8 +112,6 @@ export default function SupportChatsSection({ panel }: { panel: UseAdminPanelRes
   const [replyError, setReplyError] = useState<string | null>(null);
   const replyKeyRef = useRef<string | null>(null);
   const replyingRef = useRef(false);
-  const selectedIdRef = useRef<string | null>(null);
-  selectedIdRef.current = selectedId;
   const PAGE_SIZE = 50;
 
   const load = useCallback(async () => {
@@ -164,45 +161,6 @@ export default function SupportChatsSection({ panel }: { panel: UseAdminPanelRes
     void loadDetails(selectedId);
   }, [selectedId, loadDetails]);
 
-  const loadRef = useRef(load);
-  loadRef.current = load;
-  const loadDetailsRef = useRef(loadDetails);
-  loadDetailsRef.current = loadDetails;
-
-  // تحديث فوري عند وصول طلب أو رسالة جديدة (قناة خاصة محمية بالصلاحية).
-  useEffect(() => {
-    if (!canManage) return undefined;
-    const supabase = getAdminPanelSupabaseClient();
-    let active = true;
-    let channel: ReturnType<typeof supabase.channel> | null = null;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const token = data.session?.access_token ?? null;
-      const realtime = (supabase as unknown as { realtime?: { setAuth?: (value: string | null) => Promise<void> | void } }).realtime;
-      if (realtime?.setAuth && token) void realtime.setAuth(token);
-      channel = supabase.channel('support:admin', {
-        config: { private: true, broadcast: { ack: true, self: false } },
-      });
-      channel.on('broadcast', { event: 'support-thread-updated' }, () => {
-        if (!active) return;
-        void loadRef.current();
-        const id = selectedIdRef.current;
-        if (id) void loadDetailsRef.current(id);
-      });
-      channel.subscribe();
-    }).catch(() => undefined);
-    return () => {
-      active = false;
-      if (channel) {
-        try {
-          void channel.unsubscribe();
-        } catch {
-          // تجاهل
-        }
-      }
-    };
-  }, [canManage]);
-
   const submitReply = async () => {
     const body = replyText.trim();
     if (!selectedId || !body || replying || replyingRef.current) return;
@@ -228,8 +186,6 @@ export default function SupportChatsSection({ panel }: { panel: UseAdminPanelRes
     if (!ok) return;
     setReplyText('');
     replyKeyRef.current = null;
-    await loadDetails(selectedId);
-    await load();
   };
 
   const changeStatus = async (next: 'open' | 'pending' | 'closed') => {
@@ -266,6 +222,13 @@ export default function SupportChatsSection({ panel }: { panel: UseAdminPanelRes
         <div className="aani-console-support-head">
           <ConsoleButton testId="support-admin-back" onClick={() => setSelectedId(null)}>
             العودة إلى طلبات الدعم
+          </ConsoleButton>
+          <ConsoleButton
+            testId="support-admin-refresh"
+            onClick={() => void loadDetails(selectedId)}
+            disabled={detailsLoading}
+          >
+            تحديث المحادثة
           </ConsoleButton>
           {details ? (
             <>

@@ -85,6 +85,7 @@ test('صلاحية ممنوحة: قائمة الطلبات تفتح المحاد
     button.click();
   });
   const supportMessage = conversation.locator('[data-testid="support-admin-message"][data-sender="support"]');
+  await conversation.getByTestId('support-admin-refresh').click();
   await expect(supportMessage.filter({ hasText: 'تم الرد من الدعم' })).toHaveCount(1);
   await expect(supportMessage.first()).toContainText('الدعم');
   await expect(supportMessage.first()).not.toContainText('admin');
@@ -94,27 +95,41 @@ test('صلاحية ممنوحة: قائمة الطلبات تفتح المحاد
   ).filter((call) => call.name === 'aani_admin_support_reply'));
   expect(replyCalls.length - callsBefore).toBe(1);
 
-  // وصول رسالة جديدة من المستخدم عبر Realtime يحدّث المحادثة فوراً دون إعادة تحميل.
+  // وصول الحدث لا يحدّث المحادثة تلقائياً.
   const detailsBefore = await page.evaluate(() => (
     (window as unknown as { __aaniRpcCalls?: Array<{ name: string }> }).__aaniRpcCalls ?? []
   ).filter((call) => call.name === 'aani_admin_support_thread').length);
+
   await page.evaluate(() => {
     (
       window as unknown as { __aaniSupportAdminPushUserMessage?: (body: string) => string }
     ).__aaniSupportAdminPushUserMessage?.('رسالة جديدة من المستخدم');
   });
-  await expect(messages.getByText('رسالة جديدة من المستخدم')).toBeVisible({ timeout: 10_000 });
+
+  await expect(messages.getByText('رسالة جديدة من المستخدم')).toHaveCount(0);
+
+  const detailsAfterRealtime = await page.evaluate(() => (
+    (window as unknown as { __aaniRpcCalls?: Array<{ name: string }> }).__aaniRpcCalls ?? []
+  ).filter((call) => call.name === 'aani_admin_support_thread').length);
+
+  expect(detailsAfterRealtime).toBe(detailsBefore);
+
+  // لا تظهر الرسالة إلا بعد الضغط على تحديث المحادثة.
+  await conversation.getByTestId('support-admin-refresh').click();
+  await expect(messages.getByText('رسالة جديدة من المستخدم')).toBeVisible();
+
   await expect.poll(async () => (
     await page.evaluate(() => (
       (window as unknown as { __aaniRpcCalls?: Array<{ name: string }> }).__aaniRpcCalls ?? []
     ).filter((call) => call.name === 'aani_admin_support_thread').length)
-  )).toBeGreaterThan(detailsBefore);
+  )).toBe(detailsBefore + 1);
 
   // تغيير الحالة ثم العودة إلى قائمة الطلبات.
   await conversation.getByRole('button', { name: 'إغلاق', exact: true }).click();
   await expect(conversation.getByText('مغلقة').first()).toBeVisible();
   await conversation.getByTestId('support-admin-back').click();
   await expect(page.getByTestId('support-admin-list')).toBeVisible();
+  await page.getByTestId('support-admin-list').getByRole('button', { name: /تحديث/ }).click();
   await expect(page.getByTestId('support-admin-thread-row').first()).toContainText('رسالة جديدة من المستخدم');
 });
 
