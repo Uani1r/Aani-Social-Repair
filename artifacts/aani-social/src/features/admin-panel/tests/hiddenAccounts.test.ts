@@ -38,9 +38,12 @@ test('المكوّن يبحث خادمياً ويعرض الحالة من الخ
   assert.match(SECTION, /consoleHideAccount/);
   assert.match(SECTION, /consoleUnhideAccount/);
   assert.match(SECTION, /إخفاء الحسابات/);
-  assert.match(SECTION, />إخفاء</);
-  assert.match(SECTION, />إلغاء الإخفاء</);
-  assert.match(SECTION, /مخفي/);
+  // زرا «إخفاء» و«إلغاء الإخفاء» بنصّيهما الحقيقيين.
+  assert.ok(SECTION.includes("? 'إخفاء'"), 'زر «إخفاء» مفقود');
+  assert.ok(SECTION.includes("? 'إلغاء الإخفاء'"), 'زر «إلغاء الإخفاء» مفقود');
+  assert.match(SECTION, />مخفي</);
+  // حالة غير مؤكدة من الخادم تُعرض ولا تُستنتج حالة ظاهرة.
+  assert.match(SECTION, /الحالة غير مؤكدة/);
   // لا تغيير محلي متفائل: الحالة تُطبَّق من نتيجة الخادم بعد الفحص.
   assert.match(SECTION, /verifiedHidden/);
   // منع الطلبات المكررة للحساب نفسه.
