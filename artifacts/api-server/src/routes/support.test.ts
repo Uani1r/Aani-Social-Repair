@@ -6,6 +6,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import express from 'express';
 
 import supportRouter from './support';
+import mediaCleanupRouter, { pruneExpiredRateLimitBuckets, rateLimited, rateLimitBucketCount } from './mediaCleanup';
 import { runSupportCleanupCycle, processSupportDeletionOutbox } from '../lib/supportCleanup';
 import {
   SUPPORT_MAX_FILE_BYTES,
@@ -131,6 +132,10 @@ type FakeState = {
   storagePutStatus: number;
   insertAttachmentFailure: boolean;
   outboxProcessedPatchFailure: boolean;
+  outboxReleasePatchFailure: boolean;
+  stealOutboxClaimBeforePatch: boolean;
+  supportCleanupRpcFailure: boolean;
+  claimOverride: Row[] | null;
   rpcCalls: Array<{ name: string; params: Row; authorization: string }>;
   userTokens: Record<string, string>;
   permissions: Map<string, Set<string>>;
@@ -148,6 +153,10 @@ const state: FakeState = {
   storagePutStatus: 200,
   insertAttachmentFailure: false,
   outboxProcessedPatchFailure: false,
+  outboxReleasePatchFailure: false,
+  stealOutboxClaimBeforePatch: false,
+  supportCleanupRpcFailure: false,
+  claimOverride: null,
   rpcCalls: [],
   userTokens: {
     'token-user-a': USER_A,
@@ -177,6 +186,10 @@ function resetState(): void {
   state.storagePutStatus = 200;
   state.insertAttachmentFailure = false;
   state.outboxProcessedPatchFailure = false;
+  state.outboxReleasePatchFailure = false;
+  state.stealOutboxClaimBeforePatch = false;
+  state.supportCleanupRpcFailure = false;
+  state.claimOverride = null;
   state.rpcCalls = [];
 }
 
@@ -315,6 +328,14 @@ function requirePermission(authorization: string | undefined, permission: string
 function handleRpc(name: string, params: Row, authorization: string | undefined): { status: number; body: unknown } {
   const authHeader = String(authorization || '');
   state.rpcCalls.push({ name, params, authorization: authHeader });
+
+  if (name === 'aani_cleanup_expired_media_records') {
+    return { status: 200, body: { stories: 0, messages: 0, notifications: 0 } };
+  }
+
+  if (name === 'aani_claim_media_deletion_jobs') {
+    return { status: 200, body: [] };
+  }
 
   if (name === 'aani_support_ensure_thread') {
     const userId = typeof params.p_user_id === 'string' ? params.p_user_id : null;
@@ -511,6 +532,9 @@ function handleRpc(name: string, params: Row, authorization: string | undefined)
   }
 
   if (name === 'aani_support_cleanup_expired') {
+    if (state.supportCleanupRpcFailure) {
+      return { status: 500, body: { message: 'cleanup rpc failed' } };
+    }
     const limit = Math.max(1, Number(params.p_limit || 200));
     const expired = state.threads.filter((thread) => Date.parse(String(thread.expires_at)) <= Date.now()).slice(0, limit);
     const ids = new Set(expired.map((thread) => thread.id));
@@ -535,6 +559,7 @@ function handleRpc(name: string, params: Row, authorization: string | undefined)
   }
 
   if (name === 'aani_support_claim_deletion_outbox') {
+    if (state.claimOverride) return { status: 200, body: state.claimOverride };
     const batch = Math.max(1, Math.min(Number(params.p_batch || 50), 200));
     const leaseMinutes = Math.max(1, Number(params.p_lease_minutes || 30));
     const cutoff = Date.now() - leaseMinutes * 60_000;
@@ -608,8 +633,28 @@ async function handleFakeRequest(req: IncomingMessage, res: ServerResponse): Pro
         && Object.prototype.hasOwnProperty.call(body, 'processed_at')) {
         return json(res, 500, { message: 'outbox update failed' });
       }
+      if (tableName === 'support_attachment_deletion_outbox' && state.outboxReleasePatchFailure
+        && Object.prototype.hasOwnProperty.call(body, 'attempts')) {
+        return json(res, 500, { message: 'outbox release failed' });
+      }
+      if (tableName === 'support_attachment_deletion_outbox' && state.stealOutboxClaimBeforePatch) {
+        const idFilter = url.searchParams.get('id');
+        const claimFilter = url.searchParams.get('claim_token');
+        for (const row of table) {
+          if (!idFilter?.startsWith('eq.') || String(row.id) !== idFilter.slice(3)) continue;
+          if (claimFilter?.startsWith('eq.') && String(row.claim_token ?? '') === claimFilter.slice(3)) {
+            row.claim_token = 'other-worker-token';
+          }
+        }
+      }
+      const updated: Row[] = [];
       for (const row of table.filter((item) => matchesFilters(item, url))) {
         Object.assign(row, body);
+        updated.push({ ...row });
+      }
+      const prefer = String(req.headers.prefer || '');
+      if (prefer.includes('return=representation')) {
+        return json(res, 200, updated);
       }
       res.writeHead(204);
       res.end();
@@ -665,6 +710,7 @@ before(async () => {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
   app.use('/api', supportRouter);
+  app.use('/api', mediaCleanupRouter);
   api = await start(app.listen(0, '127.0.0.1') as unknown as Server);
   apiBase = `http://127.0.0.1:${portOf(api)}`;
 });
@@ -1102,4 +1148,158 @@ test('نقطة purge-expired: بلا السر الصحيح تُرفض ولا ت�
   const afterExpired = await runSupportCleanupCycle(config);
   assert.equal(afterExpired.success, true);
   assert.ok(state.outbox.some((row) => row.storage_path === 'expired/file.pdf' && row.processed_at !== null));
+});
+
+test('نقطة media/purge-expired تفشل 500 عند فشل دورة الدعم ولا تعلن نجاحاً كاملاً', async () => {
+  const id = randomUUID();
+  state.outbox.push({
+    id,
+    storage_path: 'media/bad-support.png',
+    created_at: new Date().toISOString(),
+    attempts: 0,
+    processed_at: null,
+    last_error: null,
+    claim_token: null,
+    claimed_at: null,
+  });
+  state.storageDeleteStatus.set('media/bad-support.png', 500);
+
+  const response = await fetch(`${apiBase}/api/media/purge-expired`, {
+    method: 'POST',
+    headers: { 'x-aani-cleanup-secret': CLEANUP_SECRET },
+  });
+  assert.equal(response.status, 500);
+  const body = await response.json() as {
+    success: boolean;
+    cleanup: unknown;
+    workerStats: unknown;
+    supportStats: { success: boolean; outbox: { failed: number; errors: number } };
+  };
+  assert.equal(body.success, false);
+  assert.equal(typeof body.cleanup, 'object');
+  assert.ok(body.cleanup !== null);
+  assert.equal(typeof body.workerStats, 'object');
+  assert.equal(body.supportStats.success, false);
+  assert.equal(body.supportStats.outbox.failed, 1);
+  const row = state.outbox.find((item) => item.id === id);
+  assert.equal(row?.processed_at, null);
+  assert.equal(row?.attempts, 1);
+});
+
+test('نقطة media/purge-expired: انقطاع دورة الدعم (نتيجة null) ليس نجاحاً كاذباً', async () => {
+  state.supportCleanupRpcFailure = true;
+
+  const response = await fetch(`${apiBase}/api/media/purge-expired`, {
+    method: 'POST',
+    headers: { 'x-aani-cleanup-secret': CLEANUP_SECRET },
+  });
+  assert.equal(response.status, 500);
+  const body = await response.json() as {
+    success: boolean;
+    cleanup: unknown;
+    workerStats: unknown;
+    supportStats: unknown;
+  };
+  assert.equal(body.success, false);
+  assert.ok(body.cleanup !== null && typeof body.cleanup === 'object');
+  assert.ok(body.workerStats !== null && typeof body.workerStats === 'object');
+  assert.equal(body.supportStats, null);
+});
+
+test('معالج Outbox: الصفوف غير الصالحة والمكررة لا تُهمل بصمت ولا تمنع معالجة الصالح', async () => {
+  const config = { url: `http://127.0.0.1:${portOf(fakeSupabase)}`, serviceRoleKey: SERVICE_KEY };
+  const validId = randomUUID();
+  state.outbox.push({
+    id: validId,
+    storage_path: 'inv/valid.png',
+    created_at: new Date().toISOString(),
+    attempts: 0,
+    processed_at: null,
+    last_error: null,
+    claim_token: 'tok-valid',
+    claimed_at: new Date().toISOString(),
+  });
+  state.claimOverride = [
+    { id: validId, storagePath: 'inv/valid.png', attempts: 0, claimToken: 'tok-valid' },
+    { id: randomUUID(), attempts: 0, claimToken: 'tok-missing-path' },
+    { id: randomUUID(), storagePath: 'inv/missing-token.png', attempts: 0 },
+    { id: validId, storagePath: 'inv/duplicate.png', attempts: 0, claimToken: 'tok-duplicate' },
+  ];
+
+  const stats = await processSupportDeletionOutbox(config);
+  assert.equal(stats.claimed, 4);
+  assert.equal(stats.processed, 1);
+  assert.equal(stats.failed, 3);
+  assert.equal(stats.errors, 3);
+  assert.equal(stats.claimed, stats.processed + stats.failed);
+  assert.equal(state.storageDeletes.length, 1);
+  assert.equal(state.storageDeletes[0].path, 'inv/valid.png');
+  assert.ok(state.outbox.find((row) => row.id === validId)?.processed_at);
+});
+
+test('معالج Outbox: فقدان الحجز (عدم تطابق id + claim_token) يفشل التحديث ولا يمس صف العامل الآخر', async () => {
+  const config = { url: `http://127.0.0.1:${portOf(fakeSupabase)}`, serviceRoleKey: SERVICE_KEY };
+  const id = randomUUID();
+  state.outbox.push({
+    id,
+    storage_path: 'claim/lost.png',
+    created_at: new Date().toISOString(),
+    attempts: 0,
+    processed_at: null,
+    last_error: null,
+    claim_token: null,
+    claimed_at: null,
+  });
+  state.stealOutboxClaimBeforePatch = true;
+
+  const stats = await processSupportDeletionOutbox(config);
+  assert.equal(stats.claimed, 1);
+  assert.equal(stats.processed, 0);
+  assert.equal(stats.failed, 1);
+  assert.equal(stats.errors, 1);
+  const row = state.outbox.find((item) => item.id === id);
+  assert.equal(row?.processed_at, null);
+  assert.equal(row?.claim_token, 'other-worker-token');
+  assert.ok(row?.claimed_at, 'حجز العامل الآخر يبقى كما هو');
+  assert.equal(state.storageDeletes.length, 1);
+});
+
+test('معالج Outbox: فشل تحديث attempts وتحرير الحجز ينعكس في الإحصاءات', async () => {
+  const config = { url: `http://127.0.0.1:${portOf(fakeSupabase)}`, serviceRoleKey: SERVICE_KEY };
+  const id = randomUUID();
+  state.outbox.push({
+    id,
+    storage_path: 'release/fail.png',
+    created_at: new Date().toISOString(),
+    attempts: 0,
+    processed_at: null,
+    last_error: null,
+    claim_token: null,
+    claimed_at: null,
+  });
+  state.storageDeleteStatus.set('release/fail.png', 500);
+  state.outboxReleasePatchFailure = true;
+
+  const stats = await processSupportDeletionOutbox(config);
+  assert.equal(stats.claimed, 1);
+  assert.equal(stats.processed, 0);
+  assert.equal(stats.failed, 1);
+  assert.equal(stats.errors, 1);
+  const row = state.outbox.find((item) => item.id === id);
+  assert.equal(row?.processed_at, null);
+  assert.equal(row?.attempts, 0);
+  assert.ok(row?.claim_token, 'الحجز يبقى قائماً حتى انتهاء الإيجار');
+});
+
+test('حد المعدل: مفاتيح النوافذ المنتهية تُنظَّف ولا تبقى في الخريطة', async () => {
+  const keyA = `test:limit:${randomUUID()}`;
+  const keyB = `test:limit:${randomUUID()}`;
+  assert.equal(rateLimited(keyA, 1, 20), false);
+  assert.equal(rateLimited(keyA, 1, 20), true);
+  assert.equal(rateLimited(keyB, 1, 20), false);
+  const before = rateLimitBucketCount();
+  assert.ok(before >= 2);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(pruneExpiredRateLimitBuckets() >= 2);
+  assert.ok(rateLimitBucketCount() < before);
 });

@@ -8,7 +8,7 @@
 
 import { logger } from "./logger";
 import type { SupabaseAdminConfig } from "./supabaseAdmin";
-import { deleteSupportObject, supportRpc, updateRows } from "./supportDb";
+import { deleteSupportObject, supportRpc, updateRowsReturning } from "./supportDb";
 
 export type SupportOutboxClaimedRow = {
   id?: string;
@@ -81,23 +81,46 @@ export async function processSupportDeletionOutbox(
       ? row.claimToken
       : typeof row.claim_token === "string" ? row.claim_token : "";
     const attempts = typeof row.attempts === "number" && Number.isFinite(row.attempts) ? row.attempts : 0;
-    if (!id || !path || !claimToken || seen.has(id)) continue;
+    const invalidReason = !id
+      ? "missing-id"
+      : !path
+        ? "missing-storage-path"
+        : !claimToken
+          ? "missing-claim-token"
+          : seen.has(id)
+            ? "duplicate-id"
+            : "";
+    if (invalidReason) {
+      // لا يُتجاوز صف بصمت: يُحسب فاشلاً وخطأً ويُسجَّل تشخيص آمن بلا رمز الحجز.
+      stats.failed += 1;
+      stats.errors += 1;
+      if (path) stats.failedPaths.push(path);
+      logger.warn({ outboxId: id || null, reason: invalidReason }, "Support outbox row rejected as invalid");
+      continue;
+    }
     seen.add(id);
     const rowFilter = { id: `eq.${id}`, claim_token: `eq.${claimToken}` };
+    const ensureSingleRow = (updated: Record<string, unknown>[], action: string): void => {
+      const matched = updated.length === 1 && updated[0]?.id === id;
+      if (!matched) {
+        throw new Error(`Support outbox ${action} matched no row for ${id}`);
+      }
+    };
 
     const deleted = await deleteSupportObject(config, path);
     if (deleted.ok) {
       try {
-        await updateRows(config, "support_attachment_deletion_outbox", rowFilter, {
+        const updated = await updateRowsReturning(config, "support_attachment_deletion_outbox", rowFilter, {
           processed_at: new Date().toISOString(),
           last_error: null,
           claim_token: null,
           claimed_at: null,
         });
+        ensureSingleRow(updated, "processed_at update");
         stats.processed += 1;
       } catch (error) {
-        // الملف حُذف لكن تأكيد Outbox فشل: لا يُعلن نجاح؛ المحاولة القادمة بعد
-        // انتهاء الإيجار تتعامل مع 404 كنجاح ثم تؤكد المعالجة.
+        // الملف حُذف لكن تأكيد Outbox فشل (أو فقد العامل حجزه): لا يُعلن نجاح؛
+        // المحاولة القادمة بعد انتهاء الإيجار تتعامل مع 404 كنجاح ثم تؤكد المعالجة.
         stats.failed += 1;
         stats.errors += 1;
         stats.failedPaths.push(path);
@@ -109,12 +132,13 @@ export async function processSupportDeletionOutbox(
     stats.failed += 1;
     stats.failedPaths.push(path);
     try {
-      await updateRows(config, "support_attachment_deletion_outbox", rowFilter, {
+      const released = await updateRowsReturning(config, "support_attachment_deletion_outbox", rowFilter, {
         attempts: attempts + 1,
         last_error: (deleted.error || `storage-delete-http-${deleted.status}`).slice(0, 200),
         claim_token: null,
         claimed_at: null,
       });
+      ensureSingleRow(released, "release update");
     } catch (error) {
       stats.errors += 1;
       logger.warn({ err: error, outboxId: id }, "Support outbox release update failed");
@@ -134,7 +158,9 @@ export async function runSupportCleanupCycle(
   });
   const outbox = await processSupportDeletionOutbox(config, options);
   return {
-    success: outbox.failed === 0 && outbox.errors === 0,
+    success: outbox.failed === 0
+      && outbox.errors === 0
+      && outbox.claimed === outbox.processed + outbox.failed,
     cleanup: cleanup && typeof cleanup === "object" ? cleanup : {},
     outbox,
   };
