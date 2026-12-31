@@ -83,6 +83,7 @@ unhide_all() {
   "${PSQL[@]}" -c "delete from public.aani_hidden_accounts where user_id in ('$CALLER', '$RECEIVER');" >/dev/null
 }
 
+HIDE_PID=""
 start_hide() {
   # hides $1 inside an open transaction, then sleeps so another session runs
   # while the hide transaction still holds its locks.
@@ -96,7 +97,7 @@ select public.aani_admin_hide_account('$target');
 select pg_sleep(3);
 commit;
 SQL
-  echo $!
+  HIDE_PID=$!
 }
 
 echo "== race A: worker claims, admin hides, worker then ensures deliveries =="
@@ -109,7 +110,8 @@ select claimed.id from public.aani_claim_notification_outbox('push-race-worker-a
 where claimed.dedupe_key = 'call:push-race-call-a';")"
 [ -n "$TASK_A" ] || fail "race A: the call task was not claimed"
 
-HIDE_PID="$(start_hide "$CALLER" "$OUT_DIR/hide-a.log")"
+HIDE_PID=""
+start_hide "$CALLER" "$OUT_DIR/hide-a.log"
 sleep 1
 DELIVERIES_A="$("${PSQL[@]}" -c "select count(*) from public.aani_ensure_notification_deliveries('$TASK_A');")"
 wait "$HIDE_PID"
@@ -137,7 +139,8 @@ select count(*) from public.notification_outbox_deliveries
 where outbox_id = '$TASK_B' and status = 'pending';")"
 [ "$PENDING_B" = "1" ] || fail "race B: the worker must read one pending row, found $PENDING_B"
 
-HIDE_PID="$(start_hide "$CALLER" "$OUT_DIR/hide-b.log")"
+HIDE_PID=""
+start_hide "$CALLER" "$OUT_DIR/hide-b.log"
 sleep 1
 AUTH_B="$("${PSQL[@]}" -c "
 select public.aani_authorize_push_dispatch('$TASK_B', '$DELIVERY_B', 'push-race-worker-b') ->> 'reason';")"
