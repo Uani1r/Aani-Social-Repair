@@ -28,6 +28,7 @@ import ConsoleShell from '@/features/admin-panel/components/console/ConsoleShell
 import AppealsSection from '@/features/admin-panel/components/console/AppealsSection';
 import ReportsSection from '@/features/admin-panel/components/console/ReportsSection';
 import SoundLibrarySection from '@/features/admin-panel/components/console/SoundLibrarySection';
+import SupportChatsSection from '@/features/admin-panel/components/console/SupportChatsSection';
 import { ADMIN_PANEL_PATH, isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import { setAdminPanelSupabaseClient } from '@/features/admin-panel/services/client';
 import type { UseAdminPanelResult } from '@/features/admin-panel/hooks/useAdminPanel';
@@ -60,6 +61,9 @@ const reportsMode = params.get('dataset') === 'reports';
 const soundsMode = params.get('dataset') === 'sounds';
 /** `?dataset=sounds-denied` يعرض مكتبة الأصوات بلا صلاحية admin.content.moderate. */
 const soundsDeniedMode = params.get('dataset') === 'sounds-denied';
+/** `?dataset=support-chats` يعرض قسم محادثات الدعم بصلاحية ممنوحة/غير ممنوحة. */
+const supportChatsDeniedMode = params.get('dataset') === 'support-chats-denied';
+const supportChatsMode = params.get('dataset') === 'support-chats' || supportChatsDeniedMode;
 const soundsDeleteFail = params.get('sounds-delete-fail') === '1';
 const soundsRenameFail = params.get('sounds-rename-fail') === '1';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
@@ -104,6 +108,22 @@ const usernamesGrantFail = params.get('usernames-grant-fail') === '1';
 const usernamesReserveFail = params.get('usernames-reserve-fail') === '1';
 /** `?usernames-denied=1` يعرض اللوحة بلا صلاحية admin.users.manage. */
 const usernamesDenied = params.get('usernames-denied') === '1';
+/** «خادم» قسم محادثات الدعم المحاكى: محادثة واحدة وحالة ورسائل في الذاكرة. */
+const supportThreadId = '91000000-0000-4000-8000-000000000001';
+const supportState: {
+  status: string;
+  messages: Array<{ id: string; senderType: string; body: string; createdAt: string; attachment: null }>;
+} = {
+  status: 'pending',
+  messages: [{
+    id: 'support-message-1',
+    senderType: 'user',
+    body: 'أحتاج مساعدة في الحساب',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    attachment: null,
+  }],
+};
+
 /**
  * قسم «إخفاء المتابعين»: «الخادم» يحاكي الحالة في الذاكرة (إخفاء/إلغاء)،
  * والبحث يعيد الصفوف المطابقة فقط بحالة is_hidden منطقية صريحة.
@@ -322,6 +342,14 @@ interface HarnessRpcParams {
 }
 
 const fakeClient = {
+  auth: {
+    getSession: async () => ({ data: { session: { access_token: 'admin-test-token' } }, error: null }),
+  },
+  channel: () => ({
+    on: () => undefined,
+    subscribe: () => undefined,
+    unsubscribe: () => undefined,
+  }),
   // التخزين: رابط موقّع قصير الصلاحية يُنشأ كما في الإنتاج، ويسجّل المسار
   // المطلوب وحده (لا الرابط) حتى يتحقق الاختبار من مسار العرض.
   storage: {
@@ -392,6 +420,60 @@ const fakeClient = {
       if (!row) return { data: null, error: { message: 'user not found' } };
       row.hidden = hide;
       return { data: { ok: true, user_id: row.id, hidden: hide }, error: null };
+    }
+
+    // قسم «محادثات الدعم»: قائمة/تفاصيل/رد/حالة من «الخادم» في الذاكرة.
+    if (name === 'aani_admin_support_threads') {
+      return {
+        data: {
+          total: 1,
+          limit: 50,
+          offset: 0,
+          rows: [{
+            id: supportThreadId,
+            status: supportState.status,
+            createdAt: '2026-12-01T10:00:00.000Z',
+            lastActivityAt: '2026-12-01T10:00:00.000Z',
+            expiresAt: '2099-01-01T10:00:00.000Z',
+            createdVia: 'web',
+            messageCount: supportState.messages.length,
+            lastMessage: supportState.messages[supportState.messages.length - 1]?.body ?? '',
+            waitingForSupport: supportState.status === 'pending',
+            requester: { kind: 'guest', userId: null, fullName: null, username: null, avatarUrl: null },
+          }],
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_support_thread') {
+      return {
+        data: {
+          id: supportThreadId,
+          status: supportState.status,
+          createdAt: '2026-12-01T10:00:00.000Z',
+          lastActivityAt: '2026-12-01T10:00:00.000Z',
+          expiresAt: '2099-01-01T10:00:00.000Z',
+          createdVia: 'web',
+          requester: { kind: 'guest', userId: null, fullName: null, username: null, avatarUrl: null },
+          messages: supportState.messages,
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_support_reply') {
+      const body = String(query.p_body ?? '');
+      const id = `support-message-${supportState.messages.length + 1}`;
+      const createdAt = '2026-12-01T10:05:00.000Z';
+      supportState.messages.push({ id, senderType: 'support', body, createdAt, attachment: null });
+      supportState.status = 'open';
+      return { data: { id, createdAt, duplicate: false }, error: null };
+    }
+
+    if (name === 'aani_admin_support_set_status') {
+      supportState.status = String(query.p_status ?? supportState.status);
+      return { data: { id: supportThreadId, status: supportState.status }, error: null };
     }
 
     if (name === 'aani_admin_console_counts') {
@@ -899,9 +981,27 @@ const PANEL_NO_USERNAMES: UseAdminPanelResult = {
   hasPermission: (permission) => permission !== 'admin.users.manage',
 };
 
+/** لوحة بلا admin.support_chats.manage: قسم الدعم يعرض حالة عدم الصلاحية. */
+const PANEL_NO_SUPPORT: UseAdminPanelResult = {
+  ...PANEL,
+  hasPermission: (permission) => permission !== 'admin.support_chats.manage',
+};
+
 function Harness() {
   const [location] = useLocation();
   const panelPath = forcedPath ?? location;
+
+  // قسم محادثات الدعم الحقيقي بصلاحية ممنوحة أو غير ممنوحة.
+  if (supportChatsMode) {
+    return (
+      <>
+        <div dir="rtl" data-testid="support-admin-harness">
+          <SupportChatsSection panel={supportChatsDeniedMode ? PANEL_NO_SUPPORT : PANEL} />
+        </div>
+        <div data-testid="location" data-location={location} />
+      </>
+    );
+  }
 
   // قسم مكتبة الأصوات بلا صلاحية: يُعرض حاجز الحرمان الخادمي.
   if (soundsDeniedMode) {

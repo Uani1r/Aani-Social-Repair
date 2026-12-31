@@ -26,6 +26,7 @@ import {
   runExpiredRecordsCleanup,
 } from "../lib/mediaDb";
 import { isDeletionWorkerRunning, processDeletionJobs } from "../lib/mediaDeletionWorker";
+import { runSupportCleanupCycle } from "../lib/supportCleanup";
 
 const router = Router();
 
@@ -34,15 +35,19 @@ const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 5;
 const rateBuckets = new Map<string, { count: number; windowStart: number }>();
 
-function rateLimited(bucketKey: string): boolean {
+export function rateLimited(
+  bucketKey: string,
+  max: number = RATE_LIMIT_MAX,
+  windowMs: number = RATE_LIMIT_WINDOW_MS,
+): boolean {
   const now = Date.now();
   const bucket = rateBuckets.get(bucketKey);
-  if (!bucket || now - bucket.windowStart > RATE_LIMIT_WINDOW_MS) {
+  if (!bucket || now - bucket.windowStart > windowMs) {
     rateBuckets.set(bucketKey, { count: 1, windowStart: now });
     return false;
   }
   bucket.count += 1;
-  return bucket.count > RATE_LIMIT_MAX;
+  return bucket.count > max;
 }
 
 /** تحقق بزمن ثابت من السر الداخلي (لا يتسرب عبر توقيت المقارنة). */
@@ -113,8 +118,15 @@ router.post("/media/purge-expired", (req: Request, res: Response) => {
         return null;
       });
 
-      logger.info({ cleanup, workerStats }, "Scheduled media cleanup cycle finished");
-      return res.status(200).json({ success: true, cleanup, workerStats });
+      // دورة تنظيف الدعم (الصفوف المنتهية + حذف مرفقات Storage عبر outbox) في
+      // نقطة التنظيف نفسها، دون سر جديد أو خدمة نشر إضافية.
+      const supportStats = await runSupportCleanupCycle(config).catch((error) => {
+        logger.warn({ err: error }, "Post-cleanup support maintenance cycle failed");
+        return null;
+      });
+
+      logger.info({ cleanup, workerStats, supportStats }, "Scheduled media cleanup cycle finished");
+      return res.status(200).json({ success: true, cleanup, workerStats, supportStats });
     } catch (error) {
       logger.error({ err: error }, "Expired media cleanup failed");
       return res.status(500).json({ success: false, error: "Could not purge expired media." });

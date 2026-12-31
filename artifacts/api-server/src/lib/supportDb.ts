@@ -622,14 +622,18 @@ export async function createSupportSignedUrl(
   return `${config.url.replace(/\/+$/, "")}/storage/v1${signed.startsWith("/") ? "" : "/"}${signed}`;
 }
 
-export async function deleteSupportObjects(
+export type SupportObjectDeleteResult = {
+  ok: boolean;
+  status: number;
+  error?: string;
+};
+
+export async function deleteSupportObject(
   config: SupabaseAdminConfig,
-  paths: string[],
-): Promise<{ deleted: number; failed: string[] }> {
-  const failed: string[] = [];
-  let deleted = 0;
-  for (const path of paths) {
-    const encoded = path.split("/").map(encodeURIComponent).join("/");
+  path: string,
+): Promise<SupportObjectDeleteResult> {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  try {
     const response = await fetch(
       `${config.url.replace(/\/+$/, "")}/storage/v1/object/${SUPPORT_BUCKET}/${encoded}`,
       {
@@ -640,7 +644,23 @@ export async function deleteSupportObjects(
         },
       },
     );
-    if (response.ok || response.status === 404) deleted += 1;
+    // 404 يعني أن الملف محذوف مسبقاً: نجاح idempotent.
+    if (response.ok || response.status === 404) return { ok: true, status: response.status };
+    return { ok: false, status: response.status, error: `storage-delete-http-${response.status}` };
+  } catch {
+    return { ok: false, status: 0, error: "storage-delete-network-error" };
+  }
+}
+
+export async function deleteSupportObjects(
+  config: SupabaseAdminConfig,
+  paths: string[],
+): Promise<{ deleted: number; failed: string[] }> {
+  const failed: string[] = [];
+  let deleted = 0;
+  for (const path of paths) {
+    const result = await deleteSupportObject(config, path);
+    if (result.ok) deleted += 1;
     else failed.push(path);
   }
   return { deleted, failed };

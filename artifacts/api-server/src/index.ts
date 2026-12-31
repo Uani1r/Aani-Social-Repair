@@ -7,6 +7,7 @@ import { PUSH_ENDPOINT_RETIRED, PUSH_WEBHOOK_PATHS } from "./routes/pushNotifica
 import { classifyStaticRequest } from "./lib/spaFallback";
 import { readAdminConfig, runExpiredRecordsCleanup, sweepOrphanUploads } from "./lib/mediaDb";
 import { processDeletionJobs } from "./lib/mediaDeletionWorker";
+import { runSupportCleanupCycle } from "./lib/supportCleanup";
 import { imageKitConfigured } from "./lib/imagekitAdmin";
 
 // شبكة أمان للعملية كاملة: أي رفض وعد أو استثناء غير متوقع (من عامل الصيانة
@@ -128,6 +129,14 @@ function runMaintenanceCycle(): void {
         logger.info({ sweep }, "Orphan upload sweep finished");
       } catch (error) {
         logger.error({ err: error }, "Orphan upload sweep failed");
+      }
+      try {
+        // صيانة الدعم: تنظيف المنتهية + حذف مرفقات Storage الفعلية عبر Outbox
+        // بمعالج بحجز ذرّي؛ تعمل في الدورة الدورية نفسها (كل 6 ساعات).
+        const support = await runSupportCleanupCycle(config);
+        logger.info({ support }, "Scheduled support cleanup cycle finished");
+      } catch (error) {
+        logger.error({ err: error }, "Scheduled support cleanup cycle failed");
       }
     } catch (error) {
       logger.error({ err: error }, "Media maintenance cycle failed; next cycle will retry");

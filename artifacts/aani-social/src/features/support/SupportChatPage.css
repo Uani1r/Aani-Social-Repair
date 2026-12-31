@@ -113,12 +113,11 @@
 
 .aani-support-chat__row--user {
   justify-content: flex-start;
-  flex-direction: row-reverse;
 }
 
 .aani-support-chat__row--support,
 .aani-support-chat__row--system {
-  justify-content: flex-start;
+  justify-content: flex-end;
 }
 
 .aani-support-chat__bubble {

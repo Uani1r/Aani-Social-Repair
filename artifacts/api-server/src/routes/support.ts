@@ -6,13 +6,14 @@
 // * كل قرار ملكية يُفحص في الخادم قبل قراءة/كتابة أي محادثة.
 // * الإدارة تتطلب admin.support_chats.manage خادمياً عبر aani_admin_has_permission.
 
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import express from "express";
 import { timingSafeEqual } from "node:crypto";
 
 import { logger } from "../lib/logger";
+import { rateLimited } from "./mediaCleanup";
+import { runSupportCleanupCycle } from "../lib/supportCleanup";
 import {
-  SUPPORT_BUCKET,
   SUPPORT_MAX_FILE_BYTES,
   clearGuestCookie,
   createGuestIdentity,
@@ -30,7 +31,6 @@ import {
   readBearerToken,
   readGuestToken,
   readSupportConfig,
-  selectRows,
   setGuestCookie,
   supportPlatform,
   supportRpc,
@@ -39,7 +39,6 @@ import {
   threadOwnedByUser,
   threadView,
   touchGuestIdentity,
-  updateRows,
   uploadSupportObject,
   validateSupportAttachment,
   verifyUserToken,
@@ -180,9 +179,16 @@ const requireConfig = (res: Response): SupabaseAdminConfig | null => {
   return config;
 };
 
+function actorBucketKey(actor: Actor): string {
+  return actor.kind === "user" ? `user:${actor.userId}` : `guest:${actor.identityId}`;
+}
+
 // ——— إنشاء/جلب جلسة الدعم (زائر أو حساب) ———
 router.post("/support/session", (req: Request, res: Response) => {
   void (async () => {
+    if (rateLimited("support:session", 120)) {
+      return fail(res, 429, "طلبات جلسة كثيرة؛ حاول لاحقاً.");
+    }
     const config = requireConfig(res);
     if (!config) return;
     const platform = readPlatform(req);
@@ -260,6 +266,9 @@ router.get("/support/thread", (req: Request, res: Response) => {
     if (!config) return;
     const actor = await resolveActor(config, req);
     if (!actor) return fail(res, 401, "جلسة الدعم غير موجودة.");
+    if (rateLimited(`support:thread:${actorBucketKey(actor)}`, 120)) {
+      return fail(res, 429, "طلبات كثيرة؛ حاول لاحقاً.");
+    }
     const thread = await ensureActorThread(config, actor, readPlatform(req));
     return res.status(200).json(await threadPayload(config, thread, {
       actor: actor.kind === "user" ? { kind: "account", userId: actor.userId } : { kind: "guest" },
@@ -277,6 +286,9 @@ router.post("/support/messages", (req: Request, res: Response) => {
     if (!config) return;
     const actor = await resolveActor(config, req);
     if (!actor) return fail(res, 401, "جلسة الدعم غير موجودة.");
+    if (rateLimited(`support:messages:${actorBucketKey(actor)}`, 60)) {
+      return fail(res, 429, "رسائل كثيرة في وقت قصير؛ حاول لاحقاً.");
+    }
 
     const body = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
     const threadId = typeof body.threadId === "string" ? body.threadId : "";
@@ -336,19 +348,67 @@ router.post("/support/messages", (req: Request, res: Response) => {
 });
 
 // ——— رفع مرفق (صور/مستندات) بعد التحقق الكامل من النوع والحجم والمحتوى ———
+//
+// التحقق من الإعدادات والهوية والملكية والنشاط يجري في Middleware سابق
+// لـexpress.raw، فلا يُقرأ جسم الطلب من طالب غير مصادق أو لمحادثة لا يملكها.
+type SupportUploadContext = {
+  config: SupabaseAdminConfig;
+  actor: Actor;
+  thread: SupportThreadRow;
+};
+
+const UPLOAD_CONTEXT_LOCAL = "aaniSupportUploadContext";
+
+function readUploadContext(res: Response): SupportUploadContext | null {
+  const value = res.locals[UPLOAD_CONTEXT_LOCAL] as SupportUploadContext | undefined;
+  return value ?? null;
+}
+
+function supportUploadPreflight(req: Request, res: Response, next: NextFunction): void {
+  void (async () => {
+    const config = requireConfig(res);
+    if (!config) return;
+    const actor = await resolveActor(config, req);
+    if (!actor) return fail(res, 401, "جلسة الدعم غير موجودة.");
+    const threadId = req.header("x-aani-thread-id") || "";
+    const thread = await verifyThreadOwnership(config, actor, threadId);
+    if (!thread) return fail(res, 404, "المحادثة غير موجودة أو لا تملكها.");
+    if (rateLimited(`support:upload:${actorBucketKey(actor)}`, 20)) {
+      return fail(res, 429, "طلبات رفع كثيرة؛ حاول لاحقاً.");
+    }
+    const context: SupportUploadContext = { config, actor, thread };
+    res.locals[UPLOAD_CONTEXT_LOCAL] = context;
+    next();
+  })().catch((error) => {
+    logger.error({ err: error }, "Support upload preflight failed");
+    if (!res.headersSent) fail(res, errorStatus(error), errorMessage(error));
+  });
+}
+
+const rawUploadParser = express.raw({ type: () => true, limit: SUPPORT_MAX_FILE_BYTES });
+
+function parseSupportUploadBody(req: Request, res: Response, next: NextFunction): void {
+  rawUploadParser(req, res, (error: unknown) => {
+    if (!error) return next();
+    const status = (error as { status?: number }).status;
+    const type = (error as { type?: string }).type;
+    if (status === 413 || type === "entity.too.large") {
+      return fail(res, 413, "حجم الملف يتجاوز 5MB.");
+    }
+    logger.warn({ err: error }, "Support upload body parse failed");
+    return fail(res, 400, "تعذّر قراءة الملف.");
+  });
+}
+
 router.post(
   "/support/attachments",
-  express.raw({ type: () => true, limit: SUPPORT_MAX_FILE_BYTES + 1024 }),
+  supportUploadPreflight,
+  parseSupportUploadBody,
   (req: Request, res: Response) => {
     void (async () => {
-      const config = requireConfig(res);
-      if (!config) return;
-      const actor = await resolveActor(config, req);
-      if (!actor) return fail(res, 401, "جلسة الدعم غير موجودة.");
-
-      const threadId = req.header("x-aani-thread-id") || "";
-      const thread = await verifyThreadOwnership(config, actor, threadId);
-      if (!thread) return fail(res, 404, "المحادثة غير موجودة أو لا تملكها.");
+      const context = readUploadContext(res);
+      if (!context) return fail(res, 500, "تعذّر تجهيز جلسة الرفع.");
+      const { config, thread } = context;
 
       const rawName = req.header("x-aani-file-name") || "";
       let fileName = "";
@@ -383,7 +443,12 @@ router.post(
           file_size: bytes.length,
         });
       } catch (error) {
-        await deleteSupportObjects(config, [storagePath]).catch(() => undefined);
+        // فشل إدخال السجل بعد الرفع: محاولة حذف الملف المرفوع دائماً.
+        try {
+          await deleteSupportObjects(config, [storagePath]);
+        } catch (cleanupError) {
+          logger.warn({ err: cleanupError, storagePath }, "Support uploaded object cleanup failed");
+        }
         throw error;
       }
 
@@ -411,6 +476,9 @@ router.get("/support/attachments/:attachmentId/url", (req: Request, res: Respons
     if (!config) return;
     const actor = await resolveActor(config, req);
     if (!actor) return fail(res, 401, "جلسة الدعم غير موجودة.");
+    if (rateLimited(`support:attachment-url:${actorBucketKey(actor)}`, 60)) {
+      return fail(res, 429, "طلبات كثيرة؛ حاول لاحقاً.");
+    }
     const attachmentId = paramString(req.params.attachmentId);
     if (!isUuid(attachmentId)) return fail(res, 400, "معرّف المرفق غير صالح.");
     const attachment = await fetchAttachmentRow(config, attachmentId);
@@ -647,49 +715,16 @@ router.post("/support/purge-expired", (req: Request, res: Response) => {
     }
     const config = requireConfig(res);
     if (!config) return;
-    const cleanup = await supportRpc<Record<string, unknown>>(config, "aani_support_cleanup_expired", {
-      p_limit: 200,
-    });
-
-    const pending = await selectRows<{ id: string; storage_path: string; attempts: number }>(
-      config,
-      "support_attachment_deletion_outbox",
-      {
-        select: "id,storage_path,attempts",
-        processed_at: "is.null",
-        order: "created_at.asc",
-        limit: "100",
-      },
-    );
-
-    let deletedFiles = 0;
-    let failedFiles = 0;
-    if (pending.length > 0) {
-      const paths = pending.map((row) => row.storage_path);
-      const result = await deleteSupportObjects(config, paths);
-      deletedFiles = result.deleted;
-      failedFiles = result.failed.length;
-      const failedSet = new Set(result.failed);
-      const now = new Date().toISOString();
-      for (const row of pending) {
-        if (failedSet.has(row.storage_path)) {
-          await updateRows(config, "support_attachment_deletion_outbox", { id: `eq.${row.id}` }, {
-            attempts: (row.attempts || 0) + 1,
-            last_error: "storage-delete-failed",
-          }).catch(() => undefined);
-        } else {
-          await updateRows(config, "support_attachment_deletion_outbox", { id: `eq.${row.id}` }, {
-            processed_at: now,
-            last_error: null,
-          }).catch(() => undefined);
-        }
-      }
-    }
-
+    const result = await runSupportCleanupCycle(config);
     return res.status(200).json({
-      success: true,
-      cleanup,
-      files: { deleted: deletedFiles, failed: failedFiles, bucket: SUPPORT_BUCKET },
+      success: result.success,
+      cleanup: result.cleanup,
+      outbox: result.outbox,
+      files: {
+        deleted: result.outbox.processed,
+        failed: result.outbox.failed,
+        errors: result.outbox.errors,
+      },
     });
   })().catch((error) => {
     logger.error({ err: error }, "Support purge expired failed");

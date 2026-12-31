@@ -4,11 +4,13 @@ import { waitForWelcomeToPass } from './welcomeWait';
 /**
  * اختبار متصفح شاشة محادثة الدعم (واجهة حقيقية + خادم محاكى عبر اعتراض
  * الشبكة): فتح الزائر بلا حساب، ترحيب واحد، إرسال بلا رد آلي، حفظ النص عند
- * الفشل وإعادة المحاولة، المرفقات ومعاينتها، اتجاه شريط الكتابة LTR، وعدم
- * وجود مؤشر كتابة وهمي أو أزرار إيموجي.
+ * الفشل وإعادة المحاولة، المرفقات ومعاينتها، اتجاه شريط الكتابة LTR، اتجاه
+ * الفقاعات (المستخدم يميناً والدعم والنظام يساراً)، فتحها للمستخدم المسجل،
+ * وعدم تسرب رسائل جلسة الزائر إلى حساب آخر.
  */
 
-const THREAD_ID = '51000000-0000-4000-8000-000000000001';
+const GUEST_THREAD_ID = '51000000-0000-4000-8000-000000000001';
+const ACCOUNT_THREAD_ID = '51000000-0000-4000-8000-000000000002';
 const WELCOME_BODY = 'أهلاً بك في أني\n\nشكراً لتواصلك معنا. ستبقى هذه المحادثة محفوظة تلقائياً لمتابعة رسائلك، يرجى الانتظار لحين الرد من قبل الدعم.';
 
 type StoredMessage = {
@@ -20,8 +22,11 @@ type StoredMessage = {
   attachment?: { id: string; fileName: string; mimeType: string; fileSize: number } | null;
 };
 
-async function installSupportRoutes(page: Page, options: { failFirstSend?: boolean } = {}) {
-  const messages: StoredMessage[] = [{
+async function installSupportRoutes(
+  page: Page,
+  options: { failFirstSend?: boolean; initialSupportMessage?: boolean; accountMessages?: string[] } = {},
+) {
+  const guestMessages: StoredMessage[] = [{
     id: 'm-welcome',
     senderType: 'system',
     body: WELCOME_BODY,
@@ -29,35 +34,77 @@ async function installSupportRoutes(page: Page, options: { failFirstSend?: boole
     idempotencyKey: 'welcome',
     attachment: null,
   }];
+  if (options.initialSupportMessage) {
+    guestMessages.push({
+      id: 'm-support',
+      senderType: 'support',
+      body: 'رد من فريق الدعم',
+      createdAt: '2026-01-01T10:00:30.000Z',
+      idempotencyKey: null,
+      attachment: null,
+    });
+    guestMessages.push({
+      id: 'm-user-initial',
+      senderType: 'user',
+      body: 'رسالة المستخدم للاختبار',
+      createdAt: '2026-01-01T10:01:00.000Z',
+      idempotencyKey: null,
+      attachment: null,
+    });
+  }
+  const accountMessages: StoredMessage[] = [{
+    id: 'm-account-welcome',
+    senderType: 'system',
+    body: WELCOME_BODY,
+    createdAt: '2026-01-01T10:00:00.000Z',
+    idempotencyKey: 'welcome',
+    attachment: null,
+  }, ...(options.accountMessages ?? ['رسالة الحساب ب']).map((body, index) => ({
+    id: `m-account-${index}`,
+    senderType: 'user' as const,
+    body,
+    createdAt: '2026-01-01T10:02:00.000Z',
+    idempotencyKey: null,
+    attachment: null,
+  }))];
   let sendAttempts = 0;
   let uploads = 0;
+  let linkCalls = 0;
+  const guestAuthHeaders: string[] = [];
 
-  const thread = {
-    id: THREAD_ID,
+  const threadFor = (account: boolean) => ({
+    id: account ? ACCOUNT_THREAD_ID : GUEST_THREAD_ID,
     status: 'open',
     createdAt: '2026-01-01T10:00:00.000Z',
     lastActivityAt: '2026-01-01T10:00:00.000Z',
     expiresAt: '2099-01-08T10:00:00.000Z',
-    createdVia: 'web',
-    channelTopic: `support:${THREAD_ID}:secretsecretsecretsecretsecretsecretsecret`,
-  };
-  const sessionPayload = () => ({
+    createdVia: account ? 'account' : 'web',
+    channelTopic: `support:${account ? ACCOUNT_THREAD_ID : GUEST_THREAD_ID}:secretsecretsecretsecretsecretsecretsecret`,
+  });
+  const sessionPayload = (account: boolean) => ({
     success: true,
-    actor: { kind: 'guest' },
-    thread,
-    messages,
+    actor: account ? { kind: 'account', userId: 'a0000000-0000-4000-8000-00000000000a' } : { kind: 'guest' },
+    thread: threadFor(account),
+    messages: account ? accountMessages : guestMessages,
   });
 
   await page.route('**/api/support/**', async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();
+    const authorization = request.headers()['authorization'] || '';
+    const isAccount = authorization.startsWith('Bearer ');
+    if (isAccount) guestAuthHeaders.push(authorization);
 
     if (url.pathname === '/api/support/session' || url.pathname === '/api/support/thread') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sessionPayload()) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sessionPayload(isAccount)) });
     }
-    if (url.pathname === '/api/support/link' || url.pathname === '/api/support/close-guest-session') {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sessionPayload()) });
+    if (url.pathname === '/api/support/link') {
+      linkCalls += 1;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(sessionPayload(true)) });
+    }
+    if (url.pathname === '/api/support/close-guest-session') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) });
     }
     if (url.pathname === '/api/support/messages' && method === 'POST') {
       sendAttempts += 1;
@@ -68,15 +115,16 @@ async function installSupportRoutes(page: Page, options: { failFirstSend?: boole
       const attachment = body.attachmentId
         ? { id: body.attachmentId, fileName: 'image.png', mimeType: 'image/png', fileSize: 4 }
         : null;
+      const target = isAccount ? accountMessages : guestMessages;
       const message: StoredMessage = {
-        id: `m-user-${messages.length}`,
+        id: `m-${isAccount ? 'account' : 'user'}-${target.length}`,
         senderType: 'user',
         body: body.body || '',
-        createdAt: '2026-01-01T10:01:00.000Z',
+        createdAt: '2026-01-01T10:03:00.000Z',
         idempotencyKey: body.idempotencyKey || null,
         attachment,
       };
-      messages.push(message);
+      target.push(message);
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, duplicate: false, message }) });
     }
     if (url.pathname === '/api/support/attachments' && method === 'POST') {
@@ -106,7 +154,13 @@ async function installSupportRoutes(page: Page, options: { failFirstSend?: boole
     return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'not-found' }) });
   });
 
-  return { messages, getSendAttempts: () => sendAttempts };
+  return {
+    guestMessages,
+    accountMessages,
+    getSendAttempts: () => sendAttempts,
+    getLinkCalls: () => linkCalls,
+    getAuthHeaders: () => guestAuthHeaders,
+  };
 }
 
 test('الزائر يفتح /support بلا حساب: ترحيب واحد ولا رد آلي وشريط كتابة LTR', async ({ page }) => {
@@ -152,6 +206,88 @@ test('الزائر يفتح /support بلا حساب: ترحيب واحد ولا
   await waitForWelcomeToPass(page);
   await expect(page.getByTestId('support-chat-page')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('support-chat-messages').getByText('أهلاً بك في أني')).toHaveCount(1);
+});
+
+test('اتجاه الفقاعات: رسالة المستخدم يميناً ورسالتا الدعم والنظام يساراً (قياس getBoundingClientRect)', async ({ page }) => {
+  await installSupportRoutes(page, { initialSupportMessage: true });
+  await page.goto('/support', { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+  await expect(page.getByTestId('support-chat-page')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('support-chat-messages').getByText('رد من فريق الدعم')).toHaveCount(1);
+  await expect(page.getByTestId('support-chat-messages').getByText('رسالة المستخدم للاختبار')).toHaveCount(1);
+
+  const metrics = await page.evaluate(() => {
+    const bodyEl = document.querySelector('[data-testid="support-chat-messages"]');
+    const userEl = document.querySelector('.aani-support-chat__row--user .aani-support-chat__bubble');
+    const supportEl = document.querySelector('.aani-support-chat__row--support .aani-support-chat__bubble');
+    const systemEl = document.querySelector('.aani-support-chat__row--system .aani-support-chat__bubble');
+    if (!bodyEl || !userEl || !supportEl || !systemEl) throw new Error('support bubbles are missing');
+    const rect = (el: Element) => {
+      const box = el.getBoundingClientRect();
+      return { left: box.left, right: box.right, center: box.left + box.width / 2, width: box.width };
+    };
+    return {
+      body: rect(bodyEl),
+      user: rect(userEl),
+      support: rect(supportEl),
+      system: rect(systemEl),
+      containerDirection: getComputedStyle(bodyEl.closest('.aani-support-chat')!).direction,
+    };
+  });
+
+  expect(metrics.containerDirection).toBe('rtl');
+  const middle = metrics.body.left + metrics.body.width / 2;
+  // رسالة المستخدم على اليمين.
+  expect(metrics.user.center).toBeGreaterThan(middle);
+  expect(metrics.user.right).toBeGreaterThan(metrics.body.right - 30);
+  // رسالة الدعم والترحيب/النظام على اليسار.
+  expect(metrics.support.center).toBeLessThan(middle);
+  expect(metrics.system.center).toBeLessThan(middle);
+  expect(Math.abs(metrics.support.left - metrics.body.left)).toBeLessThanOrEqual(30);
+  expect(Math.abs(metrics.system.left - metrics.body.left)).toBeLessThanOrEqual(30);
+  // لا تداخل أفقي بين اليسار واليمين.
+  expect(metrics.user.left).toBeGreaterThan(metrics.support.right - 1);
+});
+
+test('المستخدم المسجل يفتح شاشة الدعم بهوية حسابه (Authorization) لا كهوية زائر', async ({ page }) => {
+  const state = await installSupportRoutes(page, { accountMessages: ['رسالة الحساب أ'] });
+  await page.goto('/support?auth=user', { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+  const screen = page.getByTestId('support-chat-page');
+  await expect(screen).toBeVisible({ timeout: 15_000 });
+  await expect(screen).toHaveAttribute('data-actor', 'account');
+  const body = page.getByTestId('support-chat-messages');
+  await expect(body.getByText('رسالة الحساب أ')).toHaveCount(1);
+  expect(state.getAuthHeaders().some((value) => value.startsWith('Bearer '))).toBe(true);
+
+  await page.getByTestId('support-chat-input').fill('رسالة من الحساب');
+  await page.getByTestId('support-chat-send').click();
+  await expect(body.getByText('رسالة من الحساب')).toHaveCount(1);
+  expect(state.accountMessages.some((message) => message.body === 'رسالة من الحساب')).toBe(true);
+  expect(state.guestMessages.some((message) => message.body === 'رسالة من الحساب')).toBe(false);
+});
+
+test('جلسة الزائر لا تتسرب إلى حساب آخر عند تسجيل الدخول', async ({ page }) => {
+  const state = await installSupportRoutes(page, { accountMessages: ['رسالة الحساب ب'] });
+  // يبدأ العميل بلا جلسة (زائر) مع إبقاء زر تبديل الحساب متاحاً.
+  await page.goto('/support?auth=user&guest=1', { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+  const screen = page.getByTestId('support-chat-page');
+  await expect(screen).toBeVisible({ timeout: 15_000 });
+  await expect(screen).toHaveAttribute('data-actor', 'guest');
+
+  const body = page.getByTestId('support-chat-messages');
+  await page.getByTestId('support-chat-input').fill('سر جلسة الزائر');
+  await page.getByTestId('support-chat-send').click();
+  await expect(body.getByText('سر جلسة الزائر')).toHaveCount(1);
+
+  // تسجيل الدخول بحساب آخر: يربط الزائر بالحساب ويسأل الخادم جلسة الحساب.
+  await page.locator('#test-sign-in-b').click();
+  await expect(screen).toHaveAttribute('data-actor', 'account', { timeout: 15_000 });
+  await expect(body.getByText('رسالة الحساب ب')).toHaveCount(1);
+  await expect(body.getByText('سر جلسة الزائر')).toHaveCount(0);
+  expect(state.getLinkCalls()).toBe(1);
+  expect(state.getAuthHeaders().some((value) => value.startsWith('Bearer '))).toBe(true);
 });
 
 test('فشل الإرسال يحفظ النص ويعرض إعادة المحاولة ثم ينجح', async ({ page }) => {
@@ -205,7 +341,7 @@ test('رفع صورة: معاينة قبل الإرسال، إزالتها، ث�
   await page.getByTestId('support-chat-send').click();
 
   await expect(page.locator('.aani-support-chat__attachment-image').first()).toBeVisible({ timeout: 15_000 });
-  expect(state.messages.some((message) => message.attachment?.id === 'att-1')).toBe(true);
+  expect(state.guestMessages.some((message) => message.attachment?.id === 'att-1')).toBe(true);
 
   // عارض الصور يفتح عند النقر على الصورة المرسلة.
   const image = page.locator('.aani-support-chat__attachment-image').first();

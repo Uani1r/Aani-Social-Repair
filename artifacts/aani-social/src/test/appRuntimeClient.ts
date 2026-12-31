@@ -52,6 +52,8 @@ export type AppRuntimeConfig = {
   restoreSessionFromStorageOnly?: boolean;
   /** يجعل استعلام profiles يمرّ بطلب شبكة حقيقي (probe) ليفشل فعلياً بلا اتصال. */
   offlineNetworkProbe?: boolean;
+  /** يبدأ العميل بلا جلسة (زائر) مع إبقاء أدوات تبديل الحساب متاحة للاختبار. */
+  signedOutInitially?: boolean;
   /** يستخدم عميل @supabase/supabase-js الحقيقي في auth.getSession (التشغيل البارد). */
   realSupabaseAuth?: boolean;
 };
@@ -1494,7 +1496,7 @@ function makeStorageBucket(): AnyRecord {
 
 export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient {
   let currentAccount: Account = ACCOUNTS[config.account];
-  let signedOut = false;
+  let signedOut = config.signedOutInitially === true;
   const listeners = new Set<AuthListener>();
   // In-memory likes for interaction hydration in browser tests (no network).
   let likesRows: { post_id: string; user_id: string }[] = [];

@@ -279,6 +279,19 @@ begin
   if public.aani_admin_has_permission('admin.support_chats.manage') is not true then
     raise exception 'ASSERT: explicit grant must enable support permission';
   end if;
+  if not ('admin.support_chats.manage' = any (public._aani_admin_opt_in_permissions())) then
+    raise exception 'ASSERT: support permission must be in the opt-in list';
+  end if;
+  -- منح admin.support_chats.manage لا يمنح صلاحيات لوحة أخرى لحساب بلا capability.
+  perform set_config('test.capability', 'none', true);
+  if public.aani_admin_has_permission('admin.support_chats.manage') is not true then
+    raise exception 'ASSERT: granted support permission must remain true without admin capability';
+  end if;
+  if public.aani_admin_has_permission('admin.users.manage') is not false
+     or public.aani_admin_has_permission('admin.reports.review') is not false then
+    raise exception 'ASSERT: support permission grant must not grant other admin permissions';
+  end if;
+  perform set_config('test.capability', 'admin', true);
   v_page := public.aani_admin_support_threads(null, 10, 0);
   if (v_page->>'total')::int < 1 then
     raise exception 'ASSERT: admin thread list must see active threads';
@@ -345,6 +358,128 @@ begin
   end if;
   if not exists (select 1 from public.support_attachment_deletion_outbox where storage_path = v_path and processed_at is null) then
     raise exception 'ASSERT: deleted attachment path must be queued in deletion outbox';
+  end if;
+end $$;
+
+-- 7) رد الدعم يعيد فتح المحادثة المغلقة فعلياً (status=open وclosed_at=NULL)
+--    بلا محادثة نشطة مكررة، والرد الإداري idempotent ومقفل على صف المحادثة.
+do $$
+declare
+  v_identity uuid;
+  v_thread uuid;
+  v_thread_again uuid;
+  v_reply jsonb;
+  v_def text;
+  v_count integer;
+begin
+  perform set_config('test.capability', 'admin', true);
+  perform set_config('test.granted', 'admin.support_chats.manage', true);
+  insert into public.support_guest_identities (token_hash, platform)
+  values (repeat('5', 64), 'web') returning id into v_identity;
+
+  v_thread := (public.aani_support_ensure_thread(null, v_identity, 'web')->>'id')::uuid;
+  perform public.aani_support_post_user_message(v_thread, 'رسالة قبل الإغلاق', 'before-close', null);
+  perform public.aani_admin_support_set_status(v_thread, 'closed');
+  if (select status from public.support_threads where id = v_thread) is distinct from 'closed' then
+    raise exception 'ASSERT: thread must be closed by admin';
+  end if;
+  if (select closed_at from public.support_threads where id = v_thread) is null then
+    raise exception 'ASSERT: closed_at must be set when closing';
+  end if;
+
+  -- قفل صف المحادثة (FOR UPDATE) قبل فحص مفتاح idempotency في دالة الرد الإداري.
+  v_def := lower(pg_get_functiondef('public.aani_admin_support_reply(uuid,text,text)'::regprocedure));
+  if position('for update' in v_def) = 0 then
+    raise exception 'ASSERT: admin reply must lock the thread row before checking idempotency';
+  end if;
+  if position('for update' in v_def) > position('idempotency_key = v_key' in v_def) then
+    raise exception 'ASSERT: thread lock must precede the idempotency key check';
+  end if;
+
+  v_reply := public.aani_admin_support_reply(v_thread, 'رد يعيد فتح المحادثة', 'reopen-key');
+  if (v_reply->>'duplicate')::boolean is not false then
+    raise exception 'ASSERT: first admin reply must insert a message';
+  end if;
+  if (select status from public.support_threads where id = v_thread) is distinct from 'open' then
+    raise exception 'ASSERT: support reply must set status back to open';
+  end if;
+  if (select closed_at from public.support_threads where id = v_thread) is not null then
+    raise exception 'ASSERT: support reply must clear closed_at';
+  end if;
+
+  -- تكرار الطلب بالمفتاح نفسه لا ينشئ رسالة ثانية.
+  v_reply := public.aani_admin_support_reply(v_thread, 'رد يعيد فتح المحادثة', 'reopen-key');
+  if (v_reply->>'duplicate')::boolean is not true then
+    raise exception 'ASSERT: repeated admin reply with same key must be duplicate';
+  end if;
+  select count(*) into v_count from public.support_messages
+  where thread_id = v_thread and idempotency_key = 'reopen-key';
+  if v_count <> 1 then
+    raise exception 'ASSERT: duplicate admin reply must not insert a second message (count=%)', v_count;
+  end if;
+
+  -- صاحب المحادثة يستطيع الكتابة مجدداً ولا تُنشأ محادثة نشطة مكررة.
+  perform public.aani_support_post_user_message(v_thread, 'رسالة بعد إعادة الفتح', 'after-reopen', null);
+  v_thread_again := (public.aani_support_ensure_thread(null, v_identity, 'web')->>'id')::uuid;
+  if v_thread_again <> v_thread then
+    raise exception 'ASSERT: reopening must reuse the same active thread';
+  end if;
+  select count(*) into v_count from public.support_threads
+  where guest_identity_id = v_identity
+    and closed_at is null and merged_into is null and status <> 'closed';
+  if v_count <> 1 then
+    raise exception 'ASSERT: exactly one active thread per identity required (found %)', v_count;
+  end if;
+end $$;
+
+-- 8) حجز Outbox حذف مرفقات Support ذرّي: عامل ثانٍ لا يحجز صفاً محجوزاً داخل
+--    الإيجار، والصف يعود متاحاً بعد انتهاء الإيجار، والمعالج لا يُحجز ثانية.
+do $$
+declare
+  v_first jsonb;
+  v_second jsonb;
+  v_later jsonb;
+  v_id uuid;
+  v_other uuid;
+begin
+  update public.support_attachment_deletion_outbox set processed_at = now() where processed_at is null;
+  insert into public.support_attachment_deletion_outbox (storage_path)
+  values ('claim/a.pdf'), ('claim/b.pdf');
+
+  v_first := public.aani_support_claim_deletion_outbox(1, 30);
+  if jsonb_array_length(v_first) <> 1 then
+    raise exception 'ASSERT: first claim must lease exactly one row';
+  end if;
+  v_id := (v_first->0->>'id')::uuid;
+  if (select claim_token is not null and claimed_at is not null from public.support_attachment_deletion_outbox where id = v_id) is not true then
+    raise exception 'ASSERT: leased row must store claim token and timestamp';
+  end if;
+
+  v_second := public.aani_support_claim_deletion_outbox(5, 30);
+  if jsonb_array_length(v_second) <> 1 then
+    raise exception 'ASSERT: second worker must claim only the unleased row';
+  end if;
+  v_other := (v_second->0->>'id')::uuid;
+  if v_other = v_id then
+    raise exception 'ASSERT: two concurrent workers must not claim the same row';
+  end if;
+
+  -- بعد انتهاء الإيجار يعود الصف قابلاً للحجز.
+  update public.support_attachment_deletion_outbox
+  set claimed_at = now() - interval '60 minutes'
+  where id = v_id;
+  v_later := public.aani_support_claim_deletion_outbox(1, 30);
+  if jsonb_array_length(v_later) <> 1 or (v_later->0->>'id')::uuid <> v_id then
+    raise exception 'ASSERT: expired lease must be reclaimable';
+  end if;
+
+  -- الصف المعالج لا يُحجز مرة أخرى.
+  update public.support_attachment_deletion_outbox
+  set processed_at = now(), claim_token = null, claimed_at = null
+  where id = v_id;
+  v_first := public.aani_support_claim_deletion_outbox(5, 30);
+  if jsonb_array_length(v_first) <> 0 then
+    raise exception 'ASSERT: processed rows must never be claimed again';
   end if;
 end $$;
 

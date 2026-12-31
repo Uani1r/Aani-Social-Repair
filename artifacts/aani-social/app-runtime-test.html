@@ -21,6 +21,8 @@
         }
         window.__aaniTestAuth = {
           account: account,
+          // يبدأ زائراً بلا جلسة مع بقاء زر تبديل الحساب متاحاً (اختبار الدعم).
+          signedOutInitially: params.get('guest') === '1',
           profileFails: params.get('profile') === 'fail',
           // حساب جديد لم يكمل التسجيل: مسار onboarding (بوابة الإكمال).
           onboardingIncomplete: params.get('onboarding') === 'incomplete',

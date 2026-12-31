@@ -152,7 +152,9 @@ create table if not exists public.support_attachment_deletion_outbox (
   created_at timestamptz not null default now(),
   attempts integer not null default 0,
   processed_at timestamptz,
-  last_error text
+  last_error text,
+  claim_token uuid,
+  claimed_at timestamptz
 );
 
 -- كل مرفق محذوف (حذف محادثة أو تنظيف منتهية) يُسجَّل مساره لحذف الملف الفعلي.
@@ -167,7 +169,9 @@ begin
   values (old.storage_path)
   on conflict (storage_path) do update
     set processed_at = null,
-        last_error = null;
+        last_error = null,
+        claim_token = null,
+        claimed_at = null;
   return old;
 end;
 $$;
@@ -325,6 +329,10 @@ begin
         when new.sender_type = 'user' then 'pending'
         when new.sender_type = 'support' then 'open'
         else status
+      end,
+      closed_at = case
+        when new.sender_type = 'support' then null
+        else closed_at
       end
   where id = v_thread.id
   returning * into v_thread;
@@ -909,6 +917,7 @@ as $$
 declare
   v_body text := btrim(coalesce(p_body, ''));
   v_key text := nullif(btrim(coalesce(p_idempotency_key, '')), '');
+  v_thread public.support_threads%rowtype;
   v_message public.support_messages%rowtype;
 begin
   perform public._aani_admin_require('admin.support_chats.manage');
@@ -918,10 +927,12 @@ begin
   if length(v_body) < 1 or length(v_body) > 5000 then
     raise exception 'SUPPORT_MESSAGE_INVALID' using errcode = '22023';
   end if;
-  if not exists (
-    select 1 from public.support_threads
-    where id = p_thread_id and expires_at > now() and merged_into is null
-  ) then
+  -- قفل صف المحادثة يمنع طلبي رد متزامنين بالمفتاح نفسه من إنشاء رسالتين.
+  select * into v_thread
+  from public.support_threads
+  where id = p_thread_id and expires_at > now() and merged_into is null
+  for update;
+  if not found then
     raise exception 'SUPPORT_THREAD_NOT_FOUND' using errcode = 'P0002';
   end if;
 
@@ -1082,8 +1093,65 @@ revoke all on function public.aani_support_cleanup_expired(integer)
 grant execute on function public.aani_support_cleanup_expired(integer)
   to service_role;
 
+-- حجز ذرّي لدفعة من طابور حذف مرفقات Support: FOR UPDATE SKIP LOCKED مع إيجار
+-- (claim_token + claimed_at) يمنع عاملين من معالجة الصف نفسه، ويسترجع الصفوف
+-- التي انتهى إيجارها بعد تعطل عامل. الدفعات محدودة وقابلة لإعادة التشغيل.
+create or replace function public.aani_support_claim_deletion_outbox(
+  p_batch integer default 50,
+  p_lease_minutes integer default 30
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_batch integer := greatest(1, least(coalesce(p_batch, 50), 200));
+  v_lease integer := greatest(1, least(coalesce(p_lease_minutes, 30), 1440));
+  v_rows jsonb := '[]'::jsonb;
+begin
+  with candidates as (
+    select o.id
+    from public.support_attachment_deletion_outbox o
+    where o.processed_at is null
+      and (
+        o.claim_token is null
+        or o.claimed_at is null
+        or o.claimed_at < now() - make_interval(mins => v_lease)
+      )
+    order by o.created_at asc
+    limit v_batch
+    for update skip locked
+  ), claimed as (
+    update public.support_attachment_deletion_outbox o
+    set claim_token = gen_random_uuid(),
+        claimed_at = now()
+    from candidates c
+    where o.id = c.id
+    returning o.id, o.storage_path, o.attempts, o.claim_token
+  )
+  select coalesce(jsonb_agg(
+    jsonb_build_object(
+      'id', claimed.id,
+      'storagePath', claimed.storage_path,
+      'attempts', claimed.attempts,
+      'claimToken', claimed.claim_token
+    ) order by claimed.id
+  ), '[]'::jsonb)
+  into v_rows
+  from claimed;
+
+  return v_rows;
+end;
+$$;
+revoke all on function public.aani_support_claim_deletion_outbox(integer, integer)
+  from public, anon, authenticated;
+grant execute on function public.aani_support_claim_deletion_outbox(integer, integer)
+  to service_role;
+
 -- جدولة pg_cron إن توفرت (تنظيف الصفوف المنتهية؛ حذف الملفات عبر طابور
--- outbox ونقطة الخادم /api/support/purge-expired). غياب pg_cron لا يفشل الترحيل.
+-- outbox ودورة الصيانة الدورية للخادم أو نقطة الخادم /api/support/purge-expired).
+-- غياب pg_cron لا يفشل الترحيل.
 do $cron$
 begin
   if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
