@@ -9,9 +9,11 @@
 import {
   classifyFcmResult,
   createPushOutboxHandler,
+  DISPATCH_AUTH_INVALID,
   type ActorProfile,
   type DeliveryRow,
   type DeviceTokenRow,
+  type DispatchAuthorization,
   type OutboxTask,
   type PushOutboxDeps,
   type SendOutcome,
@@ -303,6 +305,24 @@ function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']
       return actor;
     },
     send,
+    // بوابة التفويض الخادمية: تُستدعى لكل صف تسليم قبل الإرسال. أي خطأ شبكة أو
+    // رد غير مفهوم يُرمى فيُعامل كرفض (لا سماح). لا تُسجَّل أي بيانات حساب هنا.
+    async authorizeDispatch(request): Promise<DispatchAuthorization> {
+      const result = await restRequest(config, '/rpc/aani_authorize_push_dispatch', {
+        method: 'POST',
+        body: {
+          p_outbox_id: request.outboxId,
+          p_delivery_id: request.deliveryId,
+          p_worker: request.worker,
+        },
+      });
+      if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        // ردّ غير مفهوم: رفض، لا سماح.
+        return { allowed: false, reason: DISPATCH_AUTH_INVALID };
+      }
+      const row = result as Record<string, unknown>;
+      return { allowed: row.allowed === true, reason: asText(row.reason) };
+    },
     // صورة الفاعل تُرسل فقط إذا كان رابطها https على نطاق تخزين موثوق.
     avatarHosts: trustedAvatarHosts(),
     // حفظ تجزئة رمز إثبات التسليم لهذا (رسالة، جهاز): التجزئة وحدها تُحفظ،

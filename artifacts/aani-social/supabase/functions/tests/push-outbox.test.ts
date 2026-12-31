@@ -23,6 +23,8 @@ import {
   type DeliveryCompletion,
   type DeliveryRow,
   type DeviceTokenRow,
+  type DispatchAuthorization,
+  type DispatchAuthorizationRequest,
   type LogEntry,
   type OutboxCompletion,
   type OutboxTask,
@@ -50,6 +52,9 @@ type FakeTask = {
   attempts: number;
   status: "pending" | "claimed" | "sent" | "failed";
   availableAt: number;
+  /** قفل العامل كما في aani_claim_notification_outbox: locked_by/locked_at. */
+  lockedBy: string | null;
+  lockedAt: number | null;
 };
 
 type FakeDelivery = DeliveryRow & {
@@ -57,6 +62,7 @@ type FakeDelivery = DeliveryRow & {
   lastError: string | null;
   providerMessageId: string | null;
   sentAt: number | null;
+  dispatchAuthorizedAt: number | null;
 };
 
 type FakeDevice = DeviceTokenRow & { revoked: boolean };
@@ -70,6 +76,22 @@ type FakeState = {
   deliveryCompletions: DeliveryCompletion[];
   outboxCompletions: OutboxCompletion[];
   logs: LogEntry[];
+  /** الحسابات المخفية إدارياً كما تقرأها البوابة من الجداول. */
+  hiddenUsers: Set<string>;
+  /** حالة جلسات المكالمات: غياب المعرّف = جلسة نشطة. */
+  endedCalls: Set<string>;
+  /** نداءات بوابة التفويض كما وصلت إلى الخادم. */
+  authorizeCalls: DispatchAuthorizationRequest[];
+  /** نداءات تجهيز التسليمات. */
+  ensureCalls: string[];
+};
+
+type FakeHooks = {
+  afterClaim?: () => void | Promise<void>;
+  beforeEnsure?: () => void | Promise<void>;
+  afterEnsure?: () => void | Promise<void>;
+  afterListPending?: () => void | Promise<void>;
+  beforeAuthorize?: (request: DispatchAuthorizationRequest) => void | Promise<void>;
 };
 
 type FakeHarness = {
@@ -77,7 +99,21 @@ type FakeHarness = {
   deps: PushOutboxDeps;
   enqueue: (id: string, eventType: string, payload?: Record<string, unknown>) => void;
   advanceSeconds: (seconds: number) => void;
+  /** يحجب حساباً إدارياً: لا تفويض لأي مكالمة يكون طرفاً فيها. */
+  hideUser: (userId: string) => void;
+  /** يُنهي جلسة مكالمة كما تفعل معاملة الإخفاء. */
+  endCall: (callId: string) => void;
+  /**
+   * إلغاء الخادم لمهام المكالمات التي يخصّ حساباً مخفياً: حالة failed، بلا
+   * مالك للقفل، وتسليماته pending تصبح failed (كما في aani_admin_hide_account).
+   */
+  cancelCallTasksFor: (userId: string) => void;
+  /** صف تسليم واحد أو تسليمات مهمة بأكملها كأن الخادم ألغاها. */
+  cancelDelivery: (deliveryId: string) => void;
 };
+
+/** نافذة قفل العامل الفعلية (aani_claim_notification_outbox: دقيقتان). */
+const LOCK_TTL_MS = 2 * 60 * 1000;
 
 function createFake(options: {
   devices: Array<{
@@ -88,7 +124,13 @@ function createFake(options: {
     metadata?: Record<string, unknown>;
   }>;
   send: (device: DeviceTokenRow) => SendOutcome;
+  /** يجاوز سلوك البوابة الافتراضي (محاكاة خطأ شبكة أو رد غير مفهوم). */
+  authorize?: (
+    request: DispatchAuthorizationRequest,
+  ) => DispatchAuthorization | Promise<DispatchAuthorization>;
+  hooks?: FakeHooks;
 }): FakeHarness {
+  const hooks = options.hooks || {};
   const state: FakeState = {
     now: 1_700_000_000_000,
     tasks: [],
@@ -106,10 +148,36 @@ function createFake(options: {
     deliveryCompletions: [],
     outboxCompletions: [],
     logs: [],
+    hiddenUsers: new Set<string>(),
+    endedCalls: new Set<string>(),
+    authorizeCalls: [],
+    ensureCalls: [],
   };
 
   const pendingOf = (outboxId: string): FakeDelivery[] =>
     state.deliveries.filter(item => item.outbox_id === outboxId);
+
+  const taskOf = (outboxId: string): FakeTask | undefined =>
+    state.tasks.find(item => item.id === outboxId);
+
+  /** هل قفل العامل صالح الآن (كما تفحصه الدوال في القاعدة)؟ */
+  const lockIsValid = (task: FakeTask): boolean =>
+    task.status === "claimed"
+    && Boolean(task.lockedBy)
+    && task.lockedAt !== null
+    && state.now - task.lockedAt < LOCK_TTL_MS;
+
+  const cancelTask = (task: FakeTask): void => {
+    task.status = "failed";
+    task.lockedBy = null;
+    task.lockedAt = null;
+    for (const delivery of state.deliveries) {
+      if (delivery.outbox_id !== task.id || delivery.status !== "pending") continue;
+      delivery.status = "failed";
+      delivery.lastError = "hidden_account";
+      delivery.dispatchAuthorizedAt = null;
+    }
+  };
 
   const deps: PushOutboxDeps = {
     async claim(worker, limit): Promise<OutboxTask[]> {
@@ -119,7 +187,10 @@ function createFake(options: {
       for (const task of claimable) {
         task.status = "claimed";
         task.attempts += 1;
+        task.lockedBy = worker;
+        task.lockedAt = state.now;
       }
+      await hooks.afterClaim?.();
       return claimable.map(task => ({
         id: task.id,
         recipient_user_id: task.recipient_user_id,
@@ -129,27 +200,35 @@ function createFake(options: {
       }));
     },
     async ensureDeliveries(outboxId): Promise<DeliveryRow[]> {
-      for (const device of state.devices) {
-        if (device.revoked) continue;
-        const existing = state.deliveries.find(
-          item => item.outbox_id === outboxId && item.device_token_id === device.id,
-        );
-        if (existing) continue;
-        state.deliveries.push({
-          id: `delivery-${outboxId}-${device.id}`,
-          outbox_id: outboxId,
-          device_token_id: device.id,
-          status: "pending",
-          attempts: 0,
-          lastError: null,
-          providerMessageId: null,
-          sentAt: null,
-        });
+      await hooks.beforeEnsure?.();
+      state.ensureCalls.push(outboxId);
+      const task = taskOf(outboxId);
+      // لا إنشاء إلا لمهمة ما زالت processing بقفل عامل صالح (كما في القاعدة).
+      if (task && lockIsValid(task)) {
+        for (const device of state.devices) {
+          if (device.revoked) continue;
+          const existing = state.deliveries.find(
+            item => item.outbox_id === outboxId && item.device_token_id === device.id,
+          );
+          if (existing) continue;
+          state.deliveries.push({
+            id: `delivery-${outboxId}-${device.id}`,
+            outbox_id: outboxId,
+            device_token_id: device.id,
+            status: "pending",
+            attempts: 0,
+            lastError: null,
+            providerMessageId: null,
+            sentAt: null,
+            dispatchAuthorizedAt: null,
+          });
+        }
       }
+      await hooks.afterEnsure?.();
       return pendingOf(outboxId);
     },
     async listPendingDeliveries(outboxId): Promise<DeliveryRow[]> {
-      return pendingOf(outboxId)
+      const pending = pendingOf(outboxId)
         .filter(item => item.status === "pending")
         .map(item => ({
           id: item.id,
@@ -157,6 +236,8 @@ function createFake(options: {
           device_token_id: item.device_token_id,
           status: item.status,
         }));
+      await hooks.afterListPending?.();
+      return pending;
     },
     async loadDevices(deviceIds): Promise<DeviceTokenRow[]> {
       return state.devices
@@ -169,6 +250,46 @@ function createFake(options: {
           metadata: device.metadata,
         }));
     },
+    async authorizeDispatch(request): Promise<DispatchAuthorization> {
+      state.authorizeCalls.push(request);
+      await hooks.beforeAuthorize?.(request);
+      const task = taskOf(request.outboxId);
+      if (!task) return { allowed: false, reason: "task_not_found" };
+      if (task.status !== "claimed") {
+        return { allowed: false, reason: "task_not_processing" };
+      }
+      if (task.lockedBy !== request.worker) return { allowed: false, reason: "worker_mismatch" };
+      if (!lockIsValid(task)) return { allowed: false, reason: "lock_expired" };
+      const delivery = state.deliveries.find(item => item.id === request.deliveryId);
+      if (!delivery) return { allowed: false, reason: "delivery_not_found" };
+      if (delivery.outbox_id !== task.id) return { allowed: false, reason: "delivery_not_for_task" };
+      if (delivery.status !== "pending") return { allowed: false, reason: "delivery_not_pending" };
+      const device = state.devices.find(item => item.id === delivery.device_token_id);
+      if (!device) return { allowed: false, reason: "device_missing" };
+      if (device.revoked) return { allowed: false, reason: "device_revoked" };
+      if (task.event_type === "call") {
+        const senderId = String(task.payload.sender_id || "");
+        const recipientId = String(task.payload.recipient_id || "");
+        if (state.hiddenUsers.has(senderId) || state.hiddenUsers.has(recipientId)) {
+          return { allowed: false, reason: "party_hidden" };
+        }
+        const callId = String(task.payload.call_id || "");
+        if (!callId) return { allowed: false, reason: "call_missing" };
+        if (state.endedCalls.has(callId)) return { allowed: false, reason: "call_not_active" };
+      }
+      if (options.authorize) {
+        const result = await options.authorize(request);
+        if (!result || result.allowed !== true) {
+          return { allowed: false, reason: result?.reason || "dispatch_authorization_failed" };
+        }
+      }
+      if (delivery.dispatchAuthorizedAt !== null
+        && state.now - delivery.dispatchAuthorizedAt < LOCK_TTL_MS) {
+        return { allowed: false, reason: "already_dispatched" };
+      }
+      delivery.dispatchAuthorizedAt = state.now;
+      return { allowed: true, reason: "" };
+    },
     async send(device, message): Promise<SendOutcome> {
       state.sendCalls.push({ deviceId: device.id, message });
       return options.send(device);
@@ -177,11 +298,17 @@ function createFake(options: {
       state.deliveryCompletions.push(completion);
       const delivery = state.deliveries.find(item => item.id === completion.id);
       if (!delivery) return;
+      // كما في القاعدة: لا إنهاء لصف لم يعد pending ولا لمهمة أُلغيت.
+      const task = taskOf(delivery.outbox_id);
+      if (delivery.status !== "pending") return;
+      if (!task || !lockIsValid(task)) return;
       delivery.status = completion.status;
       delivery.attempts += 1;
       delivery.lastError = completion.status === "sent" ? null : completion.error || null;
       delivery.providerMessageId = completion.providerMessageId || delivery.providerMessageId;
       delivery.sentAt = completion.status === "sent" ? state.now : null;
+      // العودة إلى pending تُصفّر علامة التفويض كما في القاعدة.
+      if (completion.status === "pending") delivery.dispatchAuthorizedAt = null;
       if (completion.revokeToken) {
         const device = state.devices.find(item => item.id === delivery.device_token_id);
         if (device) device.revoked = true;
@@ -191,16 +318,25 @@ function createFake(options: {
       state.outboxCompletions.push(completion);
       const task = state.tasks.find(item => item.id === completion.id);
       if (!task) return;
+      // كما في القاعدة: لا إنهاء لمهمة لم تعد processing أو فقدت قفل عاملها.
+      if (!lockIsValid(task)) return;
+      if (task.lockedBy !== completion.worker) return;
       if (completion.status === "sent") {
         task.status = "sent";
+        task.lockedBy = null;
+        task.lockedAt = null;
         return;
       }
       if ((completion.retryDelaySeconds || 0) > 0) {
         task.status = "pending";
+        task.lockedBy = null;
+        task.lockedAt = null;
         task.availableAt = state.now + (completion.retryDelaySeconds || 0) * 1000;
         return;
       }
       task.status = "failed";
+      task.lockedBy = null;
+      task.lockedAt = null;
     },
     log(entry): void {
       state.logs.push(entry);
@@ -219,10 +355,33 @@ function createFake(options: {
         attempts: 0,
         status: "pending",
         availableAt: state.now,
+        lockedBy: null,
+        lockedAt: null,
       });
     },
     advanceSeconds(seconds) {
       state.now += seconds * 1000;
+    },
+    hideUser(userId) {
+      state.hiddenUsers.add(userId);
+    },
+    endCall(callId) {
+      state.endedCalls.add(callId);
+    },
+    cancelCallTasksFor(userId) {
+      for (const task of state.tasks) {
+        if (task.event_type !== "call") continue;
+        const senderId = String(task.payload.sender_id || "");
+        const recipientId = String(task.payload.recipient_id || "");
+        if (senderId === userId || recipientId === userId) cancelTask(task);
+      }
+    },
+    cancelDelivery(deliveryId) {
+      const delivery = state.deliveries.find(item => item.id === deliveryId);
+      if (!delivery) return;
+      delivery.status = "failed";
+      delivery.lastError = "hidden_account";
+      delivery.dispatchAuthorizedAt = null;
     },
   };
 }
@@ -1347,6 +1506,400 @@ Deno.test("حد FCM يطبق على admin_broadcast فقط: الإعجاب بر�
     "أعجب بمنشورك",
     "نص الإعجاب لم يتغير",
   );
+});
+
+// ============================================================================
+// 3) بوابة التفويض الخادمية وسباق الإخفاء مع Push المكالمات
+// ============================================================================
+
+const CALL_PAYLOAD = {
+  type: "call",
+  call_id: "call-race-1",
+  sender_id: "user-caller",
+  recipient_id: RECIPIENT,
+  mode: "audio",
+};
+const CALL_TOKEN = "fcm-token-web-call";
+
+function callFake(
+  options: {
+    authorize?: (
+      request: DispatchAuthorizationRequest,
+    ) => DispatchAuthorization | Promise<DispatchAuthorization>;
+    hooks?: FakeHooks;
+    token?: string;
+  } = {},
+): FakeHarness {
+  return createFake({
+    devices: [{ id: "device-web", token: options.token || CALL_TOKEN }],
+    send: delivered,
+    authorize: options.authorize,
+    hooks: options.hooks,
+  });
+}
+
+Deno.test("إخفاء الحساب بعد الحجز وقبل ensure: لا تسليمات ولا إرسال", async () => {
+  let fake: FakeHarness;
+  fake = callFake({
+    hooks: {
+      beforeEnsure: () => {
+        fake.hideUser("user-caller");
+        fake.endCall("call-race-1");
+        fake.cancelCallTasksFor("user-caller");
+      },
+    },
+  });
+  fake.enqueue("outbox-call-1", "call", CALL_PAYLOAD);
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.ensureCalls.length, 1, "ensure ran once");
+  assertEqual(fake.state.deliveries.length, 0, "no delivery row is created for a cancelled task");
+  assertEqual(fake.state.sendCalls.length, 0, "no FCM send happened");
+  assertEqual(fake.state.tasks[0].status, "failed", "the cancellation stands; the worker cannot revive it");
+  assert(
+    fake.state.deliveryCompletions.length === 0,
+    "no delivery completion is attempted for a cancelled task",
+  );
+});
+
+Deno.test("ensure قبل الإخفاء ثم إخفاء قبل قراءة pending: لا إرسال", async () => {
+  let fake: FakeHarness;
+  fake = callFake({
+    hooks: {
+      afterEnsure: () => {
+        fake.hideUser("user-caller");
+        fake.cancelCallTasksFor("user-caller");
+      },
+    },
+  });
+  fake.enqueue("outbox-call-2", "call", CALL_PAYLOAD);
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.deliveries.length, 1, "the delivery existed before the hide");
+  assertEqual(fake.state.deliveries[0].status, "failed", "the hide cancels the pending delivery");
+  assertEqual(fake.state.sendCalls.length, 0, "the old pending list must not reach FCM");
+  assertEqual(fake.state.authorizeCalls.length, 0, "nothing was left pending to authorize");
+});
+
+Deno.test("قائمة pending قديمة ثم إخفاء ثم بوابة التفويض: ترفض البوابة ولا إرسال", async () => {
+  let fake: FakeHarness;
+  fake = callFake({
+    hooks: {
+      afterListPending: () => {
+        fake.hideUser("user-caller");
+        fake.endCall("call-race-1");
+        fake.cancelCallTasksFor("user-caller");
+      },
+    },
+  });
+  fake.enqueue("outbox-call-3", "call", CALL_PAYLOAD);
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.authorizeCalls.length, 1, "the gateway is called for the stale pending row");
+  assertEqual(fake.state.sendCalls.length, 0, "a denied row is never sent");
+  assertEqual(summary.sent, 0, "the batch reports no send");
+  assertEqual(summary.completed, 0, "a denied task is not completed by the old worker");
+  assertEqual(fake.state.outboxCompletions.length, 0, "no completion that could revive the cancelled task");
+  assertEqual(fake.state.tasks[0].status, "failed", "the database state decided by the hide stands");
+  const denial = fake.state.logs.find(entry => entry.event === "dispatch_denied");
+  assert(denial !== undefined, "the denial is logged with a safe reason");
+  assertEqual(denial?.reason, "task_not_processing", "the reason is a short code, not account data");
+});
+
+Deno.test("فشل بوابة التفويض بخطأ شبكة أو رد غير صالح = رفض لا سماح", async () => {
+  const throwing = callFake({
+    authorize: () => {
+      throw new Error("network down");
+    },
+  });
+  throwing.enqueue("outbox-call-4", "call", CALL_PAYLOAD);
+  await runPushOutboxBatch(throwing.deps, "worker-1", 10);
+  assertEqual(throwing.state.sendCalls.length, 0, "a throwing gateway never allows a send");
+  assertEqual(throwing.state.tasks[0].status, "claimed", "the task stays for a safe retry");
+  assertEqual(throwing.state.outboxCompletions.length, 0, "no completion without authorization");
+
+  const malformed = callFake({
+    authorize: () => ({ allowed: false, reason: "dispatch_invalid_response" }),
+  });
+  malformed.enqueue("outbox-call-5", "call", CALL_PAYLOAD);
+  await runPushOutboxBatch(malformed.deps, "worker-1", 10);
+  assertEqual(malformed.state.sendCalls.length, 0, "an invalid gateway response is a denial");
+  const denial = malformed.state.logs.find(entry => entry.event === "dispatch_denied");
+  assertEqual(denial?.reason, "dispatch_invalid_response", "the safe reason is logged");
+});
+
+Deno.test("إخفاء المتصل يمنع إرسال مكالمة جديدة", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-call-caller-hidden", "call", CALL_PAYLOAD);
+  fake.hideUser("user-caller");
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.sendCalls.length, 0, "no push for a hidden caller");
+  const denial = fake.state.logs.find(entry => entry.event === "dispatch_denied");
+  assertEqual(denial?.reason, "party_hidden", "the gateway names the hidden party rule");
+});
+
+Deno.test("إخفاء المستلم يمنع إرسال مكالمة جديدة", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-call-recipient-hidden", "call", CALL_PAYLOAD);
+  fake.hideUser(RECIPIENT);
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.sendCalls.length, 0, "no push for a hidden recipient");
+  assertEqual(fake.state.deliveries[0].status, "pending", "the delivery is untouched");
+});
+
+Deno.test("جلسة مكالمة انتهت قبل التفويض لا ترسل Push", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-call-ended", "call", CALL_PAYLOAD);
+  fake.endCall("call-race-1");
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.sendCalls.length, 0, "an ended session is never pushed");
+  const denial = fake.state.logs.find(entry => entry.event === "dispatch_denied");
+  assertEqual(denial?.reason, "call_not_active", "the gateway reports the inactive session");
+});
+
+Deno.test("مكالمة صالحة بين حسابين غير مخفيين تستمر في الإرسال", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-call-valid", "call", CALL_PAYLOAD);
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(summary.sent, 1, "a valid call is sent once");
+  assertEqual(fake.state.sendCalls.length, 1, "exactly one FCM send");
+  assertEqual(fake.state.authorizeCalls.length, 1, "the gateway authorized the row");
+  assertEqual(fake.state.deliveries[0].status, "sent", "the delivery is sent");
+  assertEqual(fake.state.tasks[0].status, "sent", "the task is completed");
+  const data = fake.state.sendCalls[0].message.data as Record<string, string>;
+  assertEqual(data.call_id, "call-race-1", "the payload is unchanged");
+});
+
+Deno.test("إشعار عادي غير متعلق بالمكالمات يظل يعمل عبر البوابة", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-notif-1", "notification", {
+    type: "follow",
+    notification_id: "notification-1",
+    actor_id: "user-a",
+  });
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(summary.sent, 1, "a normal notification is sent");
+  assertEqual(fake.state.authorizeCalls.length, 1, "normal notifications also pass the gateway");
+  assertEqual(fake.state.sendCalls.length, 1, "one send");
+  assertEqual(
+    (fake.state.sendCalls[0].message.data as Record<string, string>).body,
+    "بدأ بمتابعتك",
+    "the action text is unchanged",
+  );
+});
+
+Deno.test("إشعار إدارة عام يظل يعمل عبر البوابة", async () => {
+  const fake = callFake();
+  fake.enqueue("outbox-broadcast-1", "admin_broadcast", {
+    type: "admin_broadcast",
+    notification_id: "broadcast-1",
+    broadcast_title: "إعلان",
+    broadcast_body: "نص الإعلان الكامل",
+  });
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(summary.sent, 1, "an admin broadcast is sent");
+  assertEqual(fake.state.authorizeCalls.length, 1, "the broadcast passed the gateway");
+  const data = fake.state.sendCalls[0].message.data as Record<string, string>;
+  assertEqual(data.body, "نص الإعلان الكامل", "the full broadcast text travels unchanged");
+});
+
+Deno.test("إخفاء حساب لا يلغي إشعارات عادية لمستخدمين آخرين", async () => {
+  let fake: FakeHarness;
+  fake = callFake({
+    hooks: {
+      afterClaim: () => {
+        // الإخفاء حدث بعد حجز الدفعة: يُلغي مهام المكالمات فقط.
+        fake.hideUser("user-caller");
+        fake.endCall("call-race-1");
+        fake.cancelCallTasksFor("user-caller");
+      },
+    },
+  });
+  fake.enqueue("outbox-call-mixed", "call", CALL_PAYLOAD);
+  fake.enqueue("outbox-notif-mixed", "notification", {
+    type: "follow",
+    notification_id: "notification-mixed",
+    actor_id: "user-b",
+  });
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 1);
+
+  assertEqual(fake.state.authorizeCalls.length, 0, "the cancelled call task is not authorized");
+
+  // إعادة تشغيل الدفعة لباقي المهام: الإشعار العادي لا يتأثر بالإخفاء.
+  fake.advanceSeconds(0);
+  const second = await runPushOutboxBatch(fake.deps, "worker-2", 10);
+
+  assert(summary.claimed === 1 && second.claimed === 1, "each task is claimed once");
+  assertEqual(fake.state.sendCalls.length, 1, "only the normal notification is sent");
+  assertEqual(fake.state.deliveries.filter(item => item.outbox_id === "outbox-call-mixed").length, 0,
+    "the hidden call gets no delivery");
+  const notifDelivery = fake.state.deliveries.find(item => item.outbox_id === "outbox-notif-mixed");
+  assertEqual(notifDelivery?.status, "sent", "the other user's notification is delivered");
+  assertEqual(
+    fake.state.tasks.find(task => task.id === "outbox-notif-mixed")?.status,
+    "sent",
+    "the other user's task completes",
+  );
+});
+
+Deno.test("استدعاء complete قديم لا يعيد صفاً ألغاه الخادم إلى sent", async () => {
+  let fake: FakeHarness;
+  let deliveryId = "";
+  fake = callFake({
+    hooks: {
+      afterListPending: () => {
+        const delivery = fake.state.deliveries[0];
+        deliveryId = delivery.id;
+        fake.cancelDelivery(delivery.id);
+      },
+    },
+  });
+  fake.enqueue("outbox-call-cancelled", "call", CALL_PAYLOAD);
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+  assertEqual(fake.state.sendCalls.length, 0, "the cancelled delivery was not sent");
+
+  // عامل قديم يحاول إنهاء الصف الذي ألغاه الخادم.
+  await fake.deps.completeDelivery({ id: deliveryId, status: "sent" });
+  await fake.deps.completeDelivery({ id: deliveryId, status: "pending" });
+
+  assertEqual(fake.state.deliveries[0].status, "failed", "the cancelled delivery stays failed");
+  assertEqual(fake.state.deliveries[0].lastError, "hidden_account", "the cancellation reason stays");
+});
+
+Deno.test("استدعاء complete قديم لا يعيد مهمة ألغيت إلى sent أو pending", async () => {
+  let fake: FakeHarness;
+  fake = callFake({
+    hooks: {
+      afterListPending: () => {
+        fake.hideUser("user-caller");
+        fake.cancelCallTasksFor("user-caller");
+      },
+    },
+  });
+  fake.enqueue("outbox-call-cancelled-task", "call", CALL_PAYLOAD);
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  await fake.deps.completeOutbox({ id: "outbox-call-cancelled-task", status: "sent", worker: "worker-1" });
+  await fake.deps.completeOutbox({
+    id: "outbox-call-cancelled-task",
+    status: "failed",
+    worker: "worker-1",
+    retryDelaySeconds: 60,
+  });
+
+  assertEqual(fake.state.tasks[0].status, "failed", "the cancelled task never returns to sent or pending");
+  assertEqual(fake.state.sendCalls.length, 0, "no send happened");
+});
+
+Deno.test("عامل فقد القفل لا يستطيع الإرسال ولا الإكمال", async () => {
+  let fake: FakeHarness;
+  fake = callFake({
+    hooks: {
+      afterClaim: () => {
+        // عامل آخر استولى على المهمة بعد انتهاء القفل.
+        fake.state.tasks[0].lockedBy = "worker-2";
+      },
+    },
+  });
+  fake.enqueue("outbox-call-lost-lock", "call", CALL_PAYLOAD);
+
+  const summary = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.authorizeCalls.length, 1, "the gateway is still consulted");
+  assertEqual(fake.state.sendCalls.length, 0, "a worker without the lock never sends");
+  assertEqual(summary.completed, 0, "and never completes the task");
+  const denial = fake.state.logs.find(entry => entry.event === "dispatch_denied");
+  assertEqual(denial?.reason, "worker_mismatch", "the gateway names the lost lock");
+  assertEqual(fake.state.tasks[0].lockedBy, "worker-2", "the new owner keeps the lock");
+});
+
+Deno.test("عامل آخر استولى على المهمة لا يتأثر بمحاولة العامل القديم", async () => {
+  let fake: FakeHarness;
+  fake = callFake({
+    hooks: {
+      afterClaim: () => {
+        fake.state.tasks[0].lockedBy = "worker-2";
+      },
+    },
+  });
+  fake.enqueue("outbox-call-new-owner", "call", CALL_PAYLOAD);
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+  await fake.deps.completeOutbox({ id: "outbox-call-new-owner", status: "sent", worker: "worker-1" });
+  assertEqual(fake.state.tasks[0].status, "claimed", "the stale worker cannot finish the new owner's task");
+
+  await fake.deps.completeOutbox({ id: "outbox-call-new-owner", status: "sent", worker: "worker-2" });
+  assertEqual(fake.state.tasks[0].status, "sent", "the current owner can still finish it");
+});
+
+Deno.test("فشل إرسال عادي قابل لإعادة المحاولة يظل يعمل وفق backoff", async () => {
+  let outcome: SendOutcome = { ok: false, status: 503, retryable: true, error: "transient" };
+  const fake = createFake({
+    devices: [{ id: "device-web", token: MESSAGE_TOKEN }],
+    send: () => outcome,
+  });
+  fake.enqueue("outbox-retry", "notification", { type: "like", notification_id: "notification-retry" });
+
+  const first = await runPushOutboxBatch(fake.deps, "worker-1", 10);
+  assertEqual(first.failed, 1, "the transient failure is counted");
+  assertEqual(fake.state.deliveries[0].status, "pending", "the delivery stays retryable");
+  assertEqual(fake.state.outboxCompletions[0].retryDelaySeconds, backoffSeconds(1), "the backoff is unchanged");
+  assertEqual(fake.state.tasks[0].status, "pending", "the task waits for the delay");
+
+  outcome = { ok: true, status: 200, providerMessageId: "projects/aani-social/messages/retry" };
+  fake.advanceSeconds(backoffSeconds(1));
+  const second = await runPushOutboxBatch(fake.deps, "worker-2", 10);
+  assertEqual(second.sent, 1, "the retry reaches the device");
+  assertEqual(fake.state.sendCalls.length, 2, "one send per attempt, no duplicates");
+  assertEqual(fake.state.authorizeCalls.length, 2, "each attempt is authorized once");
+  assertEqual(fake.state.tasks[0].status, "sent", "the retry completion works as before");
+});
+
+Deno.test("لا مضاعفة إرسال نتيجة إعادة محاولة أو تفويض متزامن", async () => {
+  const fake = createFake({
+    devices: [{ id: "device-web", token: MESSAGE_TOKEN }, { id: "device-android", token: "fcm-token-android" }],
+    send: delivered,
+  });
+  fake.enqueue("outbox-two-devices", "message", { message_id: "message-2", sender_id: "user-a" });
+
+  await runPushOutboxBatch(fake.deps, "worker-1", 10);
+
+  assertEqual(fake.state.sendCalls.length, 2, "one send per device");
+  assertEqual(fake.state.authorizeCalls.length, 2, "one authorization per delivery row");
+  assertEqual(new Set(fake.state.authorizeCalls.map(call => call.deliveryId)).size, 2,
+    "each delivery is authorized on its own");
+
+  // إعادة تشغيل العامل لا ترسل ثانية (المهمة أُنهيت).
+  const again = await runPushOutboxBatch(fake.deps, "worker-2", 10);
+  assertEqual(again.claimed, 0, "a finished task is not claimed again");
+  assertEqual(fake.state.sendCalls.length, 2, "no duplicate send on re-run");
+
+  // تفويض متزامن لصف أُرسل: البوابة ترفضه.
+  const stale = fake.state.deliveries[0];
+  const verdict = await fake.deps.authorizeDispatch({
+    outboxId: "outbox-two-devices",
+    deliveryId: stale.id,
+    worker: "worker-2",
+  });
+  assertEqual(verdict.allowed, false, "a stale concurrent authorization is refused");
 });
 
 Deno.test("مسارات إرسال الخادم القديمة متقاعدة بلا FCM", async () => {

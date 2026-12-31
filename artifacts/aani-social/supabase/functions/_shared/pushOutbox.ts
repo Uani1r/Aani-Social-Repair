@@ -90,11 +90,42 @@ export type ActorProfile = {
   avatarUrl: string;
 };
 
+/**
+ * طلب بوابة التفويض الخادمية لصف تسليم واحد: معرّفات فقط. المستلم والمتصل
+ * والمكالمة تقرؤها القاعدة من سجلاتها، فلا يُرسل العامل أي دليل مستقل.
+ */
+export type DispatchAuthorizationRequest = {
+  outboxId: string;
+  deliveryId: string;
+  worker: string;
+};
+
+/**
+ * نتيجة البوابة: allowed=true وحدها تسمح بالإرسال. reason سبب آمن قصير
+ * (بلا بيانات حساب) للتسجيل.
+ */
+export type DispatchAuthorization = {
+  allowed: boolean;
+  reason?: string;
+};
+
+/**
+ * أسباب رفض داخلية من جهة العامل (لا تُرسل إلى قاعدة البيانات).
+ */
+export const DISPATCH_AUTH_FAILED = 'dispatch_authorization_failed';
+export const DISPATCH_AUTH_INVALID = 'dispatch_invalid_response';
+
 export interface PushOutboxDeps {
   claim: (worker: string, limit: number) => Promise<OutboxTask[]>;
   ensureDeliveries: (outboxId: string) => Promise<DeliveryRow[]>;
   listPendingDeliveries: (outboxId: string) => Promise<DeliveryRow[]>;
   loadDevices: (deviceIds: string[]) => Promise<DeviceTokenRow[]>;
+  /**
+   * بوابة التفويض الخادمية (إلزامية): تُستدعى لكل صف تسليم على حدة بعد قراءة
+   * قائمة pending وقبل الإرسال. ردّ غير مسموح، أو خطأ، أو رد غير مفهوم = رفض
+   * إرسال (لا fallback يسمح بالإرسال عند غياب البوابة أو فشلها).
+   */
+  authorizeDispatch: (request: DispatchAuthorizationRequest) => Promise<DispatchAuthorization>;
   /**
    * يحمّل هوية صاحب الحدث بصلاحيات الخادم وحدها (service role)، اختيارياً:
    * غيابه أو فشله يعني نسخة عامة بلا اسم، لا إفشال المهمة.
@@ -550,6 +581,28 @@ function clampLimit(limit: number): number {
 }
 
 /**
+ * بوابة التفويض لكل صف تسليم: أي خطأ أو ردّ غير مفهوم أو غير مسموح = رفض.
+ * لا fallback: بلا ردّ allowed=true صريح لا يُستدعى الإرسال.
+ */
+async function authorizeDelivery(
+  deps: PushOutboxDeps,
+  worker: string,
+  outboxId: string,
+  deliveryId: string,
+): Promise<{ allowed: boolean; reason: string }> {
+  try {
+    const result = await deps.authorizeDispatch({ outboxId, deliveryId, worker });
+    if (result && typeof result === 'object' && result.allowed === true) {
+      return { allowed: true, reason: '' };
+    }
+    const reason = result && typeof result === 'object' ? safeText(result.reason) : '';
+    return { allowed: false, reason: reason || DISPATCH_AUTH_FAILED };
+  } catch {
+    return { allowed: false, reason: DISPATCH_AUTH_FAILED };
+  }
+}
+
+/**
  * معالجة دفعة واحدة: حجز، ضمان صفوف التسليم لكل جهاز نشط، إرسال لما لم ينجح
  * بعد فقط، ثم إنهاء المهمة والدفعة.
  */
@@ -618,6 +671,7 @@ export async function runPushOutboxBatch(
     let sentForTask = 0;
     let skippedForTask = 0;
     let failedForTask = 0;
+    let deniedForTask = 0;
     let retryable = false;
     let terminalError: string | null = null;
     let providerMessageId: string | undefined;
@@ -627,6 +681,23 @@ export async function runPushOutboxBatch(
       if (!device) {
         await deps.completeDelivery({ id: delivery.id, status: 'skipped', error: 'device_missing' });
         skippedForTask += 1;
+        continue;
+      }
+
+      // بوابة التفويض الخادمية: المرجع النهائي لكل إرسال. قائمة pending قد تكون
+      // قديمة (إخفاء الحساب أو إلغاء المهمة بعد قراءتها)، فلا تكفي وحدها.
+      const authorization = await authorizeDelivery(deps, workerName, task.id, delivery.id);
+      if (!authorization.allowed) {
+        // رفض: لا إرسال لهذا الجهاز، ولا إعادة محاولة للصف في هذه الدورة،
+        // ولا completeDelivery/completeOutbox قد يعيدان حالة قررها الخادم.
+        deniedForTask += 1;
+        deps.log({
+          event: 'dispatch_denied',
+          task_id: task.id,
+          delivery_id: delivery.id,
+          event_type: safeText(task.event_type),
+          reason: authorization.reason,
+        });
         continue;
       }
 
@@ -706,6 +777,28 @@ export async function runPushOutboxBatch(
     summary.sent += sentForTask;
     summary.skipped += skippedForTask;
     summary.failed += failedForTask;
+
+    // رفض التفويض: تُترك المهمة وفق الحالة التي قررتها قاعدة البيانات. لا
+    // completeOutbox هنا، فلا يُنهى أو يُعاد إحياء مهمة ألغاها الإخفاء، ولا
+    // تُعلَن مهمة ناجحة بلا دليل إرسال. المهمة الصالحة يُعيد حجزها العامل
+    // التالي بعد انتهاء نافذة القفل.
+    if (deniedForTask > 0) {
+      deps.log({
+        event: 'outbox_task',
+        task_id: task.id,
+        event_type: safeText(task.event_type),
+        devices: deliveries.length,
+        pending: pending.length,
+        sent: sentForTask,
+        skipped: skippedForTask,
+        failed: failedForTask,
+        denied: deniedForTask,
+        rescheduled: 0,
+        reason: 'dispatch_denied',
+        task_age_ms: taskAgeMs(task),
+      });
+      continue;
+    }
 
     // صف تسليم واحد على الأقل مضمون هنا: sent فقط عندما لا يوجد فشل،
     // والدليل هو صف تسليم منتهٍ (sent أو skipped) لا مجرد غياب الفشل.

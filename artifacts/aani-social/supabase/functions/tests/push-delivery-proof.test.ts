@@ -90,6 +90,7 @@ async function runWorkerForMessage(options: { issued?: boolean; withDep?: boolea
     ensureDeliveries: async () => [delivery],
     listPendingDeliveries: async () => [delivery],
     loadDevices: async () => [device],
+    authorizeDispatch: async () => ({ allowed: true, reason: "" }),
     send: async (_device, message) => {
       capture.messages.push(message);
       return { ok: true, status: 200, providerMessageId: "projects/x/messages/1" };
@@ -164,6 +165,7 @@ Deno.test("حدث ليس رسالة: لا رمز تسليم ولا طلب إصد
     ensureDeliveries: async () => [delivery],
     listPendingDeliveries: async () => [delivery],
     loadDevices: async () => [device],
+    authorizeDispatch: async () => ({ allowed: true, reason: "" }),
     send: async (_device, message) => {
       sent.push(message);
       return { ok: true, status: 200 };

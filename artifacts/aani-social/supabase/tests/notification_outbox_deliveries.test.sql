@@ -125,6 +125,12 @@ begin
   )
   returning id into v_outbox;
 
+  -- المهمة تُحجز أولاً كما يفعل العامل: الترحيل 20280213000003 لا يُنشئ تسليماً
+  -- إلا لمهمة processing بقفل عامل صالح. الحجز يعمل مع النسخة القديمة أيضاً.
+  perform 1
+  from public.aani_claim_notification_outbox('deliveries-test-worker', 100) as claimed
+  where claimed.id = v_outbox;
+
   select count(*) into v_count from public.aani_ensure_notification_deliveries(v_outbox);
   if v_count <> 2 then
     raise exception 'every active device must get one delivery row, found %', v_count;
