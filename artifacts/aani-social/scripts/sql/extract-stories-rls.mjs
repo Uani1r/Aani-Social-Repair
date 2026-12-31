@@ -66,6 +66,13 @@ if (migrationFiles.length === 0) {
 const latestFunctions = new Map();
 /** @type {Map<string, { name: string; sql: string; file: string }>} */
 const activePolicies = new Map();
+/**
+ * مساعد داخلي غير مكشوف (aani_internal) تستدعيه سياسة قصة، وجدول سجله الصغير:
+ * يُستخرجان من الترحيل نفسه كما يُستخرج أي تعريف آخر، فلا تبقى نسخة يدوية في
+ * الـharness. يُطبَّقان قبل السياسات.
+ */
+let hiddenHelperFunction = null;
+let hiddenHelperTable = null;
 
 for (const file of migrationFiles) {
   const sqlText = readFileSync(join(migrationsDir, file), 'utf8');
@@ -93,6 +100,45 @@ for (const file of migrationFiles) {
 
   /** @type {Array<{ index: number; kind: 'drop' | 'create'; name: string; sql?: string }>} */
   const policyEvents = [];
+  // المساعد الداخلي (aani_internal) الذي تستدعيه سياسة قصة، وجدول سجله.
+  const hiddenFunctionHeader = /^[ \t]*create\s+or\s+replace\s+function\s+aani_internal\.([a-z0-9_]+)\s*\(/gim;
+  let hiddenHeaderMatch;
+  while ((hiddenHeaderMatch = hiddenFunctionHeader.exec(sqlText)) !== null) {
+    const name = hiddenHeaderMatch[1];
+    const start = hiddenHeaderMatch.index;
+    const afterHeader = sqlText.slice(start + hiddenHeaderMatch[0].length);
+    const tagMatch = /\bas\s+(\$[A-Za-z0-9_]*\$)/i.exec(afterHeader);
+    if (!tagMatch) {
+      throw new Error(`Function aani_internal.${name} in ${file} has no dollar-quoted body`);
+    }
+    const tag = tagMatch[1];
+    const bodyStart = start + hiddenHeaderMatch[0].length + tagMatch.index + tagMatch[0].length;
+    const closeMatch = new RegExp(`${escapeRegExp(tag)}\\s*;`).exec(sqlText.slice(bodyStart));
+    if (!closeMatch) {
+      throw new Error(`Function aani_internal.${name} in ${file} has an unterminated body`);
+    }
+    const end = bodyStart + closeMatch.index + closeMatch[0].length;
+    hiddenHelperFunction = {
+      name: `aani_internal.${name}`,
+      sql: sqlText.slice(start, end).trim(),
+      file,
+    };
+  }
+
+  const hiddenTableHeader = /^[ \t]*create\s+table\s+if\s+not\s+exists\s+public\.aani_hidden_accounts\s*\(/im;
+  const hiddenTableMatch = hiddenTableHeader.exec(sqlText);
+  if (hiddenTableMatch) {
+    const tableEnd = sqlText.indexOf('\n);', hiddenTableMatch.index);
+    if (tableEnd < 0) {
+      throw new Error(`Table public.aani_hidden_accounts in ${file} has no terminating );`);
+    }
+    hiddenHelperTable = {
+      name: 'public.aani_hidden_accounts',
+      sql: sqlText.slice(hiddenTableMatch.index, tableEnd + 3).trim(),
+      file,
+    };
+  }
+
   const dropPolicy = /^[ \t]*drop\s+policy\s+(?:if\s+exists\s+)?("[^"]+"|[a-zA-Z_][a-zA-Z0-9_]*)\s+on\s+public\.stories\s*;/gim;
   let dropMatch;
   while ((dropMatch = dropPolicy.exec(sqlText)) !== null) {
@@ -164,6 +210,33 @@ for (const name of FUNCTION_NAMES) {
 }
 
 const sortedPolicies = [...activePolicies.values()].sort((left, right) => left.name.localeCompare(right.name));
+
+// سياسة قصة تستدعي المساعد الداخلي غير المكشوف (aani_internal) ⇒ يُطبَّق المخطط
+// والمساعد وجدول سجله الصغير في الـharness قبل السياسات، من الترحيل نفسه.
+const usesHiddenHelper = sortedPolicies.some((policy) => policy.sql.includes('aani_internal.'));
+if (usesHiddenHelper) {
+  if (!hiddenHelperFunction || !hiddenHelperTable) {
+    throw new Error(
+      'a story policy calls aani_internal but its helper function or registry table was not found in migrations',
+    );
+  }
+  lines.push('-- Hidden-account helper schema, function and registry (used by a story policy)');
+  lines.push('create schema if not exists aani_internal;');
+  lines.push('revoke all on schema aani_internal from public;');
+  lines.push('grant usage on schema aani_internal to authenticated;');
+  lines.push('grant usage on schema aani_internal to anon;');
+  lines.push(`-- Table ${hiddenHelperTable.name} — from ${hiddenHelperTable.file}`);
+  lines.push(hiddenHelperTable.sql);
+  lines.push('alter table public.aani_hidden_accounts enable row level security;');
+  lines.push(`-- Function ${hiddenHelperFunction.name} — from ${hiddenHelperFunction.file}`);
+  lines.push(hiddenHelperFunction.sql);
+  lines.push(
+    `revoke all on function ${hiddenHelperFunction.name}(uuid) from public, anon, authenticated;`,
+  );
+  lines.push(`grant execute on function ${hiddenHelperFunction.name}(uuid) to authenticated, anon;`);
+  lines.push('');
+}
+
 for (const policy of sortedPolicies) {
   lines.push(`-- Policy ${policy.name} on public.stories — from ${policy.file}`);
   lines.push(`drop policy if exists ${policy.name} on public.stories;`);

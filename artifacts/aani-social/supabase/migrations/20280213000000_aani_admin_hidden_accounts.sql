@@ -327,74 +327,60 @@ $$;
 --    تقييدية فقط (تُجمع بـAND) فلا توسّع أي قراءة قائمة، ولا تمنح anon ما لم
 --    يكن يملكه.
 -- ---------------------------------------------------------------------
-do $$
-begin
-  -- 4أ) جداول المحتوى والهوية: عمود المالك هو من يحدد صاحب الصف.
-  execute 'drop policy if exists aani_hidden_account_profile_guard on public.profiles';
-  execute $policy$
-    create policy aani_hidden_account_profile_guard on public.profiles
-      as restrictive for select to authenticated
-      using (
-        id = (select auth.uid())
-        or not aani_internal.aani_account_hidden_by_admin(id)
-      )
-  $policy$;
-  execute 'drop policy if exists aani_hidden_account_profile_guard_anon on public.profiles';
-  execute $policy$
-    create policy aani_hidden_account_profile_guard_anon on public.profiles
-      as restrictive for select to anon
-      using (not aani_internal.aani_account_hidden_by_admin(id))
-  $policy$;
+-- 4أ) جداول المحتوى والهوية: عمود المالك هو من يحدد صاحب الصف.
+--     السياسات مكتوبة كعبارات صريحة (لا داخل DO) كي تستخرجها أدوات CI التي
+--     تقرأ سياسات القصص من ملفات الترحيل نصاً.
+drop policy if exists aani_hidden_account_profile_guard on public.profiles;
+create policy aani_hidden_account_profile_guard on public.profiles
+  as restrictive for select to authenticated
+  using (
+    id = (select auth.uid())
+    or not aani_internal.aani_account_hidden_by_admin(id)
+  );
 
-  execute 'drop policy if exists aani_hidden_account_content_guard on public.posts';
-  execute $policy$
-    create policy aani_hidden_account_content_guard on public.posts
-      as restrictive for select to authenticated
-      using (
-        user_id = (select auth.uid())
-        or not aani_internal.aani_account_hidden_by_admin(user_id)
-      )
-  $policy$;
-  execute 'drop policy if exists aani_hidden_account_content_guard_anon on public.posts';
-  execute $policy$
-    create policy aani_hidden_account_content_guard_anon on public.posts
-      as restrictive for select to anon
-      using (not aani_internal.aani_account_hidden_by_admin(user_id))
-  $policy$;
+drop policy if exists aani_hidden_account_profile_guard_anon on public.profiles;
+create policy aani_hidden_account_profile_guard_anon on public.profiles
+  as restrictive for select to anon
+  using (not aani_internal.aani_account_hidden_by_admin(id));
 
-  execute 'drop policy if exists aani_hidden_account_content_guard on public.stories';
-  execute $policy$
-    create policy aani_hidden_account_content_guard on public.stories
-      as restrictive for select to authenticated
-      using (
-        user_id = (select auth.uid())
-        or not aani_internal.aani_account_hidden_by_admin(user_id)
-      )
-  $policy$;
-  execute 'drop policy if exists aani_hidden_account_content_guard_anon on public.stories';
-  execute $policy$
-    create policy aani_hidden_account_content_guard_anon on public.stories
-      as restrictive for select to anon
-      using (not aani_internal.aani_account_hidden_by_admin(user_id))
-  $policy$;
+drop policy if exists aani_hidden_account_content_guard on public.posts;
+create policy aani_hidden_account_content_guard on public.posts
+  as restrictive for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or not aani_internal.aani_account_hidden_by_admin(user_id)
+  );
 
-  execute 'drop policy if exists aani_hidden_account_content_guard on public.comments';
-  execute $policy$
-    create policy aani_hidden_account_content_guard on public.comments
-      as restrictive for select to authenticated
-      using (
-        user_id = (select auth.uid())
-        or not aani_internal.aani_account_hidden_by_admin(user_id)
-      )
-  $policy$;
-  execute 'drop policy if exists aani_hidden_account_content_guard_anon on public.comments';
-  execute $policy$
-    create policy aani_hidden_account_content_guard_anon on public.comments
-      as restrictive for select to anon
-      using (not aani_internal.aani_account_hidden_by_admin(user_id))
-  $policy$;
-end
-$$;
+drop policy if exists aani_hidden_account_content_guard_anon on public.posts;
+create policy aani_hidden_account_content_guard_anon on public.posts
+  as restrictive for select to anon
+  using (not aani_internal.aani_account_hidden_by_admin(user_id));
+
+drop policy if exists aani_hidden_account_content_guard on public.stories;
+create policy aani_hidden_account_content_guard on public.stories
+  as restrictive for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or not aani_internal.aani_account_hidden_by_admin(user_id)
+  );
+
+drop policy if exists aani_hidden_account_content_guard_anon on public.stories;
+create policy aani_hidden_account_content_guard_anon on public.stories
+  as restrictive for select to anon
+  using (not aani_internal.aani_account_hidden_by_admin(user_id));
+
+drop policy if exists aani_hidden_account_content_guard on public.comments;
+create policy aani_hidden_account_content_guard on public.comments
+  as restrictive for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or not aani_internal.aani_account_hidden_by_admin(user_id)
+  );
+
+drop policy if exists aani_hidden_account_content_guard_anon on public.comments;
+create policy aani_hidden_account_content_guard_anon on public.comments
+  as restrictive for select to anon
+  using (not aani_internal.aani_account_hidden_by_admin(user_id));
 
 -- 4ب) صفوف نشاط الحساب المخفي (إعجاب/إعادة نشر/حفظ/مشاركة/تفاعل/متابعة):
 --     لا يظهر نشاطه لغيره. الحساب المخفي يرى صفوفه دائماً. الجداول الغائبة
