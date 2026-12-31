@@ -472,6 +472,13 @@ begin
      is distinct from public.aani_can_read_media_object_gated(v_other_path) then
     raise exception 'ASSERT: the visibility gate must not change non-hidden media decisions';
   end if;
+  -- مسار لا يُنسب إلى صاحب معروف (وسائط معالجة بلا سجل مطابق): رفض آمن، فلا
+  -- يصبح مسار وسائط آخر باباً خلفياً يتجاوز البوابة.
+  if public.aani_can_read_media_object_visible(
+       'processed/11111111-1111-4111-8111-111111111111/99999999-9999-4999-8999-999999999999.mp4'
+     ) then
+    raise exception 'ASSERT: an unresolvable media path must fail closed';
+  end if;
 end $$;
 
 reset role;
