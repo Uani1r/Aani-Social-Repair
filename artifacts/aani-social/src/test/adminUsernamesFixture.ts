@@ -3,10 +3,13 @@
  *
  * يحاكي عقد RPC نفسه (aani_admin_premium_usernames، aani_admin_search_username_owners،
  * aani_admin_reserve_username، aani_admin_grant_premium_username) في الذاكرة،
- * فتتغيّر حالة القائمة بعد كل حجز أو منح كما يغيّرها الخادم الحقيقي.
+ * فتتغيّر حالة القائمة بعد كل حجز أو منح كما يغيّرها الخادم الحقيقي:
+ *   * الأسماء المميزة الـ36 أولاً بترتيبها a-z ثم 0-9 ولها kind='premium'.
+ *   * الحجوزات الإدارية اليدوية بعدها بترتيب created_at ASC ولها kind='manual_reserved'.
+ *   * total = 36 + الحجوزات اليدوية، وgranted/available للأسماء المميزة وحدها.
  *
- * ملاحظة: هذه قائمة الأسماء المميزة الـ36 (المعروضة في اللوحة) في محاكي اختبار
- * وحدها. قوائم الحماية المخفية (A/B/C) لا يعرفها العميل ولا تظهر هنا.
+ * ملاحظة: قائمة الـ36 في محاكي اختبار وحدها. قوائم الحماية المخفية (A/B/C)
+ * لا يعرفها العميل ولا تظهر هنا.
  */
 
 export const PREMIUM_USERNAMES: ReadonlyArray<string> = Object.freeze([
@@ -20,11 +23,18 @@ export interface PremiumRowState {
   ownerUsername: string | null;
 }
 
+export interface ManualReservedRowState {
+  username: string;
+  /** ترتيب الحجز: الأصغر أولاً، والأحدث في نهاية القائمة. */
+  createdAtMs: number;
+}
+
 export interface UsernamesServerState {
   premium: PremiumRowState[];
   accounts: string[];
-  /** الحجوزات اليدوية: لا تظهر في قائمة الـ36 (المخصصة للأسماء المميزة وحدها). */
-  hiddenReserved: Set<string>;
+  /** الحجوزات الإدارية اليدوية المعروضة بعد الأسماء المميزة. */
+  manualReserved: ManualReservedRowState[];
+  nextCreatedAtMs: number;
 }
 
 const USERNAME_PATTERN = /^[a-z0-9_.]{1,32}$/;
@@ -34,7 +44,7 @@ function normalize(raw: unknown): string {
   return raw.trim().replace(/^@+/, '').trim().toLowerCase();
 }
 
-/** حالة الخادم الابتدائية: 36 اسماً، و' a' ممنوح لحسابه، والبقية متاحة. */
+/** حالة الخادم الابتدائية: 36 اسماً، و'a' ممنوح، وmhmd حجز يدوي قائم. */
 export function createUsernamesServerState(): UsernamesServerState {
   return {
     premium: PREMIUM_USERNAMES.map((username) => ({
@@ -42,23 +52,34 @@ export function createUsernamesServerState(): UsernamesServerState {
       ownerUsername: username === 'a' ? 'a' : null,
     })),
     accounts: ['a', 'adminuser', 'target_one', 'target_two', 'fresh.name'],
-    hiddenReserved: new Set<string>(),
+    manualReserved: [{ username: 'mhmd', createdAtMs: 1 }],
+    nextCreatedAtMs: 2,
   };
 }
 
 export function premiumListPayload(state: UsernamesServerState) {
-  const rows = state.premium.map((row) => ({
+  const premiumRows = state.premium.map((row) => ({
+    kind: 'premium' as const,
     username: row.username,
     granted: row.ownerUsername !== null,
     ownerUsername: row.ownerUsername,
   }));
-  const granted = rows.filter((row) => row.granted).length;
+  const manualRows = [...state.manualReserved]
+    .sort((a, b) => a.createdAtMs - b.createdAtMs || a.username.localeCompare(b.username))
+    .map((row) => ({
+      kind: 'manual_reserved' as const,
+      username: row.username,
+      granted: false as const,
+      ownerUsername: null,
+    }));
+  const granted = premiumRows.filter((row) => row.granted).length;
+  const rows = [...premiumRows, ...manualRows];
   return {
     data: {
       ok: true,
       total: rows.length,
       granted,
-      available: rows.length - granted,
+      available: premiumRows.length - granted,
       rows,
     },
     error: null,
@@ -91,11 +112,12 @@ export function reservePayload(state: UsernamesServerState, rawName: unknown) {
   if (state.accounts.includes(name)) {
     return { data: { ok: false, error: 'اسم المستخدم هذا مستخدم بالفعل' }, error: null };
   }
-  // الحجز اليدوي يُسجَّل في مجموعة الحجوزات؛ لا يعرضه محاكي القائمة (الـ36 وحدها).
-  if (state.hiddenReserved.has(name)) {
+  if (state.manualReserved.some((row) => row.username === name)) {
     return { data: { ok: false, error: 'اسم المستخدم هذا مستخدم بالفعل' }, error: null };
   }
-  state.hiddenReserved.add(name);
+  // الحجز اليدوي يُضاف في نهاية القائمة بحسب وقت الحجز.
+  state.manualReserved.push({ username: name, createdAtMs: state.nextCreatedAtMs });
+  state.nextCreatedAtMs += 1;
   return { data: { ok: true, username: name, state: 'reserved' }, error: null };
 }
 

@@ -4072,6 +4072,17 @@ jobs:
       - name: Assert the protected lists, premium names, admin grant, manual reserve, audit and deletion
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_reserved_admin.test.sql
 
+      # قائمة اليوزرات تعرض الحجوزات اليدوية (ومنها mhmd) بعد الأسماء المميزة
+      # الـ36 مع بقاء العدّادات مستقلة. ترحيل إضافي فوق السابق بلا تعديله.
+      - name: Apply the admin reserved usernames list migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280210000000_aani_admin_reserved_usernames_list.sql
+
+      - name: Re-apply the admin reserved usernames list migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280210000000_aani_admin_reserved_usernames_list.sql
+
+      - name: Assert manual reservations (mhmd), ordering, counters and unauthorized refusal
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_admin_reserved_list.test.sql
+
       - name: Two concurrent premium grants and manual reservations
         run: bash artifacts/aani-social/supabase/tests/username_reserved_admin_concurrency.sh
 

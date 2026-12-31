@@ -1,9 +1,9 @@
 /**
  * قسم «اليوزرات» في لوحة الإدارة.
  *
- * يعرض الأسماء المميزة الـ36 وحدها كما يعيدها الخادم (`aani_admin_premium_usernames`)،
- * بترتيبها a-z ثم 0-9، مع عدّاداتها المستقلة، وصندوق «حجز يوزر جديد»، ونافذة منح
- * تبحث خادمياً بـusername الحالي فقط ثم تؤكّد قبل التنفيذ.
+ * يعرض الأسماء المميزة الـ36 ثم الحجوزات الإدارية اليدوية كما يعيدها الخادم
+ * (`aani_admin_premium_usernames`)، مع عدّاداتها، وصندوق «حجز يوزر جديد»، ونافذة منح
+ * تبحث خادمياً بـusername الحالي فقط ثم تؤكّد قبل التنفيذ. الحجز اليدوي لا يُمنح.
  *
  * ما لا يفعله هذا المكوّن عمداً:
  *   * لا يحفظ قوائم الحماية المخفية (A/B/C) ولا يعرضها — مصدرها الخادم وحده.
@@ -20,7 +20,6 @@ import {
   EmptyState,
   LoadingLine,
   Notice,
-  ResultLine,
   SearchField,
   StatusPill,
 } from './ui';
@@ -34,9 +33,6 @@ import {
 } from '../../services/rpc';
 import { normalizeUsernameInput } from '@/lib/usernameRules';
 
-const TITLE = 'اليوزرات';
-const DESCRIPTION = 'إدارة اليوزرات المحجوزة والمميزة ومنحها للمستخدمين.';
-
 function formatCount(value: number | null): string {
   if (typeof value !== 'number') return '—';
   // أرقام لاتينية صريحة مع لغة عربية: عرض موحّد بين المتصفحات (Chromium/WebKit).
@@ -47,7 +43,6 @@ export default function UsernamesSection() {
   const [data, setData] = useState<AdminPremiumUsernames | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [copyNote, setCopyNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,32 +60,6 @@ export default function UsernamesSection() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  /**
-   * نسخ الكود: نص محدود وآمن (العنوان والوصف والعدّادات فقط) — لا قوائم محمية،
-   * ولا بيانات مستخدمين، ولا UUID ولا بريد، ولا أسرار، ولا منطق خادمي.
-   */
-  const copyCode = useCallback(async () => {
-    setCopyNote(null);
-    const summary = [
-      TITLE,
-      DESCRIPTION,
-      `إجمالي الأسماء: ${data ? data.total : '—'}`,
-      `الممنوحة: ${data ? data.granted : '—'}`,
-      `المتاحة للمنح: ${data ? data.available : '—'}`,
-    ].join('\n');
-    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
-    if (!clipboard || typeof clipboard.writeText !== 'function') {
-      setCopyNote('تعذّر النسخ على هذا الجهاز.');
-      return;
-    }
-    try {
-      await clipboard.writeText(summary);
-      setCopyNote('تم نسخ ملخص القسم.');
-    } catch {
-      setCopyNote('تعذّر النسخ على هذا الجهاز.');
-    }
-  }, [data]);
 
   // ——— حجز يوزر جديد ———
   const [reserveInput, setReserveInput] = useState('');
@@ -196,17 +165,6 @@ export default function UsernamesSection() {
 
   return (
     <div className="aani-console-section aani-console-usernames" data-testid="usernames-section">
-      <header className="aani-console-usernames__head">
-        <div>
-          <h2 className="aani-console-section-head__title">{TITLE}</h2>
-          <p className="aani-console-notice">{DESCRIPTION}</p>
-        </div>
-        <ConsoleButton variant="secondary" testId="usernames-copy-code" onClick={() => void copyCode()}>
-          نسخ الكود
-        </ConsoleButton>
-      </header>
-      {copyNote ? <ResultLine>{copyNote}</ResultLine> : null}
-
       {loadError ? (
         <Notice tone="strong">تعذّر تحميل أسماء اليوزرات من الخادم: {loadError}</Notice>
       ) : null}
@@ -220,8 +178,8 @@ export default function UsernamesSection() {
         <LoadingLine />
       ) : (
         <>
-          {/* العدّادات المستقلة للأسماء المميزة الـ36 (لا تخلط مع الحجوزات اليدوية). */}
-          <div className="aani-console-grid" data-testid="usernames-counters">
+          {/* ثلاثة عدّادات مستقلة في صف أفقي واحد. */}
+          <div className="aani-console-usernames__counters" data-testid="usernames-counters">
             <div className="aani-console-stat">
               <span className="aani-console-stat__label">إجمالي الأسماء</span>
               <span className="aani-console-stat__value" data-testid="usernames-total">
@@ -284,25 +242,25 @@ export default function UsernamesSection() {
             ) : null}
           </section>
 
-          {/* قائمة الأسماء الـ36 الرأسية بالترتيب المحدد — من الخادم وحده. */}
+          {/* الأسماء المميزة أولاً ثم الحجوزات اليدوية — من الخادم وحده. */}
           {rows.length === 0 ? (
             <EmptyState>لا توجد أسماء مميزة معروضة الآن.</EmptyState>
           ) : (
             <ul className="aani-console-rowlist" data-testid="usernames-list">
               {rows.map((row) => (
-                <li key={row.username} className="aani-console-row" data-testid="usernames-row">
-                  <div className="aani-console-usernames__name">
-                    <span className="aani-console-row__name" data-testid="usernames-row-username">
-                      @{row.username}
-                    </span>
-                    {row.granted && row.ownerUsername ? (
-                      <span className="aani-console-row__meta" data-testid="usernames-row-owner">
-                        المالك الحالي: @{row.ownerUsername}
-                      </span>
-                    ) : null}
-                  </div>
+                <li
+                  key={`${row.kind}:${row.username}`}
+                  className="aani-console-row"
+                  data-testid="usernames-row"
+                  data-kind={row.kind}
+                >
+                  {/* في RTL: الإجراء أولاً في DOM فيظهر أقصى اليمين، والاسم إلى يساره. */}
                   <div className="aani-console-usernames__action">
-                    {row.granted ? (
+                    {row.kind === 'manual_reserved' ? (
+                      <StatusPill>
+                        <span data-testid="usernames-row-reserved">محجوز</span>
+                      </StatusPill>
+                    ) : row.granted ? (
                       <StatusPill>
                         <span data-testid="usernames-row-granted">اليوزر ممنوح</span>
                       </StatusPill>
@@ -317,15 +275,20 @@ export default function UsernamesSection() {
                       </button>
                     )}
                   </div>
+                  <div className="aani-console-usernames__name">
+                    <span className="aani-console-row__name" data-testid="usernames-row-username">
+                      @{row.username}
+                    </span>
+                    {row.kind === 'premium' && row.granted && row.ownerUsername ? (
+                      <span className="aani-console-row__meta" data-testid="usernames-row-owner">
+                        المالك الحالي: @{row.ownerUsername}
+                      </span>
+                    ) : null}
+                  </div>
                 </li>
               ))}
             </ul>
           )}
-
-          <Notice>
-            القائمة من الخادم وحده: 36 اسماً مميزاً مرتبة a-z ثم 0-9، والعدّادات مستقلة عن الحجوزات
-            اليدوية. المنح والحجز يتحققان خادمياً (admin.users.manage) ويُسجَّلان في سجل التدقيق.
-          </Notice>
         </>
       )}
 
