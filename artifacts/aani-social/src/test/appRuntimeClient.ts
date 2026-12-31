@@ -567,15 +567,40 @@ function readInteractionsFixture(): InteractionsFixture | null {
   return fixture as InteractionsFixture;
 }
 
-function blockFixtureBuilder(rows: AnyRecord[]): AnyRecord {
+/**
+ * هارنس اختبار تبويب «المنشورات الكتابية» وحده
+ * (`window.__aaniProfileTextPostsFixture = { fail?, delayMs?, stuck? }`):
+ * يتحكم فقط في استعلام posts الذي يحمل `.eq('type', 'text')` ضمن
+ * __aaniInteractionsFixture (فشل، تأخير، أو إعادة الصفحة الأولى دائماً)،
+ * فلا يؤثر في بقية الاستعلامات ولا في أي اختبار آخر.
+ */
+type ProfileTextPostsFixture = {
+  fail?: boolean;
+  delayMs?: number;
+  stuck?: boolean;
+};
+
+function readProfileTextPostsFixture(): ProfileTextPostsFixture | null {
+  if (typeof window === 'undefined') return null;
+  const fixture = (window as unknown as { __aaniProfileTextPostsFixture?: unknown }).__aaniProfileTextPostsFixture;
+  if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) return null;
+  return fixture as ProfileTextPostsFixture;
+}
+
+function blockFixtureBuilder(
+  rows: AnyRecord[],
+  options: { textPostsFixture?: ProfileTextPostsFixture | null } = {},
+): AnyRecord {
   let filtered = [...rows];
   let limit: number | null = null;
   let from = 0;
   let to = Number.MAX_SAFE_INTEGER;
+  let textTypeQuery = false;
   const builder: AnyRecord = {};
   for (const method of CHAINABLE_QUERY_METHODS) builder[method] = () => builder;
   builder.select = () => builder;
   builder.eq = (column: string, value: unknown) => {
+    if (column === 'type' && value === 'text') textTypeQuery = true;
     filtered = filtered.filter(row => row?.[column] === undefined || String(row?.[column]) === String(value));
     return builder;
   };
@@ -613,11 +638,30 @@ function blockFixtureBuilder(rows: AnyRecord[]): AnyRecord {
     if (limit !== null) return filtered.slice(0, limit);
     return filtered.slice(from, to + 1);
   };
-  const resolveResult = (): StubResult => ({ data: resolveList(), error: null, count: filtered.length });
+  const resolveResult = (): StubResult => {
+    if (textTypeQuery && options.textPostsFixture?.fail) {
+      return { data: null, error: { message: 'test: profile text posts query failed', code: 'PGRST301' }, count: 0 };
+    }
+    if (textTypeQuery && options.textPostsFixture?.stuck) {
+      // يُعید نفس الصفحة الأولى دائماً: يكشف حماية عدم تقدم الترقيم.
+      return { data: filtered.slice(0, 40), error: null, count: filtered.length };
+    }
+    return { data: resolveList(), error: null, count: filtered.length };
+  };
+  const resultPromise = (): Promise<StubResult> => {
+    const result = resolveResult();
+    const delay = textTypeQuery && options.textPostsFixture?.delayMs ? options.textPostsFixture.delayMs : 0;
+    if (delay > 0) {
+      return new Promise<StubResult>((resolve) => {
+        window.setTimeout(() => resolve(result), delay);
+      });
+    }
+    return Promise.resolve(result);
+  };
   builder.then = (resolve: (value: StubResult) => unknown, reject?: (reason: unknown) => unknown) =>
-    Promise.resolve(resolveResult()).then(resolve, reject);
-  builder.catch = (reject: (reason: unknown) => unknown) => Promise.resolve(resolveResult()).catch(reject);
-  builder.finally = (run: () => void) => Promise.resolve(resolveResult()).finally(run);
+    resultPromise().then(resolve, reject);
+  builder.catch = (reject: (reason: unknown) => unknown) => resultPromise().catch(reject);
+  builder.finally = (run: () => void) => resultPromise().finally(run);
   builder.single = () => Promise.resolve({ data: resolveList()[0] ?? null, error: null });
   builder.maybeSingle = () => builder.single();
   return builder;
@@ -1284,7 +1328,7 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
         job: visible('show_job', false) ? raw.job ?? null : null,
         website: visible('show_website', true) ? raw.website ?? null : null,
         phone_number: visible('show_phone', false) ? raw.phone_number ?? null : null,
-        founder_number: visible('show_founder_number', true) ? founder : null,
+        founder_number: visible('show_founder_number', false) ? founder : null,
       };
       if (readMode === 'incomplete') {
         // استجابة ناقصة (مفقود website): يجب أن يرفضها العميل كفشل قراءة
@@ -1720,7 +1764,10 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
           }
         })();
         if (rowsForTable) {
-          const built = blockFixtureBuilder(rowsForTable);
+          const built = blockFixtureBuilder(
+            rowsForTable,
+            table === 'posts' ? { textPostsFixture: readProfileTextPostsFixture() } : undefined,
+          );
           return table === 'profiles' ? trackProfileUpdate(built) : built;
         }
       }

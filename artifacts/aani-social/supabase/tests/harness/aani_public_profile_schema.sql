@@ -84,7 +84,7 @@ create table if not exists public.profiles (
   show_phone boolean not null default false,
   show_website boolean not null default true,
   founder_number integer not null default 0,
-  show_founder_number boolean not null default true,
+  show_founder_number boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

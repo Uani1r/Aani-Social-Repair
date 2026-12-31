@@ -31,7 +31,7 @@ function baseProfile(id: string, username: string, fullName: string) {
     show_post_views: false,
     show_phone: true,
     show_website: true,
-    show_founder_number: true,
+    show_founder_number: false,
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
   };
@@ -51,6 +51,7 @@ const FIXTURE = {
       website: 'https://a.example',
       phone_number: '07701234567',
       founder_number: 5,
+      show_founder_number: true,
     },
     [ACCOUNT_B]: {
       ...baseProfile(ACCOUNT_B, 'account_b', 'Account B'),
@@ -338,4 +339,46 @@ test('الرقم التأسيسي: يظهر 0 عندما يكون الإظهار
   await expect(privateMeta.locator('.founder-number-row')).toHaveCount(0);
   await expect(privateMeta).not.toContainText('# 0');
   await expect(page.locator('body')).not.toContainText('# 0');
+});
+
+test('الرقم التأسيسي خاص افتراضياً: يبدأ false ولا يُعرض حتى يفعّله صاحبه ثم يُخفى عند إلغائه', async ({ page }) => {
+  // الحساب B بحالة افتراضية show_founder_number=false: المفتاح مغلق والرقم غير معروض.
+  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
+  await openOwnEditor(page);
+  const founderToggle = page.getByRole('switch', { name: 'إظهار الرقم التأسيسي في الملف الشخصي العام' });
+  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
+
+  // حساب آخر لا يرى الرقم.
+  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
+  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('7');
+
+  // تفعيل المفتاح وحفظه يجعل الرقم ظاهراً للحساب الآخر.
+  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
+  await openOwnEditor(page);
+  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
+  await founderToggle.click();
+  await expect(founderToggle).toHaveAttribute('aria-checked', 'true');
+  await saveEditor(page);
+  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
+  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveText('7');
+
+  // إلغاء المفتاح وحفظه يخفي الرقم مرة أخرى.
+  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
+  await openOwnEditor(page);
+  await expect(founderToggle).toHaveAttribute('aria-checked', 'true');
+  await founderToggle.click();
+  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
+  await saveEditor(page);
+  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
+  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
+
+  // إعادة تحميل ملف صاحبه لا تفعّل الإظهار تلقائياً.
+  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+  await openOwnEditor(page);
+  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
 });

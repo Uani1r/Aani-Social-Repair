@@ -37,7 +37,7 @@ import { shouldShowPostViews } from '@/features/post-views/services/postViews';
 // حركة الدخول السينمائية: وحدة مستقلة بذاتها، لا يعرف هذا الملف من توقيتها ولا
 // من مراحلها شيئاً — فقط: هل الحساب مستحق؟ ثم نقط الربط (الكلاس/السمة) أدناه.
 import ProfileCinematicEntry, { useProfileCinematicEntry } from '@/features/profile-cinematic-entry/ProfileCinematicEntry';
-import { usePosts } from '@/hooks/usePosts';
+import { isPureProfileTextPost, usePosts } from '@/hooks/usePosts';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { requestContentRefresh } from '@/lib/contentRefresh';
 import { readSessionScreenState, writeSessionScreenState } from '@/lib/sessionScreenState';
@@ -352,7 +352,12 @@ function ProfileAvatarLightbox({ src, alt, onClose }: { src: string; alt: string
   );
 }
 
-type ProfileContentTab = 'posts' | 'videos' | 'reposts' | 'tagged';
+type ProfileContentTab =
+  | 'posts'
+  | 'text-posts'
+  | 'videos'
+  | 'reposts'
+  | 'tagged';
 
 function ProfileTabs({ activeTab, onChange }: {
   activeTab: ProfileContentTab;
@@ -368,6 +373,27 @@ function ProfileTabs({ activeTab, onChange }: {
           <rect x="14" y="3" width="7" height="7" rx="1" strokeWidth="1.5" />
           <rect x="14" y="14" width="7" height="7" rx="1" strokeWidth="1.5" />
           <rect x="3" y="14" width="7" height="7" rx="1" strokeWidth="1.5" />
+        </svg>
+      ),
+    },
+    {
+      id: 'text-posts' as const,
+      label: 'المنشورات الكتابية',
+      icon: (active: boolean) => (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 4H7.5A3.5 3.5 0 0 0 4 7.5v9A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5V12"/>
+          <path d="M18.3 3.7a1.9 1.9 0 0 1 2.7 2.7L12.6 14.8l-3.4.7.7-3.4L18.3 3.7Z"/>
         </svg>
       ),
     },
@@ -403,7 +429,10 @@ function ProfileTabs({ activeTab, onChange }: {
   ];
 
   return (
-    <div className="mt-4 flex items-center justify-around border-b border-[#2F3336] profile-page-reveal" aria-label="تبويبات الملف الشخصي">
+    <div
+      className="mt-4 flex w-full items-center border-b border-[#2F3336] profile-page-reveal"
+      aria-label="تبويبات الملف الشخصي"
+    >
       {tabs.map(({ id, label, icon }) => (
         <button
           key={id}
@@ -411,7 +440,7 @@ function ProfileTabs({ activeTab, onChange }: {
           aria-label={label}
           aria-current={activeTab === id ? 'page' : undefined}
           onClick={() => onChange(id)}
-          className="relative flex flex-1 flex-col items-center justify-center pb-3 pt-3"
+          className="relative flex min-w-0 flex-1 flex-col items-center justify-center pb-3 pt-3"
         >
           {icon(activeTab === id)}
           {activeTab === id && <span className="absolute bottom-0 h-[3px] w-12 rounded-t-sm bg-[#1D9BF0]" />}
@@ -670,7 +699,7 @@ export default function ProfilePage({
     profileContentTabOwnerRef.current = activeUserId;
     profileContentTabHydratedRef.current = false;
     const saved = readSessionScreenState<ProfileContentTab>(activeUserId, 'profile-content-tab', 'posts');
-    if (saved === 'posts' || saved === 'videos' || saved === 'reposts' || saved === 'tagged') {
+    if (saved === 'posts' || saved === 'text-posts' || saved === 'videos' || saved === 'reposts' || saved === 'tagged') {
       setProfileContentTab(saved);
     } else {
       setProfileContentTab('posts');
@@ -856,7 +885,7 @@ export default function ProfilePage({
   const [showBirthDateDraft, setShowBirthDateDraft] = useState(Boolean(person?.show_birth_date));
   const [showPhoneDraft, setShowPhoneDraft] = useState(Boolean(person?.show_phone));
   const [showWebsiteDraft, setShowWebsiteDraft] = useState(person?.show_website ?? true);
-  const [showFounderNumberDraft, setShowFounderNumberDraft] = useState(person?.show_founder_number ?? true);
+  const [showFounderNumberDraft, setShowFounderNumberDraft] = useState(person?.show_founder_number ?? false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const coverImageRef = useRef<HTMLImageElement>(null);
@@ -903,7 +932,7 @@ export default function ProfilePage({
 
   const fromSearch = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'search';
   const pageDirection = typeof document !== 'undefined' && document.documentElement.dir === 'ltr' ? 'ltr' : 'rtl';
-  const { posts, loading, refresh, error, repostsError } = usePosts('profile', activeUserId, currentUserId);
+  const { posts, textPosts, textPostsError, textPostsLoading, loading, refresh, error, repostsError } = usePosts('profile', activeUserId, currentUserId);
   // جلب بيانات الملف نفسه (المتابعون والأبرز والوسام): يُحفظ هنا ليُعاد تنفيذه ضمن
   // دورة التحديث الموحّدة مع usePosts عند السحب للتحديث — بلا إعادة تهيئة الصفحة
   // ولا مساس ببيانات التحرير أو التفضيلات.
@@ -937,6 +966,14 @@ export default function ProfilePage({
   const profileReposts = displayProfilePosts
     .filter(post => post.reposter_id === activeUserId)
     .sort((first, second) => Date.parse(second.created_at || '') - Date.parse(first.created_at || ''));
+  // تبويب المنشورات الكتابية: منشورات نصية خالصة لصاحب الملف المعروض وحده،
+  // من استعلام usePosts المستقل (لا تعتمد على اسم المستخدم أو معرف المشاهد).
+  const profileTextPosts = (Array.isArray(textPosts) ? textPosts : [])
+    .filter(post => post.user_id === activeUserId && isPureProfileTextPost(post, activeUserId))
+    .sort((first, second) => (
+      (Date.parse(second.created_at) || 0) - (Date.parse(first.created_at) || 0)
+      || first.id.localeCompare(second.id)
+    ));
 
   // حساب خاص لا يتابعه المشاهد (أو زائر بلا حساب): تُعرض المعلومات العامة فقط،
   // ويُمنع عرض المنشورات والريلز والريبوست والإشارات والقصص وأبرز القصص
@@ -960,7 +997,9 @@ export default function ProfilePage({
         ? profileReposts
         : profileContentTab === 'tagged'
           ? (Array.isArray(taggedPosts) ? taggedPosts : [])
-          : displayProfilePosts;
+          : profileContentTab === 'text-posts'
+            ? []
+            : displayProfilePosts;
     const signature = `${profileContentTab}:${visibleList.length}:${visibleList.slice(0, 12).map(post => post.id).join(',')}`;
     if (preloadSignatureRef.current === signature) return;
     preloadSignatureRef.current = signature;
@@ -1109,7 +1148,7 @@ export default function ProfilePage({
   const showPublicPhone = Boolean(person?.show_phone && profilePhone);
   const showPublicWebsite = Boolean((person?.show_website ?? true) && profileWebsiteUrl);
   const showPublicFounderNumber = Boolean(
-    person?.show_founder_number !== false
+    person?.show_founder_number === true
     && conditionalFieldsStatus === 'ready'
     && typeof profileFounderNumberRaw === 'number'
     && Number.isSafeInteger(profileFounderNumberRaw)
@@ -1300,7 +1339,7 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person?.show_birth_date));
     setShowPhoneDraft(Boolean(person?.show_phone));
     setShowWebsiteDraft(person?.show_website ?? true);
-    setShowFounderNumberDraft(person?.show_founder_number ?? true);
+    setShowFounderNumberDraft(person?.show_founder_number ?? false);
   }, [isEditingProfile, person?.id, person?.full_name, person?.display_name, person?.username, person?.bio, person?.city, person?.location, person?.job, person?.birth_date, person?.website, person?.phone_number, person?.show_city, person?.show_job, person?.show_birth_date, person?.show_phone, person?.show_website, person?.show_founder_number]);
 
   useEffect(() => {
@@ -1921,7 +1960,7 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person.show_birth_date));
     setShowPhoneDraft(Boolean(person.show_phone));
     setShowWebsiteDraft(person.show_website ?? true);
-    setShowFounderNumberDraft(person.show_founder_number ?? true);
+    setShowFounderNumberDraft(person.show_founder_number ?? false);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -1952,7 +1991,7 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person.show_birth_date));
     setShowPhoneDraft(Boolean(person.show_phone));
     setShowWebsiteDraft(person.show_website ?? true);
-    setShowFounderNumberDraft(person.show_founder_number ?? true);
+    setShowFounderNumberDraft(person.show_founder_number ?? false);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -4156,6 +4195,32 @@ export default function ProfilePage({
       {!isPrivateLocked && profileContentTab === 'tagged' && taggedLoading && (
         <GridSkeleton count={9} className="mt-4 gap-[2px] rounded-none profile-page-reveal" />
       )}
+      {!isPrivateLocked && profileContentTab === 'text-posts' && (
+        textPostsError ? (
+          <div className="mt-4 px-4 profile-page-reveal" dir="rtl">
+            <div role="alert" className="rounded-xl border border-[#2F3336] bg-neutral-900 p-5 text-center text-sm text-zinc-300">
+              <p>{textPostsError}</p>
+              <button type="button" onClick={() => void refresh()} className="mt-3 rounded-full bg-white px-4 py-2 font-semibold text-black">
+                إعادة المحاولة
+              </button>
+            </div>
+          </div>
+        ) : textPostsLoading ? null : profileTextPosts.length > 0 ? (
+          <div className="mt-4 flex flex-col gap-3 px-4 profile-page-reveal">
+            {profileTextPosts.map(post => (
+              <FeedPostCard
+                key={post.id}
+                post={post}
+                currentUserId={currentUserId}
+                onRefresh={() => void refresh()}
+                onOpenComments={onOpenComments}
+              />
+            ))}
+          </div>
+        ) : !error ? (
+          <EmptyState className="mt-4 min-h-64 profile-page-reveal" />
+        ) : null
+      )}
       {!loading && error && (
         <div className="mt-4 px-4 profile-page-reveal">
           <div role="alert" className="rounded-xl border border-[#2F3336] bg-neutral-900 p-5 text-center text-sm text-zinc-300">
@@ -4164,10 +4229,10 @@ export default function ProfilePage({
           </div>
         </div>
       )}
-      {!isPrivateLocked && !loading && !error && posts.length === 0 && profileContentTab !== 'tagged' && (
+      {!isPrivateLocked && !loading && !error && posts.length === 0 && profileContentTab !== 'tagged' && profileContentTab !== 'text-posts' && (
         <EmptyState className="mt-4 min-h-64 profile-page-reveal" />
       )}
-      {!isPrivateLocked && !loading && !error && (posts.length > 0 || profileContentTab === 'tagged') && (() => {
+      {!isPrivateLocked && !loading && !error && profileContentTab !== 'text-posts' && (posts.length > 0 || profileContentTab === 'tagged') && (() => {
         // شبكة إنستغرام: 3 أعمدة — الصور والفيديوهات والريلز فقط،
         // والمنشورات الكتابية (text) مستبعدة كلياً من الشبكة.
         // تبويب الفيديوهات: نفس الشبكة والحجم بالضبط لكن بقائمة

@@ -192,6 +192,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (username rules and admin usernames section)
         run: pnpm --filter @workspace/aani-social run test:username-admin
 
+      # فلترة تبويب «المنشورات الكتابية»: منشور نصي خالص لصاحب الملف فقط،
+      # بلا وسائط أو صوت أو إعادة نشر أو منشورات حساب آخر.
+      - name: Profile text posts filtering unit tests
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/hooks/usePosts.textPosts.test.ts
+
       # System UI / Edge-to-Edge على Android وiOS: ألوان الأشرطة والأيقونات،
       # SystemBars في Capacitor، وعدم تكرار معالجة Window Insets.
       - name: Unit tests @workspace/aani-social (system UI edge-to-edge)
@@ -2982,6 +2987,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/profile-phone-founder-fields.spec.ts --project=chromium --project=webkit
 
+      # تبويبات الملف الخمس: ترتيب RTL وتساوي العرض والأيقونات والمؤشر،
+      # وتبويب المنشورات الكتابية والفلترة والترقيم واستعادة التبويب.
+      - name: Run profile content tabs browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-content-tabs.spec.ts --project=chromium
+
       # هدية «باقة ورد» في نافذة الهدايا: Canvas حقيقي بحجم واضح داخل الخانة
       # السادسة، محتوى مرئي بلا قصّ أو خلفية سوداء، حركة وإعادة تشغيل عند
       # الاختيار، وتوقف الرسم بعد إغلاق النافذة — Chromium وحده، بلا شبكة.
@@ -4412,6 +4423,24 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
       - name: Re-apply the founder number zero display fix (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280204000000_aani_founder_number_zero_display_fix.sql
+
+      # حالة قديمة قبل الترحيل الجديد: حساب أُنشئ سابقاً مع show_founder_number=true
+      # وfounder_number=0. اختبار SQL يثبت تحوّل علم الإظهار إلى false بعد الترحيل.
+      - name: Seed a legacy account with show_founder_number true before the migration
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          insert into auth.users (id, email)
+          values ('f0000000-0000-4000-8000-000000000001', 'legacy_founder_visible@test.local')
+          on conflict (id) do nothing;
+          insert into public.profiles (id, username, full_name, founder_number, show_founder_number)
+          values ('f0000000-0000-4000-8000-000000000001', 'legacy_founder_visible', 'Legacy Founder Visible', 0, true)
+          on conflict (id) do update set founder_number = 0, show_founder_number = true;
+          SQL
+
+      - name: Apply founder number private by default migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280209000000_aani_founder_number_private_by_default.sql
+      - name: Re-apply founder number private by default migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280209000000_aani_founder_number_private_by_default.sql
 
       # كما في الإنتاج: Trigger التسجيل موجود ومفعّل على auth.users. الاختبارات
       # لا تحذفه ولا تعيد إنشائه، بل تتحقق من وجوده وتختبر الدالة القائمة عبره.
