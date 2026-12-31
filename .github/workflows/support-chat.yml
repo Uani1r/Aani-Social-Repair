@@ -145,10 +145,12 @@ jobs:
           set -euo pipefail
           for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
             test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
             case "$file" in
-              *.sources) sed -i '/packages\.microsoft\.com/d' "$file" ;;
+              *.sources) sudo rm -f "$file" ;;
               *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
             esac
+            echo "dropped packages.microsoft.com from $file"
           done
 
       - name: Install Chromium

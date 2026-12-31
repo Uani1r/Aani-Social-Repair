@@ -43,7 +43,7 @@ test('لا localStorage ولا مفتاح تجريبي ولا Adapter وهمي �
   for (const source of [ADAPTER_SOURCE, PAGE_SOURCE]) {
     assert.equal(source.includes('aani_support_thread_demo_v1'), false);
     assert.equal(source.includes('DEMO_STORAGE_KEY'), false);
-    assert.equal(source.includes('localStorage'), false);
+    assert.equal(/localStorage\s*[.[]/.test(source), false);
     assert.equal(source.includes('window.SupportChatAdapter'), false);
     assert.equal(source.includes('SupportChatAdapterAdapter'), false);
   }

@@ -445,6 +445,8 @@ end;
 $$;
 revoke all on function public.aani_support_ensure_thread(uuid, uuid, text)
   from public, anon, authenticated;
+grant execute on function public.aani_support_ensure_thread(uuid, uuid, text)
+  to service_role;
 
 -- ---------------------------------------------------------------------
 -- 6) دمج محادثة الزائر بالحساب — ذرّي وIdempotent وبلا حذف قبل النقل
@@ -620,6 +622,8 @@ end;
 $$;
 revoke all on function public.aani_support_link_guest(text, uuid)
   from public, anon, authenticated;
+grant execute on function public.aani_support_link_guest(text, uuid)
+  to service_role;
 
 -- إلغاء صلاحية رمز زائر عند تسجيل الخروج.
 create or replace function public.aani_support_revoke_guest(p_token_hash text)
@@ -640,6 +644,8 @@ end;
 $$;
 revoke all on function public.aani_support_revoke_guest(text)
   from public, anon, authenticated;
+grant execute on function public.aani_support_revoke_guest(text)
+  to service_role;
 
 -- ---------------------------------------------------------------------
 -- 6ب) إرسال رسالة المستخدم/الزائر ذرّياً مع ربط المرفق (Idempotent)
@@ -1073,6 +1079,8 @@ end;
 $$;
 revoke all on function public.aani_support_cleanup_expired(integer)
   from public, anon, authenticated;
+grant execute on function public.aani_support_cleanup_expired(integer)
+  to service_role;
 
 -- جدولة pg_cron إن توفرت (تنظيف الصفوف المنتهية؛ حذف الملفات عبر طابور
 -- outbox ونقطة الخادم /api/support/purge-expired). غياب pg_cron لا يفشل الترحيل.
