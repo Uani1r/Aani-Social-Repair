@@ -153,6 +153,7 @@ declare
   v_delivery public.notification_outbox_deliveries;
   v_auth jsonb;
   v_count integer;
+  v_status text;
 begin
   insert into public.call_sessions (call_id, caller_id, recipient_id, mode, status, offer)
   values (
@@ -193,9 +194,9 @@ begin
     raise exception 'ASSERT: the valid task must complete as sent';
   end if;
 
-  select status into v_task.status from public.notification_outbox where id = v_task.id;
-  if v_task.status <> 'sent' then
-    raise exception 'ASSERT: the task must be sent after completion, got %', v_task.status;
+  select status into v_status from public.notification_outbox where id = v_task.id;
+  if v_status <> 'sent' then
+    raise exception 'ASSERT: the task must be sent after completion, got %', v_status;
   end if;
 end $$;
 
@@ -551,7 +552,10 @@ begin
   if v_status <> 'failed/hidden_account' then
     raise exception 'ASSERT: the cancelled task must keep its final state, got %', v_status;
   end if;
-  if (select dispatch_authorized_at from public.notification_outbox_deliveries where id = v_delivery.id) is not null then
+  if exists (
+    select 1 from public.notification_outbox_deliveries
+    where id = v_delivery.id and dispatch_authorized_at is not null
+  ) then
     raise exception 'ASSERT: a cancelled delivery must carry no dispatch authorization';
   end if;
 end $$;
