@@ -12,12 +12,14 @@ set client_min_messages = warning;
 insert into auth.users (id, email) values
   ('f0000000-0001-4000-8000-000000000001', 'mg_target_one@example.com'),
   ('f0000000-0001-4000-8000-000000000002', 'mg_target_two@example.com'),
-  ('f0000000-0001-4000-8000-000000000003', 'mg_target_three@example.com')
+  ('f0000000-0001-4000-8000-000000000003', 'mg_target_three@example.com'),
+  ('f0000000-0001-4000-8000-000000000004', 'mg_target_four@example.com')
 on conflict (id) do nothing;
 insert into public.profiles (id, username, full_name, created_at) values
   ('f0000000-0001-4000-8000-000000000001', 'mg_target_one', 'Manual Target One', now() - interval '4 days'),
   ('f0000000-0001-4000-8000-000000000002', 'mg_target_two', 'Manual Target Two', now() - interval '3 days'),
-  ('f0000000-0001-4000-8000-000000000003', 'mg_target_three', 'Manual Target Three', now() - interval '2 days')
+  ('f0000000-0001-4000-8000-000000000003', 'mg_target_three', 'Manual Target Three', now() - interval '2 days'),
+  ('f0000000-0001-4000-8000-000000000004', 'mg_target_four', 'Manual Target Four', now() - interval '1 day')
 on conflict (id) do update set username = excluded.username;
 
 insert into public.username_registry
@@ -340,12 +342,20 @@ do $$
 declare
   v_result jsonb;
 begin
-  v_result := public.aani_admin_grant_premium_username('manualowned', 'mg_target_one');
+  v_result := public.aani_admin_grant_premium_username('manualowned', 'mg_target_four');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: a manual reservation owned by another account must be refused (%)', v_result;
   end if;
   if (v_result ->> 'error') is distinct from 'هذا الاسم المميز ممنوح لحساب آخر.' then
     raise exception 'ASSERT: the refusal must report the other owner (%)', v_result;
+  end if;
+  if not exists (
+    select 1
+    from public.profiles
+    where id = 'f0000000-0001-4000-8000-000000000004'
+      and username = 'mg_target_four'
+  ) then
+    raise exception 'ASSERT: refusing the grant must not change mg_target_four username';
   end if;
 
   -- mg_target_one يملك اسماً مميزاً ثم يُطلب منحه حجزاً يدوياً.

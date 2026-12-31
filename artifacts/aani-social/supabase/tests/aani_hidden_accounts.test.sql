@@ -19,10 +19,14 @@
 
 \set ON_ERROR_STOP on
 set client_min_messages = warning;
--- مخطط الاختبار المحلي يجب أن يطابق عمود كتم المحادثة الذي
--- تقرؤه دالة aani_enqueue_push_outbox الموجودة في سلسلة الترحيلات.
--- هذا تعديل على قاعدة الاختبار المؤقتة فقط، وليس ترحيلاً إنتاجياً.
+-- توافق مخطط قاعدة الاختبار المؤقتة مع الأعمدة التي تقرؤها
+-- aani_enqueue_push_outbox في سلسلة الترحيلات.
+-- الترحيل التاريخي ينشئ user_a/user_b، بينما دالة الإشعارات
+-- تقرأ user_id/other_user_id/is_muted.
+-- هذه الأعمدة للاختبار المؤقت فقط، ولا تعدّل أي مخطط إنتاجي.
 alter table public.message_conversation_settings
+  add column if not exists user_id uuid,
+  add column if not exists other_user_id uuid,
   add column if not exists is_muted boolean not null default false;
 
 -- ---------------------------------------------------------------------
