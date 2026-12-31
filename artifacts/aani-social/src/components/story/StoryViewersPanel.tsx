@@ -155,7 +155,9 @@ export default function StoryViewersPanel({
           )}
           {!storyViewsLoading && !storyViewsError && storyViewers.length > 0 && (
             <ul className="space-y-2">
-              {storyViewers.map((item: StoryViewerEntry) => (
+              {storyViewers.map((item: StoryViewerEntry) => {
+                const viewerUsername = cleanUsername(item.viewer?.username);
+                return (
                 <li
                   key={`${currentStory.id}:${item.user_id}`}
                   dir="rtl"
@@ -166,8 +168,10 @@ export default function StoryViewersPanel({
                     <Avatar profile={item.viewer} />
                     <div className="min-w-0 flex-1">
                       <UserIdentity
+                        userId={item.viewer?.id ?? item.user_id}
                         name={storyViewerDisplayName(item.viewer)}
-                        username={cleanUsername(item.viewer?.username) || 'اسم المستخدم غير متاح'}
+                        username={viewerUsername || undefined}
+                        usernameFallback="اسم المستخدم غير متاح"
                         verified={(item.viewer as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                         nameClassName="text-xs font-semibold text-white"
                         usernameClassName="text-[10px] text-zinc-400"
@@ -223,7 +227,8 @@ export default function StoryViewersPanel({
                     </DropdownMenu>
                   </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
 

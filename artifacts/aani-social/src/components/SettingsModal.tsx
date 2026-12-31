@@ -206,6 +206,7 @@ export default function SettingsModal({
               <div className="flex items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.035] p-3.5">
                 <Avatar profile={currentProfile} large />
                 <UserIdentity
+                  userId={currentProfile?.id}
                   name={displayName(currentProfile)}
                   username={currentProfile?.username}
                   verified={(currentProfile as { is_verified?: boolean } | null | undefined)?.is_verified === true}

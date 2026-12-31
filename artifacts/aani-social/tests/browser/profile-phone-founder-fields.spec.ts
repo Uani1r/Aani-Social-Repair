@@ -165,6 +165,7 @@ test('تعديل الهاتف والموقع وحفظهما ثم إعادة تح
   expect(update.phone_number).toBe('07709998888');
   expect(update.website).toBe('https://new.example/path');
   expect(update).not.toHaveProperty('founder_number');
+  expect(update).not.toHaveProperty('show_founder_number');
 
   // إعادة تحميل الصفحة: القيم المحفوظة تبقى ولا تُصفّر عند فتح التعديل.
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -227,25 +228,26 @@ test('استجابة aani_public_profile الناقصة لا تسمح بحفظ n
   await expect(page.locator('#profile-edit-website')).toHaveValue('https://a.example');
 });
 
-test('إظهار وإخفاء الهاتف والموقع والرقم التأسيسي يظهر للحساب الآخر حسب الأعلام', async ({ page }) => {
+test('إظهار وإخفاء الهاتف والموقع يظهر للحساب الآخر حسب الأعلام، والرقم التأسيسي أُزيل من الملف', async ({ page }) => {
   await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
   await openOwnEditor(page);
 
   const phoneToggle = page.getByRole('switch', { name: 'إظهار رقم الهاتف في الملف الشخصي العام' });
   const websiteToggle = page.getByRole('switch', { name: 'إظهار الموقع الإلكتروني في الملف الشخصي العام' });
-  const founderToggle = page.getByRole('switch', { name: 'إظهار الرقم التأسيسي في الملف الشخصي العام' });
   await expect(phoneToggle).toHaveAttribute('aria-checked', 'false');
+  // لا يوجد خيار إظهار/إخفاء للرقم التأسيسي في تعديل الملف.
+  await expect(page.getByRole('switch', { name: 'إظهار الرقم التأسيسي في الملف الشخصي العام' })).toHaveCount(0);
+  await expect(page.locator('#profile-edit-founder-number')).toHaveCount(0);
   await phoneToggle.click();
   await websiteToggle.click();
-  await founderToggle.click();
   await saveEditor(page);
 
-  // الحساب A يعرض ملف B: الحقول الثلاثة ظاهرة الآن.
+  // الحساب A يعرض ملف B: الهاتف والموقع ظاهران، والرقم التأسيسي ليس في معلومات الملف.
   await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
   const meta = page.locator('.profile-public-meta');
   await expect(meta).toContainText('07801112223');
   await expect(meta.locator('a')).toHaveAttribute('href', 'https://b.example/');
-  await expect(meta.locator('.founder-number-row')).toHaveText('7');
+  await expect(meta.locator('.founder-number-row')).toHaveCount(0);
   await expect(meta.locator('.profile-public-phone')).toHaveAttribute('dir', 'ltr');
 
   // B يخفي الحقول مرة أخرى، ثم يقرأ A الملف: لا أثر لأي قيمة مخفية في الصفحة.
@@ -253,7 +255,6 @@ test('إظهار وإخفاء الهاتف والموقع والرقم التأ�
   await openOwnEditor(page);
   await page.getByRole('switch', { name: 'إظهار رقم الهاتف في الملف الشخصي العام' }).click();
   await page.getByRole('switch', { name: 'إظهار الموقع الإلكتروني في الملف الشخصي العام' }).click();
-  await page.getByRole('switch', { name: 'إظهار الرقم التأسيسي في الملف الشخصي العام' }).click();
   await saveEditor(page);
 
   await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
@@ -265,120 +266,79 @@ test('إظهار وإخفاء الهاتف والموقع والرقم التأ�
   await expect(page.locator('body')).not.toContainText('b.example');
 });
 
-test('الرقم التأسيسي: يظهر 0 عندما يكون الإظهار مفعّلاً، ويظهر الرقم الصحيح RTL، والترتيب مطلوب', async ({ page }) => {
-  // B برقم تأسيسي صفري وأعلام إظهار مفعّلة: يظهر عنصر الرقم التأسيسي 0.
-  await openProfile(page, {
-    account: 'account-a',
-    profileId: ACCOUNT_B,
-    overrides: {
-      [ACCOUNT_B]: { founder_number: 0, show_phone: true, show_website: true, show_founder_number: true },
-    },
-  });
-  const metaB = page.locator('.profile-public-meta');
-  await expect(metaB).toContainText('07801112223');
-  const founderZero = metaB.locator('.founder-number-row');
-  await expect(founderZero).toHaveText('0');
-  await expect(founderZero.locator('.founder-number-icon')).toHaveCount(1);
-  await expect(founderZero).toHaveAttribute('dir', 'rtl');
-
-  const founderStyles = await founderZero.evaluate((element) => {
-    const row = getComputedStyle(element);
-    const icon = element.querySelector('svg');
-    if (!icon) throw new Error('Founder number icon is missing');
-    const iconStyle = getComputedStyle(icon);
-    return {
-      fontSize: row.fontSize,
-      gap: row.gap,
-      color: row.color,
-      borderWidth: row.borderTopWidth,
-      padding: row.padding,
-      iconWidth: iconStyle.width,
-      iconHeight: iconStyle.height,
-      iconStrokeWidth: iconStyle.strokeWidth,
-    };
-  });
-  expect(founderStyles).toEqual({
-    fontSize: '13.5px',
-    gap: '8px',
-    color: 'rgb(209, 213, 219)',
-    borderWidth: '0px',
-    padding: '0px',
-    iconWidth: '18px',
-    iconHeight: '18px',
-    iconStrokeWidth: '1.75px',
-  });
-
-  // A بكل الحقول ظاهرة: الترتيب الوظيفة، الموقع، الميلاد، الموقع الإلكتروني، الهاتف، الرقم التأسيسي.
-  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_A });
-  const metaA = page.locator('.profile-public-meta');
-  await expect(metaA.locator('.founder-number-row')).toHaveText('5');
-  await expect(metaA.locator('.founder-number-row')).toHaveAttribute('dir', 'rtl');
-  const items = await metaA.locator('.profile-public-meta-item').evaluateAll(nodes =>
-    nodes.map(node => (node.textContent ?? '').trim()),
-  );
-  const findIndex = (text: string) => items.findIndex(item => item.includes(text));
-  expect(findIndex('Engineer')).toBeGreaterThanOrEqual(0);
-  expect(findIndex('Baghdad')).toBeGreaterThan(findIndex('Engineer'));
-  // تاريخ الميلاد يُنسَّق بـ Intl('ar')؛ تقبل WebKit أرقاماً عربية-هندية أيضاً.
-  const birthIndex = items.findIndex(item => item.includes('1990') || item.includes('١٩٩٠'));
-  expect(birthIndex).toBeGreaterThan(findIndex('Baghdad'));
-  expect(findIndex('a.example')).toBeGreaterThan(birthIndex);
-  expect(findIndex('07701234567')).toBeGreaterThan(findIndex('a.example'));
-  const founderNumberIndex = items.findIndex(item => item.trim() === '5');
-  expect(founderNumberIndex).toBeGreaterThan(findIndex('07701234567'));
-
-  // خصوصية: show_founder_number false مع رقم 0 → لا أثر للرقم التأسيسي.
-  await openProfile(page, {
-    account: 'account-a',
-    profileId: ACCOUNT_B,
-    overrides: {
-      [ACCOUNT_B]: { founder_number: 0, show_phone: true, show_website: true, show_founder_number: false },
-    },
-  });
-  const privateMeta = page.locator('.profile-public-meta');
-  await expect(privateMeta.locator('.founder-number-row')).toHaveCount(0);
-  await expect(privateMeta).not.toContainText('# 0');
-  await expect(page.locator('body')).not.toContainText('# 0');
+test('الرقم التأسيسي أُزيل بالكامل من معلومات الملف ومن Edit Profile', async ({ page }) => {
+  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
+  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
+  await expect(page.locator('.profile-public-meta')).not.toContainText('7');
+  await openOwnEditor(page);
+  await expect(page.getByRole('switch', { name: 'إظهار الرقم التأسيسي في الملف الشخصي العام' })).toHaveCount(0);
+  await expect(page.locator('#profile-edit-founder-number')).toHaveCount(0);
+  await expect(page.locator('.profile-edit-overlay')).not.toContainText('الرقم التأسيسي');
 });
 
-test('الرقم التأسيسي خاص افتراضياً: يبدأ false ولا يُعرض حتى يفعّله صاحبه ثم يُخفى عند إلغائه', async ({ page }) => {
-  // الحساب B بحالة افتراضية show_founder_number=false: المفتاح مغلق والرقم غير معروض.
-  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
-  await openOwnEditor(page);
-  const founderToggle = page.getByRole('switch', { name: 'إظهار الرقم التأسيسي في الملف الشخصي العام' });
-  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
-  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
+test('قائمة اليوزر: تفتح بالضغط على username وتعرض #0 وتاريخ ووقت الإنشاء ثم تُغلق بالنقر مرة أخرى أو Escape أو خارجها', async ({ page }) => {
+  await openProfile(page, {
+    account: 'account-a',
+    profileId: ACCOUNT_B,
+    overrides: {
+      [ACCOUNT_B]: {
+        founder_number: 0,
+        show_founder_number: false,
+        created_at: '2020-05-15T17:08:00.000Z',
+      },
+    },
+  });
+  const trigger = page.locator('.profile-header-username');
+  await expect(trigger).toHaveText('account_b');
+  // الشكل الأصلي: بلا أيقونة أو سهم بجانب اليوزر.
+  await expect(page.locator('.profile-header-identity .js-username-trigger svg')).toHaveCount(0);
+  await expect(page.locator('.micro-account-popover')).toHaveCount(0);
 
-  // حساب آخر لا يرى الرقم.
-  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
-  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
-  await expect(page.locator('body')).not.toContainText('7');
+  const urlBefore = page.url();
+  await trigger.click();
+  const popover = page.locator('.micro-account-popover.is-open');
+  await expect(popover).toBeVisible();
+  await expect(popover.locator('.mp-number')).toContainText('#0');
+  await expect(popover.locator('.mp-divider')).toHaveCount(1);
+  await expect(popover.locator('.mp-date')).toContainText(/2020|٢٠٢٠/);
+  await expect(popover.locator('.mp-time')).toContainText(/[0-9٠-٩]/);
+  expect(page.url()).toBe(urlBefore);
 
-  // تفعيل المفتاح وحفظه يجعل الرقم ظاهراً للحساب الآخر.
-  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
-  await openOwnEditor(page);
-  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
-  await founderToggle.click();
-  await expect(founderToggle).toHaveAttribute('aria-checked', 'true');
-  await saveEditor(page);
-  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
-  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveText('7');
+  // الضغط على اليوزر نفسه يغلقها.
+  await trigger.click();
+  await expect(page.locator('.micro-account-popover')).toHaveCount(0);
 
-  // إلغاء المفتاح وحفظه يخفي الرقم مرة أخرى.
-  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
-  await openOwnEditor(page);
-  await expect(founderToggle).toHaveAttribute('aria-checked', 'true');
-  await founderToggle.click();
-  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
-  await saveEditor(page);
-  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
-  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
+  // Escape يغلقها.
+  await trigger.click();
+  await expect(page.locator('.micro-account-popover.is-open')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.micro-account-popover')).toHaveCount(0);
 
-  // إعادة تحميل ملف صاحبه لا تفعّل الإظهار تلقائياً.
-  await openProfile(page, { account: 'account-b', profileId: ACCOUNT_B });
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await waitForWelcomeToPass(page);
-  await openOwnEditor(page);
-  await expect(founderToggle).toHaveAttribute('aria-checked', 'false');
-  await expect(page.locator('.profile-public-meta .founder-number-row')).toHaveCount(0);
+  // الضغط خارج القائمة يغلقها.
+  await trigger.click();
+  await expect(page.locator('.micro-account-popover.is-open')).toBeVisible();
+  await page.locator('.profile-public-meta').click({ position: { x: 5, y: 5 } });
+  await expect(page.locator('.micro-account-popover')).toHaveCount(0);
+});
+
+test('قائمة اليوزر تعرض #7 حتى مع show_founder_number=false، وعند فشل التحميل لا تعرض قيماً وهمية', async ({ page }) => {
+  await openProfile(page, {
+    account: 'account-a',
+    profileId: ACCOUNT_B,
+    overrides: { [ACCOUNT_B]: { founder_number: 7, show_founder_number: false } },
+  });
+  await page.locator('.profile-header-username').click();
+  await expect(page.locator('.micro-account-popover.is-open .mp-number')).toContainText('#7');
+
+  // فشل قراءة المصدر: رسالة خطأ مختصرة وزر إعادة محاولة بلا رقم أو تاريخ وهميين.
+  await page.evaluate(() => window.localStorage.setItem('aani-profile-fields-fail-read', '1'));
+  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B, readFails: true });
+  await page.locator('.profile-header-username').click();
+  const failed = page.locator('.micro-account-popover.is-open');
+  await expect(failed).toBeVisible();
+  await expect(failed.locator('.mp-number')).toHaveCount(0);
+  await expect(failed.locator('.mp-date')).toHaveCount(0);
+  await expect(failed.locator('.mp-time')).toHaveCount(0);
+  await expect(failed.locator('.mp-error')).toBeVisible();
+  await expect(failed.getByRole('button', { name: 'إعادة المحاولة' })).toBeVisible();
 });

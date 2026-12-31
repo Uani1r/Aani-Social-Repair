@@ -225,29 +225,18 @@ export const CommentItem: React.FC<CommentItemProps> = ({
         <div className="comment-content min-w-0 flex-1">
           <div className="comment-header">
             <div className="comment-author-line">
-              <div
-                className="contents"
-                role={onOpenProfile ? 'link' : undefined}
-                tabIndex={onOpenProfile ? 0 : undefined}
-                aria-label={onOpenProfile ? `الملف الشخصي لـ ${authorName}` : undefined}
-                onClick={onOpenProfile ? () => onOpenProfile(comment.user_id) : undefined}
-                onKeyDown={onOpenProfile ? event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onOpenProfile(comment.user_id);
-                  }
-                } : undefined}
-              >
-                <UserIdentity
-                  name={authorName}
-                  username={cleanUsername(author?.username)}
-                  verified={author?.is_verified === true}
-                  className="comment-author-identity"
-                  nameClassName="comment-author-name"
-                  usernameClassName="comment-author-username"
-                  badgeGapPx={IDENTITY_BADGE_GAP_PX}
-                />
-              </div>
+              <UserIdentity
+                userId={comment.user_id}
+                name={authorName}
+                username={cleanUsername(author?.username)}
+                verified={author?.is_verified === true}
+                className="comment-author-identity"
+                nameClassName="comment-author-name"
+                usernameClassName="comment-author-username"
+                badgeGapPx={IDENTITY_BADGE_GAP_PX}
+                onNameActivate={onOpenProfile ? () => onOpenProfile(comment.user_id) : undefined}
+                nameAriaLabel={onOpenProfile ? `الملف الشخصي لـ ${authorName}` : undefined}
+              />
               <div className="comment-author-meta">
                 <time className="comment-time">
                   {formatRelativeTime(comment.created_at)}

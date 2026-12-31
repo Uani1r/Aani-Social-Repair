@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 
 import Avatar from './Avatar';
 import FitSingleLineName from './FitSingleLineName';
 import VerifiedBadge from './VerifiedBadge';
+import UsernamePopover from './UsernamePopover';
 import { ListSkeleton } from './Skeletons';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
@@ -53,6 +54,7 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
 }) {
   // زر الرجوع (الهاتف/المتصفح) يغلق قائمة الإعجابات دون مغادرة الصفحة
   useOverlayBack(open, onClose);
+  const [, navigate] = useLocation();
   const [users, setUsers] = useState<LikeUser[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -260,18 +262,30 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
               {sortedUsers.map(user => {
                 const name = displayName(user.profile);
                 const username = cleanUsername(user.profile.username);
+                const profileHref = `/profile/${encodeURIComponent(user.id)}`;
                 return (
                   <li key={user.id} dir="rtl" className="flex min-w-0 flex-row flex-wrap items-center gap-3 rounded-xl px-1 py-2" data-name-row="true">
-                    <Link
-                      href={`/profile/${encodeURIComponent(user.id)}`}
-                      aria-label={`الملف الشخصي لـ ${name}`}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
+                    <div
                       onClick={() => {
                         // تحرير مدخل الرجوع قبل التنقل حتى لا يستهلكه إغلاق القائمة.
                         releaseOverlayBackForNavigation();
                         onClose();
+                        navigate(profileHref);
                       }}
+                      className="relative flex min-w-0 flex-1 cursor-pointer items-center gap-3"
                     >
+                      <Link
+                        href={profileHref}
+                        aria-label={`الملف الشخصي لـ ${name}`}
+                        className="absolute inset-0 z-0 cursor-pointer rounded-xl"
+                        onClick={event => {
+                          // الضغط على اليوزر وحده لا يصل إلى الرابط الأب.
+                          event.stopPropagation();
+                          releaseOverlayBackForNavigation();
+                          onClose();
+                        }}
+                      />
+                      <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
                       <Avatar profile={user.profile} />
                       <div className="min-w-0 flex-1 text-right" dir="rtl">
                         <div
@@ -298,10 +312,13 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
                           className="min-w-0 max-w-full"
                           contentClassName="text-right leading-5 text-[#a0a0a0] text-[13px]"
                         >
-                          {username || 'اسم المستخدم غير متاح'}
+                          {username ? (
+                            <UsernamePopover userId={user.id} username={username}>{username}</UsernamePopover>
+                          ) : 'اسم المستخدم غير متاح'}
                         </FitSingleLineName>
                       </div>
-                    </Link>
+                      </div>
+                    </div>
                     {user.id !== currentUserId && currentUserId && (
                       <FollowButton
                         targetUserId={user.id}

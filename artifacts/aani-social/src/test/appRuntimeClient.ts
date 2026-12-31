@@ -1324,13 +1324,18 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
         ? raw.founder_number
         : null;
       const row: Record<string, unknown> = {
+        id: targetId,
+        username: raw.username ?? null,
+        created_at: typeof raw.created_at === 'string' ? raw.created_at : null,
         city: visible('show_city', true) ? raw.city ?? null : null,
         location: visible('show_city', true) ? raw.location ?? null : null,
         birth_date: visible('show_birth_date', false) ? raw.birth_date ?? null : null,
         job: visible('show_job', false) ? raw.job ?? null : null,
         website: visible('show_website', true) ? raw.website ?? null : null,
         phone_number: visible('show_phone', false) ? raw.phone_number ?? null : null,
-        founder_number: visible('show_founder_number', false) ? founder : null,
+        // الرقم التأسيسي متاح لكل مستخدم مصادق عليه بلا اعتماد على العلم،
+        // والصفر قيمة صحيحة لا null.
+        founder_number: founder,
       };
       if (readMode === 'incomplete') {
         // استجابة ناقصة (مفقود website): يجب أن يرفضها العميل كفشل قراءة
@@ -1339,7 +1344,19 @@ function rpcResult(name: string, fixtures: RpcFixtures, params?: Record<string, 
       }
       return { data: [row], error: null };
     }
-    return { data: [{ city: null, location: null, birth_date: null, job: null }], error: null };
+    return {
+      data: [{
+        id: currentUserId,
+        username: null,
+        created_at: '2026-01-01T00:00:00.000Z',
+        city: null,
+        location: null,
+        birth_date: null,
+        job: null,
+        founder_number: 0,
+      }],
+      error: null,
+    };
   }
   // استحقاق حركة الدخول السينمائية (`__aaniCinematicEntryFixture`): لا استحقاق
   // افتراضياً، و'granted' يمنحه، و'error' يحاكي فشل القراءة (الواجهة الأصلية).

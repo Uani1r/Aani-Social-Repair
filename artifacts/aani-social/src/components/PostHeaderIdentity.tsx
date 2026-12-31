@@ -1,14 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { MoreHorizontal, X } from 'lucide-react';
 
 import Avatar from '@/components/Avatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
+import UsernamePopover from '@/components/UsernamePopover';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { IDENTITY_BADGE_GAP_PX } from '@/lib/textLayout';
-import { displayName, getPostMentions, taggedMentionDisplayName, type Post, type PostMetadataTag, type Profile } from '@/lib/types';
+import { cleanUsername, displayName, getPostMentions, taggedMentionDisplayName, type Post, type PostMetadataTag, type Profile } from '@/lib/types';
 
 type PostHeaderIdentityProps = {
   post: Post;
@@ -79,14 +80,20 @@ export default function PostHeaderIdentity({
   );
 
   // منشورات الإشارة: يظهر الاسم فقط (اسم الناشر و اسم المشار إليه) دون سطر اليوزرات
-  const usernameNode = primary?.profileId ? undefined : (post.author?.username || 'user');
+  const authorUsername = primary?.profileId ? undefined : cleanUsername(post.author?.username);
+  const usernameNode = primary?.profileId ? undefined : (authorUsername || undefined);
+  const usernameFallback = primary?.profileId ? undefined : (authorUsername ? undefined : 'user');
 
   return (
     <>
       <UserIdentity
+        userId={authorUsername ? post.user_id : undefined}
         name={nameNode}
         nameText={nameText}
         username={usernameNode}
+        usernameFallback={usernameFallback}
+        founderNumber={post.author?.founder_number}
+        createdAt={post.author?.created_at}
         verified={(post.author as { is_verified?: boolean } | undefined)?.is_verified === true}
         className={className}
         nameClassName={nameClassName}
@@ -108,6 +115,7 @@ type TaggedUsersSheetProps = {
 };
 
 function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
+  const [, navigate] = useLocation();
   const [profiles, setProfiles] = useState<Map<string, Profile>>(new Map());
 
   // اجلب بيانات الملفات الحقيقية (الصورة والاسم الكامل) للمشار إليهم
@@ -165,14 +173,27 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
             avatar_url: null,
             bio: '',
           };
+          const profileHref = `/profile/${encodeURIComponent(profileId)}`;
           return (
-            <Link
+            <div
               key={mention.profileId || mention.label}
-              href={`/profile/${encodeURIComponent(profileId)}`}
-              onClick={onClose}
-              className="flex w-full flex-wrap items-center gap-3 rounded-2xl px-2 py-2 text-right transition hover:bg-white/10"
+              onClick={() => {
+                onClose();
+                navigate(profileHref);
+              }}
+              className="relative flex w-full flex-wrap items-center gap-3 rounded-2xl px-2 py-2 text-right transition hover:bg-white/10"
               data-name-row="true"
             >
+              <Link
+                href={profileHref}
+                aria-label={`الملف الشخصي لـ ${taggedMentionDisplayName(mention)}`}
+                className="absolute inset-0 z-0 rounded-2xl"
+                onClick={event => {
+                  event.stopPropagation();
+                  onClose();
+                }}
+              />
+              <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
               <Avatar profile={profile} large />
               <div className="min-w-0 flex-1">
                 <div
@@ -199,10 +220,11 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
                   className="min-w-0 max-w-full"
                   contentClassName="text-[11px] text-white/50"
                 >
-                  @{mention.label}
+                  @<UsernamePopover userId={profileId} username={mention.label}>{mention.label}</UsernamePopover>
                 </FitSingleLineName>
               </div>
-            </Link>
+              </div>
+            </div>
           );
         })}
       </section>

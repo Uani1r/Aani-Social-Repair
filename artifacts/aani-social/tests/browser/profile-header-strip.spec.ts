@@ -681,7 +681,7 @@ test.describe('شريط رأس الملف الشخصي', () => {
           ? 'logo'
           : child.matches(separator)
             ? 'separator'
-            : child.matches(username)
+            : child.matches(username) || child.querySelector(username)
               ? 'username'
               : child.tagName.toLowerCase()
       ));

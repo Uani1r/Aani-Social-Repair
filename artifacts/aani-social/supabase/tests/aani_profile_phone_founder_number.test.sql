@@ -127,8 +127,8 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 
 select public.aani_pf_test_assert(
-  (select founder_number from public.aani_public_profile('d0000000-0000-0000-0000-000000000005'::uuid)) is null,
-  'a new account founder number must stay hidden from another viewer without opt-in'
+  (select founder_number from public.aani_public_profile('d0000000-0000-0000-0000-000000000005'::uuid)) = 8,
+  'a new account founder number must be visible to an authenticated viewer regardless of show_founder_number'
 );
 
 reset role;
@@ -159,8 +159,8 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', :'A', false);
 
 select public.aani_pf_test_assert(
-  (select founder_number from public.aani_public_profile('d0000000-0000-0000-0000-000000000005'::uuid)) is null,
-  'disabling show_founder_number must hide the founder number again'
+  (select founder_number from public.aani_public_profile('d0000000-0000-0000-0000-000000000005'::uuid)) = 8,
+  'disabling show_founder_number must not hide the founder number from an authenticated viewer'
 );
 
 reset role;
@@ -199,8 +199,8 @@ select set_config('request.jwt.claim.sub', :'B', false);
 select public.aani_pf_test_assert(
   (select phone_number from public.aani_public_profile(:'A'::uuid)) is null
   and (select website from public.aani_public_profile(:'A'::uuid)) is null
-  and (select founder_number from public.aani_public_profile(:'A'::uuid)) is null,
-  'hidden phone/website/founder must be null for others'
+  and (select founder_number from public.aani_public_profile(:'A'::uuid)) = 1,
+  'hidden phone/website must stay null while founder_number is visible to authenticated viewers'
 );
 
 reset role;
