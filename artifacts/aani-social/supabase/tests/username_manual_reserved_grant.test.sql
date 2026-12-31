@@ -586,19 +586,25 @@ values
    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin', 'منح يدوي');
 
 -- manualmismatch: صف claimed باسم لا يحمله مالكه في profiles ⇒ لا إثبات.
+insert into auth.users (id, email) values
+  ('abababab-abab-4aba-8aba-abababababab', 'mismatch@example.com')
+on conflict (id) do nothing;
+insert into public.profiles (id, username, full_name, created_at) values
+  ('abababab-abab-4aba-8aba-abababababab', 'mismatchholder', 'Mismatch Holder', now() - interval '3 days')
+on conflict (id) do update set username = excluded.username;
 delete from public.username_registry_audit where username = 'manualmismatch';
 delete from public.username_registry where username = 'manualmismatch';
 insert into public.username_registry
   (username, state, user_id, actor_id, actor_kind, reason, reserved_until, created_at, updated_at)
 values
-  ('manualmismatch', 'claimed', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  ('manualmismatch', 'claimed', 'abababab-abab-4aba-8aba-abababababab',
    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin', 'منح اسم مستخدم مميز', null, now(), now());
 insert into public.username_registry_audit
   (username, previous_state, new_state, new_user_id, actor_id, actor_kind, reason)
 values
   ('manualmismatch', 'available', 'reserved', null, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin',
    'حجز يدوي من الإدارة'),
-  ('manualmismatch', 'reserved', 'claimed', 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  ('manualmismatch', 'reserved', 'claimed', 'abababab-abab-4aba-8aba-abababababab',
    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin', 'منح يدوي');
 
 do $$

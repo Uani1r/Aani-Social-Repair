@@ -29,6 +29,11 @@ alter table public.message_conversation_settings
   add column if not exists other_user_id uuid,
   add column if not exists is_muted boolean not null default false;
 
+-- منح قراءة anon لجداول المحتوى العامة كما في قاعدة Supabase الفعلية،
+-- حتى تختبر سياسات anon بدل رفض الصلاحية.
+-- هذا منح لقاعدة الاختبار المؤقتة فقط، ولا يعدّل أي ترحيل إنتاجي.
+grant select on public.posts, public.stories, public.comments to anon;
+
 -- ---------------------------------------------------------------------
 -- 0) الجدول يبدأ فارغاً، والصلاحيات وحدود الوصول
 -- ---------------------------------------------------------------------
