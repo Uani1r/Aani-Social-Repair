@@ -112,14 +112,14 @@ insert into public.aani_admin_accounts (user_id, capability)
 values ('44444444-4444-4444-8444-444444444444', 'admin')
 on conflict (user_id) do update set capability = 'admin';
 
--- المنشورات والقصص والتعليقات.
+-- المنشورات والقصص والتعليقات (منشورات نصية: لا تشترط وسائط في قيد النوع).
 insert into public.posts (id, user_id, content, type, destination, visibility) values
   ('aaaaaaaa-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111',
-   'منشور صاحب مخفي', 'photo', 'feed', 'public'),
+   'منشور صاحب مخفي', 'text', 'feed', 'public'),
   ('aaaaaaaa-0000-4000-8000-000000000002', '22222222-2222-4222-8222-222222222222',
-   'منشور حساب آخر', 'photo', 'feed', 'public'),
+   'منشور حساب آخر', 'text', 'feed', 'public'),
   ('aaaaaaaa-0000-4000-8000-000000000003', '33333333-3333-4333-8333-333333333333',
-   'منشور المشاهد', 'photo', 'feed', 'public')
+   'منشور المشاهد', 'text', 'feed', 'public')
 on conflict (id) do update set content = excluded.content;
 
 insert into public.stories (id, user_id, media_url, media_type) values

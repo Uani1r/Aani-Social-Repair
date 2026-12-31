@@ -323,6 +323,10 @@ begin
   if v_premium is null then
     raise exception 'ASSERT: no free premium name to build the fixture';
   end if;
+  -- صف الاسم المميز reserved في السجل، وحارس profiles يمنع المطالبة باسم محجوز،
+  -- فيُحذف الصف ثم يُنشئه مشغّل المزامنة claimed للمالك الجديد.
+  delete from public.username_registry_audit where username = v_premium;
+  delete from public.username_registry where username = v_premium;
   update public.profiles
   set username = v_premium
   where id = 'f0000000-0001-4000-8000-000000000001';
