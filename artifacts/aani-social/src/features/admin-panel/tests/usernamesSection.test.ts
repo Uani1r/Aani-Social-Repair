@@ -83,8 +83,9 @@ test('العدّادات ثلاثة في حاوية خاصة بالقسم، وا
   assert.ok(SECTION_SOURCE.includes('manual_reserved'));
   assert.ok(SECTION_SOURCE.includes('usernames-row-granted'));
   assert.ok(SECTION_SOURCE.includes('usernames-row-owner'));
-  assert.ok(SECTION_SOURCE.includes('>منح<'));
   assert.ok(SECTION_SOURCE.includes('>اليوزر ممنوح<'));
+  // نص زر «منح» نفسه (سطر مستقل داخل الزر).
+  assert.match(SECTION_SOURCE, />\s*منح\s*<\/button>/, 'زر «منح» مفقود');
   assert.equal(SECTION_SOURCE.includes('usernames-row-reserved'), false, 'لم يعد للحجز اليدوي وسم «محجوز» دائماً');
   assert.equal(SECTION_SOURCE.includes('>محجوز<'), false);
   // نافذة منح واحدة فقط: الحجز اليدوي يفتح openGrant نفسها.
