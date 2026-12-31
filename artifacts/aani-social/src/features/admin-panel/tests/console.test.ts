@@ -120,11 +120,11 @@ function reset(): void {
 
 // ——— 1) الأقسام الخمسة عشر ———
 
-test('الأقسام خمسة عشر وبهذا الترتيب الحرفي', () => {
-  assert.equal(CONSOLE_SECTIONS.length, 15);
+test('الأقسام ستة عشر وبهذا الترتيب الحرفي', () => {
+  assert.equal(CONSOLE_SECTIONS.length, 16);
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.id),
-    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics', 'problem-reports', 'ads', 'broadcast', 'sounds', 'founder-numbers', 'usernames', 'hide-follow-lists'],
+    ['accounts', 'appeals', 'content', 'reports', 'messages', 'roles', 'audit', 'diagnostics', 'problem-reports', 'ads', 'broadcast', 'sounds', 'founder-numbers', 'usernames', 'hide-follow-lists', 'support-chats'],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.label),
@@ -144,11 +144,12 @@ test('الأقسام خمسة عشر وبهذا الترتيب الحرفي', ()
       'الرقم التأسيسي',
       'اليوزرات',
       'إخفاء المتابعين',
+      'محادثات الدعم',
     ],
   );
   assert.deepEqual(
     CONSOLE_SECTIONS.map((section) => section.order),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
   );
   assert.ok(Object.isFrozen(CONSOLE_SECTIONS), 'قائمة الأقسام مجمدة');
 });

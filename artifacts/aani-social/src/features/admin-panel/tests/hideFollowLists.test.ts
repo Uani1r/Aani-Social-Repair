@@ -31,7 +31,7 @@ test('قسم إخفاء المتابعين بالاسم والمعرّف وال�
   assert.equal(section?.label, 'إخفاء المتابعين');
   assert.equal(section?.permission, 'admin.users.manage');
   assert.ok(ADMIN_PERMISSION_BY_KEY.has('admin.users.manage'));
-  assert.equal(CONSOLE_SECTIONS[CONSOLE_SECTIONS.length - 1]?.id, 'hide-follow-lists');
+  assert.equal(CONSOLE_SECTIONS[CONSOLE_SECTIONS.length - 2]?.id, 'hide-follow-lists');
 });
 
 test('ConsoleShell يعرض المكوّن المستقل تحت صلاحية القسم', () => {

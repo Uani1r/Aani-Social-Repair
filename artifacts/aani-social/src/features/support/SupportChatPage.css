@@ -1,0 +1,420 @@
+/* شاشة محادثة الدعم — أنماط مستقلة ومحصورة داخل .aani-support-chat فقط. */
+.aani-support-chat,
+.aani-support-chat *,
+.aani-support-chat *::before,
+.aani-support-chat *::after {
+  font-family: 'IBM Plex Sans Arabic', sans-serif !important;
+  box-sizing: border-box;
+}
+
+.aani-support-chat {
+  --sc-bg-page: #ecefe9;
+  --sc-bg-app: #f6f7f5;
+  --sc-surface: #ffffff;
+  --sc-green-dark: #2f463b;
+  --sc-green-mid: #466053;
+  --sc-coral: #dd7750;
+  --sc-text: #1d2521;
+  --sc-text-secondary: #6b7670;
+  --sc-border: #e2e6e1;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  background: var(--sc-bg-page);
+  color: var(--sc-text);
+  direction: rtl;
+}
+
+.aani-support-chat__shell {
+  width: 100%;
+  max-width: 760px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--sc-bg-app);
+  overflow: hidden;
+}
+
+.aani-support-chat__header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px;
+  background: var(--sc-surface);
+  border-bottom: 1px solid var(--sc-border);
+}
+
+.aani-support-chat__header-button {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--sc-border);
+  border-radius: 12px;
+  background: var(--sc-surface);
+  color: var(--sc-green-dark);
+  cursor: pointer;
+}
+
+.aani-support-chat__header-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.aani-support-chat__header-spacer {
+  width: 40px;
+  height: 40px;
+}
+
+.aani-support-chat__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 14px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.aani-support-chat__state {
+  margin: auto;
+  max-width: 420px;
+  padding: 20px;
+  border: 1px solid var(--sc-border);
+  border-radius: 16px;
+  background: var(--sc-surface);
+  color: var(--sc-text);
+  text-align: center;
+  line-height: 1.8;
+}
+
+.aani-support-chat__state-button {
+  margin-top: 12px;
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 20px;
+  background: var(--sc-green-dark);
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.aani-support-chat__row {
+  display: flex;
+  width: 100%;
+}
+
+.aani-support-chat__row--user {
+  justify-content: flex-start;
+  flex-direction: row-reverse;
+}
+
+.aani-support-chat__row--support,
+.aani-support-chat__row--system {
+  justify-content: flex-start;
+}
+
+.aani-support-chat__bubble {
+  max-width: min(82%, 560px);
+  padding: 10px 14px;
+  border-radius: 16px;
+  line-height: 1.75;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--sc-border);
+  background: var(--sc-surface);
+  color: var(--sc-text);
+}
+
+.aani-support-chat__row--user .aani-support-chat__bubble {
+  background: var(--sc-green-dark);
+  border-color: var(--sc-green-dark);
+  color: #ffffff;
+  border-bottom-right-radius: 4px;
+}
+
+.aani-support-chat__row--support .aani-support-chat__bubble {
+  background: var(--sc-surface);
+  border-color: var(--sc-border);
+  border-bottom-left-radius: 4px;
+}
+
+.aani-support-chat__row--system .aani-support-chat__bubble {
+  background: #ffffff;
+  border-color: #cfd9d2;
+  color: var(--sc-text);
+}
+
+.aani-support-chat__welcome-title {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 700;
+  color: var(--sc-green-dark);
+  font-size: 15px;
+}
+
+.aani-support-chat__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--sc-text-secondary);
+}
+
+.aani-support-chat__row--user .aani-support-chat__meta {
+  color: rgba(255, 255, 255, 0.72);
+  justify-content: flex-end;
+}
+
+.aani-support-chat__attachment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--sc-border);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--sc-text);
+  text-align: right;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.aani-support-chat__attachment-image {
+  display: block;
+  margin-top: 8px;
+  max-width: 220px;
+  max-height: 180px;
+  border-radius: 10px;
+  border: 1px solid var(--sc-border);
+  object-fit: cover;
+  cursor: zoom-in;
+  background: var(--sc-bg-page);
+}
+
+.aani-support-chat__attachment-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.aani-support-chat__attachment-size {
+  font-size: 11px;
+  color: var(--sc-text-secondary);
+}
+
+.aani-support-chat__composer {
+  flex: 0 0 auto;
+  background: var(--sc-surface);
+  border-top: 1px solid var(--sc-border);
+  padding: 10px 12px calc(env(safe-area-inset-bottom, 0px) + 10px);
+}
+
+.aani-support-chat__preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--sc-border);
+  border-radius: 12px;
+  background: var(--sc-bg-app);
+}
+
+.aani-support-chat__preview img {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--sc-border);
+}
+
+.aani-support-chat__preview-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: right;
+}
+
+.aani-support-chat__preview-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sc-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aani-support-chat__preview-remove {
+  border: 0;
+  background: transparent;
+  color: var(--sc-coral);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 6px;
+}
+
+.aani-support-chat__error {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #f0c6b5;
+  background: #fff3ee;
+  color: #8a3e22;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aani-support-chat__error button {
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: var(--sc-green-dark);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.aani-support-chat__bar {
+  direction: ltr;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.aani-support-chat__attach-button {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 1px solid var(--sc-border);
+  background: var(--sc-bg-app);
+  color: var(--sc-green-mid);
+  cursor: pointer;
+}
+
+.aani-support-chat__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  direction: rtl;
+  text-align: right;
+  resize: none;
+  border: 1px solid var(--sc-border);
+  border-radius: 14px;
+  background: var(--sc-bg-app);
+  color: var(--sc-text);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  max-height: 120px;
+  min-height: 42px;
+  overflow-y: auto;
+  outline: none;
+}
+
+.aani-support-chat__input:focus {
+  border-color: var(--sc-green-mid);
+}
+
+.aani-support-chat__send-button {
+  flex: 0 0 auto;
+  width: 42px;
+  height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 0;
+  background: var(--sc-coral);
+  color: #fff;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.aani-support-chat__send-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.aani-support-chat__send-button.is-sending {
+  animation: aani-support-send 0.5s ease;
+}
+
+@keyframes aani-support-send {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-4px) scale(1.08) rotate(-8deg); }
+  100% { transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aani-support-chat__send-button.is-sending {
+    animation: none;
+  }
+}
+
+.aani-support-chat__viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(18, 24, 21, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.aani-support-chat__viewer img {
+  max-width: 100%;
+  max-height: 86vh;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.aani-support-chat__viewer-close {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  left: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  cursor: pointer;
+}
+
+.aani-support-chat__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

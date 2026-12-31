@@ -25,7 +25,8 @@ export type ConsoleSectionId =
   | 'sounds'
   | 'founder-numbers'
   | 'usernames'
-  | 'hide-follow-lists';
+  | 'hide-follow-lists'
+  | 'support-chats';
 
 export interface ConsoleSectionDef {
   id: ConsoleSectionId;
@@ -52,6 +53,7 @@ export const CONSOLE_SECTIONS: ReadonlyArray<ConsoleSectionDef> = Object.freeze(
   { id: 'founder-numbers', order: 13, label: 'الرقم التأسيسي', permission: 'admin.system.diagnostics' },
   { id: 'usernames', order: 14, label: 'اليوزرات', permission: 'admin.users.manage' },
   { id: 'hide-follow-lists', order: 15, label: 'إخفاء المتابعين', permission: 'admin.users.manage' },
+  { id: 'support-chats', order: 16, label: 'محادثات الدعم', permission: 'admin.support_chats.manage' },
 ]);
 
 export const CONSOLE_SECTION_BY_ID: ReadonlyMap<ConsoleSectionId, ConsoleSectionDef> = new Map(

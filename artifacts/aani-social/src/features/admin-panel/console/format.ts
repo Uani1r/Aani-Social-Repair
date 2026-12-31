@@ -331,6 +331,8 @@ export interface ConsolePermissionGroup {
     | 'gifts'
     /** صلاحية ميزة الملف الشخصي (زوار الملف) — مستقلة عن الصلاحيات الإدارية. */
     | 'profile-visitors'
+    /** صلاحية إدارة محادثات الدعم (اختيارية، لا تُمنح افتراضياً). */
+    | 'support-chats'
     /** استحقاق مستقل (ليس مفتاح صلاحية): حركة الدخول السينمائية للملف الشخصي. */
     | 'cinematic-entry';
   label: string;
@@ -460,6 +462,13 @@ export const PERMISSION_SECTIONS: ReadonlyArray<ConsolePermissionGroup> = Object
     label: 'زوار الملف',
     description: 'إتاحة شاشة «زوار الملف» لصاحب الحساب ليرى من زار ملفه الشخصي. مستقلة ولا تمنح أي صلاحية إدارية أو وصولاً للوحة.',
     permissions: ['profile.visitors.read'],
+    delegable: true,
+  },
+  {
+    id: 'support-chats',
+    label: 'محادثات الدعم',
+    description: 'قراءة محادثات الدعم والرد عليها وتحديث حالتها وعرض مرفقاتها. اختيارية ولا تُمنح افتراضياً.',
+    permissions: ['admin.support_chats.manage'],
     delegable: true,
   },
 ] as ReadonlyArray<ConsolePermissionGroup>);

@@ -31,6 +31,7 @@ import LegalPage, { readLegalDocumentFromPath } from '@/pages/legal';
 import PostDetailPage from '@/pages/PostDetailPage';
 import ProfilePage from '@/pages/ProfilePage';
 import ProfileVisitorsScreen from '@/features/profile-visitors/ProfileVisitorsScreen';
+import SupportChatPage from '@/features/support/SupportChatPage';
 import AccountSettingsPage from '@/pages/AccountSettingsPage';
 import QiPurchasesPage from '@/pages/QiPurchasesPage';
 import ReelsPage from '@/pages/ReelsPage';
@@ -576,6 +577,8 @@ function App() {
           <BrandLoadingScreen />
         ) : gate === 'signin' ? (
           <Switch>
+            {/* شاشة الدعم متاحة للزائر قبل حواجز المصادقة (مسار مباشر). */}
+            <Route path="/support"><SupportChatPage /></Route>
             <Route path="/signup"><AuthPage mode="signup" afterAuth={() => undefined} /></Route>
             <Route path="/login"><AuthPage mode="login" afterAuth={() => undefined} /></Route>
             <Route path="/"><AuthPage mode="login" afterAuth={() => undefined} /></Route>
@@ -672,6 +675,7 @@ function App() {
                   onOpenComments={openComments}
                 />
               </Route>
+              <Route path="/support"><SupportChatPage /></Route>
               <Route path="/post/:postId">
                 {params => (
                   <PostDetailPage
