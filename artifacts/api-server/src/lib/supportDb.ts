@@ -326,6 +326,52 @@ export async function updateRows(
   }
 }
 
+/**
+ * تحديث يثبت أن الصفوف المستهدفة تغيّرت فعلاً: يطلب return=representation
+ * ويعيد الصفوف المحدَّثة، ويرمي إن كانت الاستجابة بلا صفوف. المستدعي يقارن
+ * الصفوف بالمرشحات (مثل id وclaim_token) قبل اعتبار التحديث ناجحاً.
+ */
+export async function updateRowsReturning(
+  config: SupabaseAdminConfig,
+  table: string,
+  params: Record<string, string>,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>[]> {
+  const url = new URL(`/rest/v1/${table}`, config.url);
+  for (const [key, value] of Object.entries(params)) {
+    url.searchParams.set(key, value);
+  }
+  const response = await fetch(url, {
+    method: "PATCH",
+    headers: {
+      apikey: config.serviceRoleKey,
+      authorization: `Bearer ${config.serviceRoleKey}`,
+      "content-type": "application/json",
+      prefer: "return=representation",
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text().catch(() => "");
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!response.ok) {
+    const message = data && typeof data === "object"
+      ? String((data as Record<string, unknown>).message || (data as Record<string, unknown>).error || text)
+      : text;
+    throw new Error(message || `Failed to update ${table}: HTTP ${response.status}`);
+  }
+  if (!Array.isArray(data) || data.length === 0) {
+    throw new Error(`Update ${table} matched no rows.`);
+  }
+  return data as Record<string, unknown>[];
+}
+
 export async function findGuestIdentity(
   config: SupabaseAdminConfig,
   tokenHash: string,

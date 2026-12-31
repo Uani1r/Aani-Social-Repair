@@ -365,7 +365,7 @@ function readUploadContext(res: Response): SupportUploadContext | null {
 }
 
 function supportUploadPreflight(req: Request, res: Response, next: NextFunction): void {
-  void (async () => {
+  void (async (): Promise<void> => {
     const config = requireConfig(res);
     if (!config) return;
     const actor = await resolveActor(config, req);
@@ -395,15 +395,19 @@ function supportUploadPreflight(req: Request, res: Response, next: NextFunction)
 const rawUploadParser = express.raw({ type: () => true, limit: SUPPORT_MAX_FILE_BYTES });
 
 function parseSupportUploadBody(req: Request, res: Response, next: NextFunction): void {
-  rawUploadParser(req, res, (error: unknown) => {
-    if (!error) return next();
+  rawUploadParser(req, res, (error: unknown): void => {
+    if (!error) {
+      next();
+      return;
+    }
     const status = (error as { status?: number }).status;
     const type = (error as { type?: string }).type;
     if (status === 413 || type === "entity.too.large") {
-      return fail(res, 413, "حجم الملف يتجاوز 5MB.");
+      fail(res, 413, "حجم الملف يتجاوز 5MB.");
+      return;
     }
     logger.warn({ err: error }, "Support upload body parse failed");
-    return fail(res, 400, "تعذّر قراءة الملف.");
+    fail(res, 400, "تعذّر قراءة الملف.");
   });
 }
 

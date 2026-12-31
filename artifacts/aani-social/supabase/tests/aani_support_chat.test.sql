@@ -488,6 +488,14 @@ begin
     raise exception 'ASSERT: exactly one active thread per identity required (found %)', v_count;
   end if;
   perform set_config('request.jwt.claim.sub', '', true);
+
+  -- صاحب المحادثة (الزائر) يستطيع الوصول إلى قناتها الخاصة بعد إعادة الفتح.
+  if public.aani_support_channel_allowed(
+    'support:' || v_thread::text || ':' ||
+    (select channel_secret from public.support_threads where id = v_thread)
+  ) is not true then
+    raise exception 'ASSERT: owner must access the reopened thread channel';
+  end if;
 end $$;
 
 -- 8) حجز Outbox حذف مرفقات Support ذرّي: عامل ثانٍ لا يحجز صفاً محجوزاً داخل
