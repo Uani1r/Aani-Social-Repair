@@ -1,8 +1,11 @@
 -- =====================================================================
 -- Aani Social — منح الحجوزات الإدارية اليدوية من قسم «اليوزرات»
--- الإصدار: 20280212000000
+-- الإصدار: 20280212000001
 -- =====================================================================
 -- ⚠️ للمراجعة فقط — لا يُطبَّق على الإنتاج من هذه المهمة.
+--
+-- الإصدار 20280212000000 مأخوذ بترحيل آخر في main (إعادة تعيين سجل التدقيق)،
+-- فهذا الترحيل يحمل إصداراً فريداً 20280212000001 بلا تغيير في سلوكه.
 --
 -- يعتمد على:
 --   * 20280203000000_aani_username_reserved_and_admin_grant (السجل والتدقيق
@@ -16,12 +19,19 @@
 --        _aani_username_manual_reservation_owner(username) → uuid | null
 --      يثبتان أن الاسم «حجز إداري يدوي حقيقي» من username_registry الحالي
 --      ومن username_registry_audit التاريخي معاً، لا من مجرد وجود صف reserved.
+--      وإثبات المالك يفحص تسلسل الأحداث: آخر حدث هو الانتقال إلى claimed من
+--      reserved بواسطة الإدارة للحساب نفسه، والحدث الذي يسبقه مباشرة هو حجز
+--      إداري يدوي موثّق، مع تطابق username_registry مع profiles.
 --   2) يعيد تعريف aani_admin_grant_premium_username بالسلوك نفسه للأسماء
 --      المميزة الـ36 واسم الحساب الرسمي، ويضيف مساراً منفصلاً للحجز الإداري
 --      اليدوي الموثّق وحده. القوائم المحمية A/B/C تبقى مرفوضة، والمملوك
 --      لحساب آخر مرفوض، والحساب الذي يملك اسماً مميزاً آخر مرفوض، وكل الأقفال
 --      وسياق المنح (txid_current) وتنظيفه والتدقيق ومشغّلات الحارس والمزامنة
 --      تبقى كما هي.
+--      وبعد قفل صف username_registry يُعاد إثبات الحجز من الصف المقفول نفسه
+--      (لا من نتيجة تحقق سابقة للقفل)، فتُمحى سباقات تغيّر الحالة، وتُدعم
+--      إعادة المحاولة الآمنة (changed=false) إذا كان الحجز اليدوي نفسه ممنوحاً
+--      للحساب المستهدف بموجب إثبات المالك التاريخي.
 --   3) يعيد تعريف aani_admin_premium_usernames: الأسماء المميزة الـ36 أولاً
 --      ثم الحجوزات اليدوية. الحجز غير الممنوح: granted=false وownerUsername=null.
 --      والممنوح لصاحبه: granted=true وownerUsername=username المالك الحالي.
@@ -46,14 +56,14 @@ begin
     raise exception 'apply admin panel migrations first: _aani_admin_write_audit missing';
   end if;
   if to_regprocedure('public.aani_admin_grant_premium_username(text,text,text)') is null then
-    raise exception 'apply 20280203000000 (admin grant) before 20280212000000';
+    raise exception 'apply 20280203000000 (admin grant) before 20280212000001';
   end if;
   if to_regprocedure('public.aani_admin_premium_usernames()') is null then
-    raise exception 'apply 20280210000000 (usernames list) before 20280212000000';
+    raise exception 'apply 20280210000000 (usernames list) before 20280212000001';
   end if;
   if to_regclass('public.username_registry') is null
      or to_regclass('public.username_registry_audit') is null then
-    raise exception 'apply 20270314000000 (username registry) before 20280212000000';
+    raise exception 'apply 20270314000000 (username registry) before 20280212000001';
   end if;
 end
 $$;
@@ -130,9 +140,16 @@ begin
 end;
 $$;
 
--- مالك الحجز اليدوي بعد منحه: يثبت أن الاسم الحالي claimed لصاحب هذا الحساب،
--- وأن آخر حدث تاريخي هو المطالبة به من حالة reserved وبواسطة الإدارة، وأن
--- الحجز اليدوي الإداري الموثّق سبقها. غير ذلك ⇒ null (لا يُعرض حجزاً يدوياً).
+-- مالك الحجز اليدوي بعد منحه: إثبات تسلسل الأحداث من username_registry_audit:
+--   * الصف الحالي claimed بمالك، وusername المالك في profiles يطابق الاسم تماماً
+--     (تطابق username_registry مع profiles؛ وإلا فالسجل متناقض).
+--   * آخر حدث للاسم هو الانتقال إلى claimed من reserved، للمالك نفسه، بواسطة
+--     الإدارة (actor_kind = 'admin')، وبالجهة الإدارية نفسها المسجلة في الصف
+--     الحالي (audit.actor_id = registry.actor_id)، وبلا مالك سابق.
+--   * الحدث الذي يسبقه مباشرة (أكبر id أصغر) هو حجز إداري يدوي موثّق: الانتقال
+--     إلى reserved بواسطة admin، بلا مالك، وبسبب «حجز يدوي من الإدارة». فلا
+--     يكفي وجود حجز يدوي قديم ثم انتقالات أخرى قبل المطالبة.
+-- غير ذلك ⇒ null (لا يُعرض حجزاً يدوياً، ولا يُقبل كإثبات منح).
 create or replace function public._aani_username_manual_reservation_owner(p_username text)
 returns uuid
 language plpgsql
@@ -143,7 +160,9 @@ as $$
 declare
   v_name text := public.aani_normalize_username(p_username);
   v_registry public.username_registry%rowtype;
+  v_owner_username text;
   v_last_audit_id bigint;
+  v_previous_audit_id bigint;
 begin
   if v_name is null then
     return null;
@@ -166,6 +185,16 @@ begin
     return null;
   end if;
 
+  -- تطابق السجل مع الحساب: المالك الحالي في profiles يحمل الاسم نفسه.
+  select profile.username into v_owner_username
+  from public.profiles as profile
+  where profile.id = v_registry.user_id;
+  if v_owner_username is null
+     or public.aani_normalize_username(v_owner_username) is distinct from v_name then
+    return null;
+  end if;
+
+  -- آخر حدث للاسم ثم الحدث الذي يسبقه مباشرة.
   select audit.id into v_last_audit_id
   from public.username_registry_audit as audit
   where audit.username = v_name
@@ -176,6 +205,18 @@ begin
     return null;
   end if;
 
+  select audit.id into v_previous_audit_id
+  from public.username_registry_audit as audit
+  where audit.username = v_name
+    and audit.id < v_last_audit_id
+  order by audit.id desc
+  limit 1;
+
+  if v_previous_audit_id is null then
+    return null;
+  end if;
+
+  -- 1) الانتقال الأخير: reserved → claimed للمالك نفسه وبواسطة الإدارة نفسها.
   if not exists (
     select 1
     from public.username_registry_audit as audit
@@ -184,20 +225,27 @@ begin
       and audit.new_state = 'claimed'
       and audit.previous_state = 'reserved'
       and audit.new_user_id = v_registry.user_id
+      and audit.previous_user_id is null
       and audit.actor_kind = 'admin'
+      and audit.actor_kind = v_registry.actor_kind
+      and audit.actor_id is not null
+      and audit.actor_id = v_registry.actor_id
   ) then
     return null;
   end if;
 
+  -- 2) الحدث السابق مباشرة: الحجز الإداري اليدوي الموثّق نفسه.
   if not exists (
     select 1
     from public.username_registry_audit as audit
-    where audit.username = v_name
+    where audit.id = v_previous_audit_id
+      and audit.username = v_name
       and audit.new_state = 'reserved'
+      and audit.new_user_id is null
       and audit.actor_kind = 'admin'
       and audit.actor_id is not null
       and audit.reason = 'حجز يدوي من الإدارة'
-      and audit.id < v_last_audit_id
+      and audit.previous_state is distinct from 'claimed'
   ) then
     return null;
   end if;
@@ -209,7 +257,7 @@ $$;
 comment on function public._aani_username_manual_reservation_grantable(text) is
   'هل هذا الاسم حجز إداري يدوي حقيقي قابل للمنح الآن؟ يُثبت ذلك من صف username_registry الحالي (reserved/admin/user_id null/reserved_until null/السبب) ومن آخر حدث في username_registry_audit (الانتقال إلى reserved بواسطة admin بالسبب نفسه وبنفس الجهة). Boolean فقط.';
 comment on function public._aani_username_manual_reservation_owner(text) is
-  'مالك الحجز الإداري اليدوي الممنوح (uuid) إن كان الاسم الآن claimed وأن آخر حدث تاريخي هو المطالبة به من حالة reserved بواسطة الإدارة وأن حجزاً يدوياً موثقاً سبقها. غير ذلك null.';
+  'مالك الحجز الإداري اليدوي الممنوح (uuid) إن كان الاسم الآن claimed ومطابقاً لاسم مالكه في profiles، وآخر حدث تاريخي هو الانتقال إلى claimed من reserved بواسطة الإدارة نفسها وبلا مالك سابق، والحدث السابق مباشرة هو حجز إداري يدوي موثّق. غير ذلك null.';
 
 revoke all on function public._aani_username_manual_reservation_grantable(text)
   from public, anon, authenticated;
@@ -238,6 +286,7 @@ declare
   v_target public.profiles%rowtype;
   v_previous text;
   v_manual boolean := false;
+  v_manual_owner uuid;
 begin
   perform public._aani_admin_require('admin.users.manage');
   if v_admin is null then
@@ -248,9 +297,10 @@ begin
     return jsonb_build_object('ok', false, 'error', 'هذا الاسم ليس من الأسماء المميزة.');
   end if;
 
-  -- مساران فقط: الأسماء المميزة الـ36 واسم الحساب الرسمي (كما هي)، أو حجز
-  -- إداري يدوي حقيقي موثق بالسجل. أي اسم آخر — بما فيه المحمي والقوائم A/B/C
-  -- والعادي غير المحجوز إدارياً — يُرفض. القوائم المحمية تُفحص داخل المساعد.
+  -- تصنيف أولي قبل الأقفال: مساران فقط — الأسماء المميزة الـ36 واسم الحساب
+  -- الرسمي (كما هي)، أو حجز إداري يدوي موثّق بالسجل (غير ممنوح أو ممنوح
+  -- لمالكه لإعادة المحاولة). أي اسم آخر — بما فيه المحمي والقوائم A/B/C —
+  -- يُرفض. هذا التصنيف لا يُعتمد للتنفيذ: يُعاد إثباته بعد قفل الصف.
   if not (v_name = any (public._aani_username_premium_names()))
      and not public._aani_username_is_official_account_name(v_name) then
     if public._aani_username_is_protected(v_name) then
@@ -259,7 +309,11 @@ begin
     if public._aani_username_manual_reservation_grantable(v_name) then
       v_manual := true;
     else
-      return jsonb_build_object('ok', false, 'error', 'هذا الاسم ليس من الأسماء المميزة ولا حجزاً إدارياً يدوياً معتمداً.');
+      v_manual_owner := public._aani_username_manual_reservation_owner(v_name);
+      if v_manual_owner is null then
+        return jsonb_build_object('ok', false, 'error', 'هذا الاسم ليس من الأسماء المميزة ولا حجزاً إدارياً يدوياً معتمداً.');
+      end if;
+      v_manual := true;
     end if;
   end if;
 
@@ -322,6 +376,7 @@ begin
     on conflict (username) do nothing;
   end if;
 
+  -- قفل صف السجل ثم إعادة الإثبات (20280212000001).
   select * into v_registry
   from public.username_registry
   where username = v_name
@@ -330,10 +385,33 @@ begin
     return jsonb_build_object('ok', false, 'error', 'هذا الاسم ليس من الأسماء المميزة ولا حجزاً إدارياً يدوياً معتمداً.');
   end if;
 
+  -- بعد قفل الصف: إعادة إثبات الحجز اليدوي من الصف المقفول نفسه ومن تاريخه،
+  -- فلا تُستخدم نتيجة تحقق سابقة للقفل لو تغيّرت الحالة بالتزامن (أُتيح الاسم
+  -- أو مُنع أو مُنح لغيره). المنح يُرفض قبل إنشاء سياق المنح وقبل لمس profiles.
+  if v_manual then
+    if v_registry.state = 'reserved' then
+      if not public._aani_username_manual_reservation_grantable(v_name) then
+        return jsonb_build_object('ok', false, 'error', 'تغيّرت حالة الحجز الإداري اليدوي أثناء العملية، أعد المحاولة.');
+      end if;
+    elsif v_registry.state = 'claimed' then
+      -- الممنوح: لا يُقبل إلا بإثبات مالك تاريخي كامل (وإلا فهو سجل متناقض).
+      v_manual_owner := public._aani_username_manual_reservation_owner(v_name);
+      if v_manual_owner is null then
+        return jsonb_build_object('ok', false, 'error', 'تغيّرت حالة الحجز الإداري اليدوي أثناء العملية، أعد المحاولة.');
+      end if;
+    else
+      return jsonb_build_object('ok', false, 'error', 'تغيّرت حالة الحجز الإداري اليدوي أثناء العملية، أعد المحاولة.');
+    end if;
+  end if;
+
   -- idempotent: الاسم ممنوح للهدف نفسه بالفعل، فلا تدقيق مكرر ولا تغيير.
+  -- في المسار اليدوي يجب أن يثبت المالك التاريخي أنه الحساب المستهدف نفسه.
   if v_registry.state = 'claimed'
      and v_registry.user_id = v_target.id
      and public.aani_normalize_username(v_target.username) = v_name then
+    if v_manual and v_manual_owner is distinct from v_target.id then
+      return jsonb_build_object('ok', false, 'error', 'هذا الاسم المميز ممنوح لحساب آخر.');
+    end if;
     return jsonb_build_object(
       'ok', true,
       'username', v_name,
@@ -490,6 +568,7 @@ declare
   v_proc record;
   v_grant_source text;
   v_list_source text;
+  v_owner_source text;
 begin
   foreach v_helper in array array[
     'public._aani_username_manual_reservation_grantable(text)',
@@ -538,6 +617,47 @@ begin
   end if;
   if position('delete from public.aani_username_grant_context' in lower(coalesce(v_grant_source, ''))) = 0 then
     raise exception 'ASSERT: the grant must keep cleaning the grant context';
+  end if;
+
+  -- إعادة الإثبات بعد القفل: لا يكفي تحقق سابق عليه. يُفحص ترتيب النص فعلياً:
+  -- قفل صف username_registry ثم إعادة إثبات الحجز اليدوي بعده.
+  if position('_aani_username_manual_reservation_owner' in coalesce(v_grant_source, '')) = 0 then
+    raise exception 'ASSERT: the grant must prove manual ownership for retries';
+  end if;
+  if coalesce(
+       position('قفل صف السجل ثم إعادة الإثبات (20280212000001)' in coalesce(v_grant_source, '')),
+       0
+     ) = 0
+     or coalesce(
+       position('تغيّرت حالة الحجز الإداري اليدوي أثناء العملية، أعد المحاولة.' in coalesce(v_grant_source, '')),
+       0
+     ) <= position('قفل صف السجل ثم إعادة الإثبات (20280212000001)' in coalesce(v_grant_source, '')) then
+    raise exception 'ASSERT: the grant must re-prove the manual reservation after locking the registry row';
+  end if;
+  if coalesce(
+       position('aani_username_grant_context' in coalesce(v_grant_source, '')), 0
+     ) <= coalesce(
+       position('تغيّرت حالة الحجز الإداري اليدوي أثناء العملية، أعد المحاولة.' in coalesce(v_grant_source, '')), 0
+     ) then
+    raise exception 'ASSERT: the re-proof must happen before the grant context is created';
+  end if;
+
+  -- إثبات المالك يفحص الحدث الأخير والحدث الذي يسبقه مباشرة وتطابق profiles.
+  select proc.prosrc into v_owner_source
+  from pg_proc as proc
+  where proc.oid = 'public._aani_username_manual_reservation_owner(text)'::regprocedure;
+  if position('order by audit.id desc' in lower(coalesce(v_owner_source, ''))) = 0
+     or position('and audit.id < v_last_audit_id' in lower(coalesce(v_owner_source, ''))) = 0 then
+    raise exception 'ASSERT: the owner proof must inspect the last and immediately preceding audit events';
+  end if;
+  if position('from public.profiles' in lower(coalesce(v_owner_source, ''))) = 0 then
+    raise exception 'ASSERT: the owner proof must match the registry row against profiles';
+  end if;
+  if position('audit.previous_state = ''reserved''' in lower(coalesce(v_owner_source, ''))) = 0 then
+    raise exception 'ASSERT: the owner proof must require the reserved -> claimed transition';
+  end if;
+  if position('audit.id = v_previous_audit_id' in lower(coalesce(v_owner_source, ''))) = 0 then
+    raise exception 'ASSERT: the owner proof must require the immediately preceding manual reservation event';
   end if;
 
   select proc.prosrc into v_list_source

@@ -53,6 +53,7 @@ export const CONSOLE_DECIDE_REPORT_RPC = 'aani_admin_decide_report';
 export const CONSOLE_RESOLVE_REPORT_RPC = 'aani_admin_resolve_report';
 export const CONSOLE_REVIEW_QUEUE_RPC = 'aani_admin_message_review_queue';
 export const CONSOLE_AUDIT_PAGE_RPC = 'aani_admin_read_audit_page';
+export const CONSOLE_AUDIT_RESET_RPC = 'aani_admin_reset_audit_log';
 export const CONSOLE_SYSTEM_HEALTH_RPC = 'aani_admin_system_health';
 export const CONSOLE_ADMIN_ACCOUNTS_RPC = 'aani_admin_list_admin_accounts';
 /**
@@ -341,6 +342,15 @@ export function consoleAuditPage(
     { p_limit: limit, p_offset: offset, p_filter: filter, p_search: search || null },
     asPage<AdminAuditPage>,
   );
+}
+
+export function consoleResetAudit(): Promise<AdminRpcResult<{ deletedCount: number }>> {
+  return callConsoleRpc(CONSOLE_AUDIT_RESET_RPC, {}, (data) => {
+    if (!isRecord(data) || data.ok !== true) return null;
+    const deleted = data.deleted_count;
+    if (typeof deleted !== 'number' || !Number.isInteger(deleted) || deleted < 0) return null;
+    return { deletedCount: deleted };
+  });
 }
 
 export function consoleSystemHealth(): Promise<AdminRpcResult<AdminSystemHealth>> {

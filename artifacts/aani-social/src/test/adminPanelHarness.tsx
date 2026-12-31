@@ -26,6 +26,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import ShellBottomNav from '@/components/shell/ShellBottomNav';
 import ConsoleShell from '@/features/admin-panel/components/console/ConsoleShell';
 import AppealsSection from '@/features/admin-panel/components/console/AppealsSection';
+import AuditSection from '@/features/admin-panel/components/console/AuditSection';
 import ReportsSection from '@/features/admin-panel/components/console/ReportsSection';
 import SoundLibrarySection from '@/features/admin-panel/components/console/SoundLibrarySection';
 import SupportChatsSection from '@/features/admin-panel/components/console/SupportChatsSection';
@@ -64,6 +65,14 @@ const soundsDeniedMode = params.get('dataset') === 'sounds-denied';
 /** `?dataset=support-chats` يعرض قسم محادثات الدعم بصلاحية ممنوحة/غير ممنوحة. */
 const supportChatsDeniedMode = params.get('dataset') === 'support-chats-denied';
 const supportChatsMode = params.get('dataset') === 'support-chats' || supportChatsDeniedMode;
+/** `?dataset=audit` يعرض قسم سجلات التدقيق الحقيقي بصلاحية ممنوحة/غير ممنوحة. */
+const auditDeniedMode = params.get('dataset') === 'audit-denied';
+const auditMode = params.get('dataset') === 'audit' || auditDeniedMode;
+const auditResetFail = params.get('audit-reset-fail') === '1';
+/** `?audit-empty=1` يجعل «الخادم» يبدأ بسجل تدقيق فارغ. */
+const auditEmpty = params.get('audit-empty') === '1';
+/** `?audit-reset-delay=1` يجمّد استجابة إعادة التعيين حتى يُحرَّرها الاختبار. */
+const auditResetDelay = params.get('audit-reset-delay') === '1';
 const soundsDeleteFail = params.get('sounds-delete-fail') === '1';
 const soundsRenameFail = params.get('sounds-rename-fail') === '1';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
@@ -138,6 +147,68 @@ const supportState: {
       fileSize: 2048,
     },
   }],
+};
+
+/** «خادم» قسم سجلات التدقيق المحاكى: الصفوف وإعادة التعيين في الذاكرة. */
+const auditState: { rows: Array<Record<string, unknown>> } = {
+  rows: auditEmpty ? [] : [
+    {
+      id: 'audit-row-1',
+      action: 'suspend_user',
+      target_type: 'user',
+      target_id: 'a0000000-0000-4000-8000-000000000004',
+      reason: 'إجراء إداري للاختبار',
+      result: 'ok',
+      ref_type: 'user',
+      ref_id: 'a0000000-0000-4000-8000-000000000004',
+      sensitive: false,
+      created_at: '2026-12-01T10:00:00.000Z',
+      actor_user_id: 'a0000000-0000-4000-8000-000000000002',
+      actor_username: 'admin_one',
+      actor_full_name: 'المشرف الإداري',
+      actor_is_verified: false,
+      target_username: 'normal_user',
+      target_full_name: 'مستخدم عادي',
+      target_is_verified: false,
+    },
+    {
+      id: 'audit-row-2',
+      action: 'verify_user',
+      target_type: 'user',
+      target_id: 'a0000000-0000-4000-8000-000000000004',
+      reason: 'إجراء إداري للاختبار',
+      result: 'ok',
+      ref_type: null,
+      ref_id: null,
+      sensitive: false,
+      created_at: '2026-12-01T10:05:00.000Z',
+      actor_user_id: 'a0000000-0000-4000-8000-000000000002',
+      actor_username: 'admin_one',
+      actor_full_name: 'المشرف الإداري',
+      actor_is_verified: false,
+      target_username: 'normal_user',
+      target_full_name: 'مستخدم عادي',
+      target_is_verified: false,
+    },
+  ],
+};
+
+/** تحكم اختبار تأجيل استجابة إعادة التعيين: count وما إذا كان الطلب معلّقاً. */
+const auditResetControl: {
+  started: number;
+  pending: number;
+  resolvers: Array<() => void>;
+} = { started: 0, pending: 0, resolvers: [] };
+(
+  window as unknown as {
+    __aaniAuditReset?: { started: number; pending: number };
+    __aaniAuditResetRelease?: () => void;
+  }
+).__aaniAuditReset = auditResetControl;
+(
+  window as unknown as { __aaniAuditResetRelease?: () => void }
+).__aaniAuditResetRelease = () => {
+  for (const resolve of auditResetControl.resolvers.splice(0)) resolve();
 };
 
 type AdminBroadcastHandler = { event: string; callback: (message: unknown) => void };
@@ -552,6 +623,57 @@ const fakeClient = {
       if (!row) return { data: { ok: false, error: 'لا يوجد حساب بهذا المعرّف.' }, error: null };
       row.hidden = hide;
       return { data: { ok: true, user_id: row.id, hidden: hide }, error: null };
+    }
+
+    // قسم «سجلات التدقيق»: القراءة وإعادة التعيين من «الخادم» في الذاكرة.
+    if (name === 'aani_admin_read_audit_page') {
+      const filter = String(query.p_filter ?? 'all');
+      const term = String(query.p_search ?? '').trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(query.p_limit ?? 20), 1), 100);
+      const offset = Math.max(Number(query.p_offset ?? 0), 0);
+      const matchesFilter = (action: string) => {
+        if (filter === 'all') return true;
+        if (filter === 'moderation') return ['suspend_user', 'reinstate_user', 'delete_account'].includes(action);
+        if (filter === 'permissions') return ['verify_user', 'unverify_user', 'grant_permission', 'revoke_permission'].includes(action);
+        if (filter === 'promotion') return ['recommend_post', 'remove_recommendation'].includes(action);
+        return true;
+      };
+      const matched = auditState.rows.filter((row) => (
+        matchesFilter(String(row.action ?? ''))
+        && (!term || [
+          row.action,
+          row.reason,
+          row.actor_username,
+          row.actor_full_name,
+          row.target_username,
+          row.target_full_name,
+        ].map((value) => String(value ?? '')).join(' ').toLowerCase().includes(term))
+      ));
+      return {
+        data: {
+          filter,
+          total: matched.length,
+          limit,
+          offset,
+          rows: matched.slice(offset, offset + limit),
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_reset_audit_log') {
+      if (auditResetFail) {
+        return { data: null, error: { message: 'تعذّر إعادة تعيين سجلات التدقيق على الخادم.' } };
+      }
+      auditResetControl.started += 1;
+      if (auditResetDelay) {
+        auditResetControl.pending += 1;
+        await new Promise<void>((resolve) => auditResetControl.resolvers.push(resolve));
+        auditResetControl.pending -= 1;
+      }
+      const deletedCount = auditState.rows.length;
+      auditState.rows = [];
+      return { data: { ok: true, deleted_count: deletedCount }, error: null };
     }
 
     // قسم «محادثات الدعم»: قائمة/تفاصيل/رد/حالة من «الخادم» في الذاكرة.
@@ -1129,6 +1251,12 @@ const PANEL_NO_SUPPORT: UseAdminPanelResult = {
   hasPermission: (permission) => permission !== 'admin.support_chats.manage',
 };
 
+/** لوحة بلا admin.audit.read: قسم التدقيق يعرض حالة عدم الصلاحية ويخفي زر إعادة التعيين. */
+const PANEL_NO_AUDIT: UseAdminPanelResult = {
+  ...PANEL,
+  hasPermission: (permission) => permission !== 'admin.audit.read',
+};
+
 function Harness() {
   const [location] = useLocation();
   const panelPath = forcedPath ?? location;
@@ -1139,6 +1267,18 @@ function Harness() {
       <>
         <div dir="rtl" data-testid="support-admin-harness">
           <SupportChatsSection panel={supportChatsDeniedMode ? PANEL_NO_SUPPORT : PANEL} />
+        </div>
+        <div data-testid="location" data-location={location} />
+      </>
+    );
+  }
+
+  // قسم سجلات التدقيق الحقيقي بصلاحية ممنوحة أو غير ممنوحة.
+  if (auditMode) {
+    return (
+      <>
+        <div dir="rtl" data-testid="audit-harness">
+          <AuditSection panel={auditDeniedMode ? PANEL_NO_AUDIT : PANEL} />
         </div>
         <div data-testid="location" data-location={location} />
       </>

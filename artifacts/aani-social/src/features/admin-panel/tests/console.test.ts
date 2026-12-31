@@ -19,6 +19,7 @@ import {
   CONSOLE_APPEAL_REPLY_RPC,
   CONSOLE_APPEAL_THREADS_RPC,
   CONSOLE_AUDIT_PAGE_RPC,
+  CONSOLE_AUDIT_RESET_RPC,
   CONSOLE_COUNTS_RPC,
   CONSOLE_DECIDE_REPORT_RPC,
   CONSOLE_LIST_REPORTS_RPC,
@@ -39,6 +40,7 @@ import {
   consoleAdminAccounts,
   consoleAppealReply,
   consoleAuditPage,
+  consoleResetAudit,
   consoleCounts,
   consoleDecideReport,
   consoleListReports,
@@ -600,6 +602,58 @@ test('سجل التدقيق يرسل الفلتر والبحث والحدود', 
   const result = await consoleAuditPage('moderation', 'تعطيل', CONSOLE_PAGE_SIZE, 40);
   assert.equal(result.ok, true);
   assert.deepEqual(received, { p_limit: 20, p_offset: 40, p_filter: 'moderation', p_search: 'تعطيل' });
+  reset();
+});
+
+test('إعادة تعيين سجلات التدقيق تستدعي RPC بالاسم الصحيح بلا وسائط', async () => {
+  const calls: Array<{ name: string; params: unknown }> = [];
+  setAdminPanelSupabaseClient(
+    makeClient(async (name, params) => {
+      calls.push({ name, params });
+      return { data: { ok: true, deleted_count: 7 }, error: null };
+    }),
+  );
+  const result = await consoleResetAudit();
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.data.deletedCount, 7);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, CONSOLE_AUDIT_RESET_RPC);
+  assert.equal(calls[0].name, 'aani_admin_reset_audit_log');
+  assert.deepEqual(calls[0].params, {});
+  reset();
+});
+
+test('إعادة تعيين سجلات التدقيق تقبل العدد صفراً وترفض ok=false والاستجابات غير الصالحة', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: { ok: true, deleted_count: 0 }, error: null })),
+  );
+  const empty = await consoleResetAudit();
+  assert.equal(empty.ok, true);
+  if (empty.ok) assert.equal(empty.data.deletedCount, 0);
+
+  for (const data of [
+    { ok: false, deleted_count: 3 },
+    { ok: true },
+    { ok: true, deleted_count: -1 },
+    { ok: true, deleted_count: 1.5 },
+    { ok: true, deleted_count: '3' },
+    null,
+    [],
+  ]) {
+    setAdminPanelSupabaseClient(makeClient(async () => ({ data, error: null })));
+    const result = await consoleResetAudit();
+    assert.equal(result.ok, false);
+  }
+  reset();
+});
+
+test('إعادة تعيين سجلات التدقيق تعيد خطأ الخادم دون ادعاء نجاح', async () => {
+  setAdminPanelSupabaseClient(
+    makeClient(async () => ({ data: null, error: { message: 'تعذّر إعادة تعيين سجلات التدقيق.' } })),
+  );
+  const result = await consoleResetAudit();
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.match(result.error, /تعذّر إعادة تعيين/);
   reset();
 });
 

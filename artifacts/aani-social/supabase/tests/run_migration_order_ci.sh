@@ -30,6 +30,9 @@
 #      و20271201000000 يوفّر جداول RBAC، و20280102000000/20280120000000 يكملانها)،
 #      وأن جسمه يشترط وجودها فلا يمرّ لو تقدم عليها.
 #   9. يتحقق من وجود جدول الإخفاء ودواله وسياسة RLS والمنح وغياب القراءة المباشرة.
+#  10. يعيد تطبيق 20280212000001 (منح الحجز اليدوي) و20280213000000 (إخفاء
+#      الحسابات) على قاعدة تحمل بيانات، ثم يشغّل اختبار aani_hidden_accounts
+#      الفعلي بأدوار authenticated و anon (RLS، الوسائط، الرسائل، الإشعارات).
 #
 # أي فشل => خروج غير صفري. لا اتصال بأي مشروع Supabase سحابي/إنتاج ولا شبكة.
 # =====================================================================
@@ -280,5 +283,17 @@ begin
 end $$;
 SQL
 echo "===== OK: assert dependencies and the hide-follow-lists objects exist ====="
+
+# 10) إخفاء الحسابات (20280213000000) ومنح الحجز اليدوي (20280212000001):
+#     إعادة تطبيق الترحيلين فوق قاعدة تحمل بيانات (idempotency) ثم اختبار
+#     SQL فعلي يشغّل استعلامات حقيقية بأدوار authenticated و anon.
+echo "===== STEP: re-apply the manual grant and hidden accounts migrations (idempotency) ====="
+"${PSQL[@]}" -f "$MIGRATIONS_DIR/20280212000001_aani_admin_manual_reserved_username_grant.sql"
+"${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000000_aani_admin_hidden_accounts.sql"
+echo "===== OK: re-applied both migrations ====="
+
+echo "===== STEP: hidden accounts SQL proof (roles, RLS, media, messaging, definer paths) ====="
+"${PSQL[@]}" -f "$SCRIPT_DIR/aani_hidden_accounts.test.sql"
+echo "===== OK: hidden accounts SQL proof ====="
 
 echo "RESULT: PASS ($total_files migration files applied from an empty local Supabase database by supabase db push; schema_migrations has $recorded_count versions)"

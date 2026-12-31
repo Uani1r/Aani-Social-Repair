@@ -79,3 +79,60 @@ test('الترحيل: جدول مستقل، RLS، منع الوصول المبا
   assert.ok(!/delete from public\.(posts|stories|comments|messages|profiles)/.test(MIGRATION));
   assert.match(MIGRATION, /must start empty/);
 });
+
+test('الترحيل: مساعد الإخفاء داخلي غير مكشوف، وتصنيف التذبذب صحيح لكل دالة', () => {
+  // المساعد داخل aani_internal (PostgREST لا يعرضه) ولا واجهة عامة تعيد حالة الإخفاء.
+  assert.match(MIGRATION, /create or replace function aani_internal\.aani_account_hidden_by_admin/);
+  assert.match(MIGRATION, /drop function if exists public\.aani_account_hidden_by_admin\(uuid\)/);
+  assert.ok(
+    !/create or replace function public\.aani_account_hidden_by_admin/.test(MIGRATION),
+    'لا تُنشأ واجهة عامة تعيد حالة الإخفاء',
+  );
+  // تصنيف التذبذب: الكاتبتان volatile والقرائيات stable (لا تحويل الكاتبات إلى stable).
+  assert.match(MIGRATION, /create or replace function public\.aani_admin_hide_account\(p_user_id uuid\)[\s\S]*?volatile/);
+  assert.match(MIGRATION, /create or replace function public\.aani_admin_unhide_account\(p_user_id uuid\)[\s\S]*?volatile/);
+  assert.match(MIGRATION, /'public\.aani_admin_hide_account\(uuid\)', 'v'/);
+  assert.match(MIGRATION, /'public\.aani_admin_unhide_account\(uuid\)', 'v'/);
+  assert.match(MIGRATION, /'aani_internal\.aani_account_hidden_by_admin\(uuid\)', 's'/);
+  assert.match(MIGRATION, /'public\.aani_admin_search_hidden_accounts\(text,integer\)', 's'/);
+  // حارس لكل جدول ولكل دور يقرأ (authenticated و anon) وشرطه يربط المالك بالمخفي.
+  for (const table of ['profiles', 'posts', 'stories', 'comments']) {
+    assert.ok(MIGRATION.includes(`on public.${table}`), `حارس مفقود على ${table}`);
+  }
+  assert.match(MIGRATION, /aani_hidden_account_profile_guard_anon on public\.profiles/);
+  assert.match(MIGRATION, /aani_hidden_account_content_guard_anon on public\.posts/);
+  assert.match(MIGRATION, /aani_hidden_account_content_guard_anon on public\.stories/);
+  assert.match(MIGRATION, /aani_hidden_account_content_guard_anon on public\.comments/);
+  // المسارات التي تتجاوز RLS مكتملة في الترحيل نفسه.
+  for (const fn of [
+    'aani_nearby_people_by_location',
+    'aani_nearby_people',
+    'aani_profile_follow_counts',
+    'aani_can_read_post_interactions',
+  ]) {
+    assert.ok(MIGRATION.includes(fn), `المسار غير مغطى: ${fn}`);
+  }
+  // الإشعارات: إسقاط الجديد وحارس قراءة للسجل التاريخي بلا حذف.
+  assert.match(MIGRATION, /aani_hidden_account_notification_skip/);
+  assert.match(MIGRATION, /aani_hidden_account_notification_guard/);
+  assert.ok(!/delete from public\.notifications/.test(MIGRATION));
+});
+
+test('بوابة المحادثة: نداء الخادم الصحيح، تصفير عند تبديل المحادثة، ولا حكم من طلب قديم', () => {
+  const GATE = read('../../../components/messages/ConversationComposerGate.tsx');
+  assert.match(GATE, /\.rpc\('aani_conversation_partner_hidden', \{ p_partner_id: partnerId \}\)/);
+  assert.match(GATE, /const HIDDEN_PARTNER_NOTICE = 'هذا الحساب غير متاح'/);
+  assert.match(GATE, /data-testid="messages-partner-hidden"/);
+  // تصفير الحالة عند تبديل المحادثة.
+  assert.match(GATE, /const partnerChanged = lastPartnerRef\.current !== partnerId/);
+  assert.match(GATE, /if \(partnerChanged\) \{[\s\S]*?setHiddenPartner\(false\)/);
+  // حارس الطلب القديم: cancelled.
+  assert.match(GATE, /let cancelled = false/);
+  assert.match(GATE, /if \(cancelled\) return;[\s\S]*?setHiddenPartner\(!error && data === true\)/);
+  // خطأ الشبكة لا يُنتج حكماً ولا يُخفي الصندوق، والإرسال محجوب خادمياً.
+  assert.match(GATE, /setHiddenPartner\(!error && data === true\)/);
+  // إعادة التحقق عند العودة إلى الشاشة ومحادثة مفتوحة.
+  assert.match(GATE, /addEventListener\('visibilitychange'/);
+  assert.match(GATE, /\[partnerId, recheckTick, onBlockStateChange\]/);
+});
+

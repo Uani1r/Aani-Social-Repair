@@ -652,7 +652,6 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                       required
                       autoComplete="username"
                       dir="ltr"
-                      placeholder="07701234567 أو username أو email@example.com"
                       value={fallbackIdentifier}
                       onChange={event => { setFallbackIdentifier(event.target.value); setFallbackError(''); }}
                       style={styles.input}
@@ -703,10 +702,6 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
                     {fallbackBusy ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول'}
                   </button>
                 </form>
-              </div>
-
-              <div style={styles.switchLink}>
-                جديد هنا؟ <Link href="/signup" style={styles.link}>إنشاء حساب</Link>
               </div>
             </>
           )}

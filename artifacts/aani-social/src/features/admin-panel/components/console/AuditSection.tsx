@@ -6,8 +6,8 @@
  * تُحمَّل أول 100 ثم يُبحث فيها في المتصفح.
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshCw, Trash2 } from 'lucide-react';
 import type { AdminAuditFilter, AdminAuditPage, AdminAuditRow } from '../../console/types';
 import { ADMIN_PERMISSION_BY_KEY } from '../../permissions/catalog';
 import type { UseAdminPanelResult } from '../../hooks/useAdminPanel';
@@ -21,13 +21,15 @@ import {
   formatAdminDateTimeSeconds,
   pageOffset,
 } from '../../console/format';
-import { consoleAuditPage } from '../../services/console';
+import { consoleAuditPage, consoleResetAudit } from '../../services/console';
 import {
   ConsoleButton,
+  ConsoleConfirm,
   EmptyState,
   LoadingLine,
   Notice,
   Pagination,
+  ResultLine,
   SearchField,
   Segmented,
   StatusPill,
@@ -51,6 +53,11 @@ export default function AuditSection({ panel }: { panel: UseAdminPanelResult }) 
   const [data, setData] = useState<AdminAuditPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+  const resetInFlight = useRef(false);
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), 300);
@@ -77,6 +84,60 @@ export default function AuditSection({ panel }: { panel: UseAdminPanelResult }) 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadDefaults = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const result = await consoleAuditPage('all', '', CONSOLE_PAGE_SIZE, 0);
+    if (result.ok) {
+      setData(result.data);
+    } else {
+      setData(null);
+      setError(result.error);
+    }
+    setLoading(false);
+  }, []);
+
+  const openResetConfirm = () => {
+    if (resetInFlight.current) return;
+    setResetError(null);
+    setConfirmOpen(true);
+  };
+
+  const cancelReset = () => {
+    if (resetInFlight.current) return;
+    setConfirmOpen(false);
+    setResetError(null);
+  };
+
+  const confirmReset = async () => {
+    if (resetInFlight.current) return;
+    resetInFlight.current = true;
+    setResetting(true);
+    setResetError(null);
+    setResetMessage(null);
+    const result = await consoleResetAudit();
+    if (!result.ok) {
+      setResetError(result.error);
+      setResetting(false);
+      resetInFlight.current = false;
+      return;
+    }
+    setConfirmOpen(false);
+    setResetting(false);
+    resetInFlight.current = false;
+    setFilter('all');
+    setSearch('');
+    setQuery('');
+    setPage(1);
+    await loadDefaults();
+    const deleted = result.data.deletedCount;
+    setResetMessage(
+      deleted > 0
+        ? `تمت إعادة تعيين سجلات التدقيق. حُذف ${deleted} سجل.`
+        : 'تمت إعادة تعيين سجلات التدقيق. السجل كان فارغاً بالفعل ولم يُحذف أي سجل.',
+    );
+  };
 
   const rows = data?.rows ?? [];
   const canRead = panel.hasPermission('admin.audit.read');
@@ -106,7 +167,20 @@ export default function AuditSection({ panel }: { panel: UseAdminPanelResult }) 
           <RefreshCw size={14} aria-hidden="true" />
           تحديث
         </ConsoleButton>
+        {canRead ? (
+          <ConsoleButton
+            variant="danger"
+            testId="audit-reset-open"
+            disabled={resetting}
+            onClick={openResetConfirm}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            إعادة تعيين السجلات
+          </ConsoleButton>
+        ) : null}
       </div>
+
+      {resetMessage ? <ResultLine>{resetMessage}</ResultLine> : null}
 
       {!canRead ? (
         <Notice tone="strong">
@@ -195,8 +269,18 @@ export default function AuditSection({ panel }: { panel: UseAdminPanelResult }) 
       ) : null}
 
       <Notice>
-        السجل للقراءة فقط: لا تعديل ولا حذف من الواجهة، وكل فتح لبيانات حساسة يُضيف سجلاً جديداً.
+        السجل للقراءة فقط: لا يمكن تعديل السجلات أو حذفها بشكل فردي، وإعادة التعيين الكاملة خاضعة للتأكيد والصلاحية، وكل فتح لبيانات حساسة يُضيف سجلاً جديداً.
       </Notice>
+
+      <ConsoleConfirm
+        open={confirmOpen}
+        message="هل أنت متأكد من إعادة تعيين سجلات التدقيق بالكامل؟ سيُحذف سجل التدقيق الإداري نهائياً ولا يمكن التراجع عن ذلك. لن تتأثر بيانات المستخدمين أو المنشورات أو الرسائل أو البلاغات أو بقية بيانات التطبيق."
+        confirmLabel="إعادة التعيين"
+        busy={resetting}
+        error={resetError}
+        onConfirm={() => void confirmReset()}
+        onCancel={cancelReset}
+      />
     </div>
   );
 }

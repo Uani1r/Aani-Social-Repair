@@ -9,7 +9,7 @@
  *   - aani_get_block_state (blocked / blocked_by / none)
  * وإن فشل الطلب يبقى الصندوق ظاهراً (fail-open) لأن الإرسال محجوب خادمياً.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
 
@@ -46,15 +46,33 @@ export default function ConversationComposerGate({
   const [blockState, setBlockState] = useState<BlockRelationship>('none');
   const [hiddenPartner, setHiddenPartner] = useState(false);
   const [unblocking, setUnblocking] = useState(false);
+  // إعادة تحقق دورية عند العودة إلى الشاشة: قد يتغيّر إخفاء الشريك أو تعطيله
+  // والمحادثة ما زالت مفتوحة، فيُعاد السؤال الخادم لا يُعتمد حكم قديم.
+  const [recheckTick, setRecheckTick] = useState(0);
+  const lastPartnerRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        setRecheckTick(current => current + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
+    const partnerChanged = lastPartnerRef.current !== partnerId;
+    lastPartnerRef.current = partnerId;
 
     // انتقال إلى محادثة أخرى: لا حكم قديم يُطبَّق على الشريك الجديد.
-    setState('unknown');
-    setBlockState('none');
-    setHiddenPartner(false);
-    onBlockStateChange?.('none');
+    if (partnerChanged) {
+      setState('unknown');
+      setBlockState('none');
+      setHiddenPartner(false);
+      onBlockStateChange?.('none');
+    }
     if (!partnerId || !supabaseConfigured) return;
 
     void supabase
@@ -68,6 +86,7 @@ export default function ConversationComposerGate({
       .rpc('aani_conversation_partner_hidden', { p_partner_id: partnerId })
       .then(({ data, error }) => {
         if (cancelled) return;
+        // فشل الطلب لا يُنتج حكماً: يبقى الصندوق كما هو والإرسال محجوب خادمياً.
         setHiddenPartner(!error && data === true);
       });
 
@@ -83,7 +102,7 @@ export default function ConversationComposerGate({
     return () => {
       cancelled = true;
     };
-  }, [partnerId, onBlockStateChange]);
+  }, [partnerId, recheckTick, onBlockStateChange]);
 
   // الحظر/رفع الحظر من أي شاشة أخرى يحدّث حالة المحرر فوراً بلا إعادة تركيب.
   useEffect(() => subscribeBlockChanged(detail => {
