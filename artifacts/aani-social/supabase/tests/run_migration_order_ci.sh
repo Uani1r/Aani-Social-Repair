@@ -31,8 +31,11 @@
 #      وأن جسمه يشترط وجودها فلا يمرّ لو تقدم عليها.
 #   9. يتحقق من وجود جدول الإخفاء ودواله وسياسة RLS والمنح وغياب القراءة المباشرة.
 #  10. يعيد تطبيق 20280212000001 (منح الحجز اليدوي) و20280213000001 (إخفاء
-#      الحسابات) على قاعدة تحمل بيانات، ثم يشغّل اختبار aani_hidden_accounts
-#      الفعلي بأدوار authenticated و anon (RLS، الوسائط، الرسائل، الإشعارات).
+#      الحسابات) و20280213000002 (مسارات الحماية) على قاعدة تحمل بيانات، ثم
+#      يشغّل اختبار aani_hidden_accounts الفعلي بأدوار authenticated و anon
+#      (RLS، الوسائط، الرسائل، الإشعارات)، ثم اختبار
+#      aani_hidden_account_security_paths (بوابات الوسائط، المكالمات وICE وPush،
+#      قوائم الحظر والتعليق)، ثم اختبار تزامن الإخفاء مع إنشاء/قبول المكالمة.
 #
 # أي فشل => خروج غير صفري. لا اتصال بأي مشروع Supabase سحابي/إنتاج ولا شبكة.
 # =====================================================================
@@ -284,16 +287,27 @@ end $$;
 SQL
 echo "===== OK: assert dependencies and the hide-follow-lists objects exist ====="
 
-# 10) إخفاء الحسابات (20280213000001) ومنح الحجز اليدوي (20280212000001):
-#     إعادة تطبيق الترحيلين فوق قاعدة تحمل بيانات (idempotency) ثم اختبار
-#     SQL فعلي يشغّل استعلامات حقيقية بأدوار authenticated و anon.
+# 10) إخفاء الحسابات (20280213000001) ومسارات الحماية (20280213000002) ومنح
+#     الحجز اليدوي (20280212000001): إعادة تطبيق الترحيلات فوق قاعدة تحمل
+#     بيانات (idempotency) ثم اختبار SQL فعلي يشغّل استعلامات حقيقية بأدوار
+#     authenticated و anon، ثم اختبار تزامن الإخفاء مع إنشاء/قبول المكالمة.
 echo "===== STEP: re-apply the manual grant and hidden accounts migrations (idempotency) ====="
 "${PSQL[@]}" -f "$MIGRATIONS_DIR/20280212000001_aani_admin_manual_reserved_username_grant.sql"
 "${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000001_aani_admin_hidden_accounts.sql"
-echo "===== OK: re-applied both migrations ====="
+"${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000002_aani_hidden_account_security_paths.sql"
+"${PSQL[@]}" -f "$MIGRATIONS_DIR/20280213000002_aani_hidden_account_security_paths.sql"
+echo "===== OK: re-applied the migrations ====="
 
 echo "===== STEP: hidden accounts SQL proof (roles, RLS, media, messaging, definer paths) ====="
 "${PSQL[@]}" -f "$SCRIPT_DIR/aani_hidden_accounts.test.sql"
 echo "===== OK: hidden accounts SQL proof ====="
+
+echo "===== STEP: hidden account security paths SQL proof (media gates, calls, ICE, push, blocks, comments) ====="
+"${PSQL[@]}" -f "$SCRIPT_DIR/aani_hidden_account_security_paths.test.sql"
+echo "===== OK: hidden account security paths SQL proof ====="
+
+echo "===== STEP: hiding an account vs creating/accepting a call (concurrency) ====="
+bash "$SCRIPT_DIR/aani_hidden_call_race.sh" "$DB_URL"
+echo "===== OK: hidden account call race ====="
 
 echo "RESULT: PASS ($total_files migration files applied from an empty local Supabase database by supabase db push; schema_migrations has $recorded_count versions)"

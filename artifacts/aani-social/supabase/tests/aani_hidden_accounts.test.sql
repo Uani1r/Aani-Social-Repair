@@ -474,6 +474,22 @@ reset role;
 -- ---------------------------------------------------------------------
 -- 6) الوسائط: البوابة النهائية ترفض وسائط المخفي وتُبقي سلوك غيره
 -- ---------------------------------------------------------------------
+-- بعد الترحيل 20280213000002 لم تعُد البوابتان القديمتان (aani_can_read_media_object
+-- وaani_can_read_media_object_gated) قابلتين للاستدعاء المباشر من authenticated:
+-- القرار المرجعي يُحسب هنا بصفة مالك الدالة ثم تُقارن به نتيجة البوابة النهائية.
+select set_config('request.jwt.claim.sub', '33333333-3333-4333-8333-333333333333', false);
+select set_config(
+  'test.media_other_decision',
+  public.aani_can_read_media_object_gated('22222222-2222-4222-8222-222222222222/aani/cover.jpg')::text,
+  false
+);
+select set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', false);
+select set_config(
+  'test.media_hidden_owner_decision',
+  public.aani_can_read_media_object_gated('11111111-1111-4111-8111-111111111111/aani/cover.jpg')::text,
+  false
+);
+
 select set_config('request.jwt.claim.sub', '33333333-3333-4333-8333-333333333333', false);
 set role authenticated;
 
@@ -488,7 +504,7 @@ begin
   end if;
   -- وسائط غيره كما قرّرتها البوابة القائمة (بلا تغيير).
   if public.aani_can_read_media_object_visible(v_other_path)
-     is distinct from public.aani_can_read_media_object_gated(v_other_path) then
+     is distinct from current_setting('test.media_other_decision')::boolean then
     raise exception 'ASSERT: the visibility gate must not change non-hidden media decisions';
   end if;
   -- مسار لا يُنسب إلى صاحب معروف (وسائط معالجة بلا سجل مطابق): رفض آمن، فلا
@@ -511,7 +527,7 @@ declare
 begin
   -- صاحب الحساب المخفي يبقى على قرار البوابة القائم لوسائطه.
   if public.aani_can_read_media_object_visible(v_hidden_path)
-     is distinct from public.aani_can_read_media_object_gated(v_hidden_path) then
+     is distinct from current_setting('test.media_hidden_owner_decision')::boolean then
     raise exception 'ASSERT: the owner must keep the original media decision';
   end if;
 end $$;
