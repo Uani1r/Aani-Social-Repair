@@ -46,25 +46,51 @@ test('القسم الرابع عشر «اليوزرات» بصلاحية admin.u
   assert.ok(SHELL_SOURCE.includes("openId === 'usernames' ? <UsernamesSection />"), 'القسم غير مربوط في الغلاف');
 });
 
-test('المكوّن يعرض العنوان والوصف وصندوق الحجز وزر نسخ الكود الآمن', () => {
-  assert.ok(SECTION_SOURCE.includes('إدارة اليوزرات المحجوزة والمميزة ومنحها للمستخدمين.'));
+test('المكوّن بلا رأس داخلي ولا زر نسخ ولا شرح سفلي، ويبقي صندوق الحجز', () => {
+  // المطلوب حذف الرأس الداخلي والعنوان والوصف وزر النسخ ورسالته ودالة copyCode.
+  assert.equal(SECTION_SOURCE.includes('نسخ الكود'), false);
+  assert.equal(SECTION_SOURCE.includes('usernames-copy-code'), false);
+  assert.equal(SECTION_SOURCE.includes('copyCode'), false);
+  assert.equal(SECTION_SOURCE.includes('copyNote'), false);
+  assert.equal(SECTION_SOURCE.includes('navigator.clipboard'), false);
+  assert.equal(SECTION_SOURCE.includes('إدارة اليوزرات المحجوزة والمميزة ومنحها للمستخدمين.'), false);
+  assert.equal(SECTION_SOURCE.includes("const TITLE = 'اليوزرات'"), false);
+  assert.equal(SECTION_SOURCE.includes('aani-console-usernames__head'), false);
+  // لا شرح أسفل القائمة.
+  assert.equal(SECTION_SOURCE.includes('القائمة من الخادم وحده: 36 اسماً مميزاً مرتبة'), false);
+
   assert.ok(SECTION_SOURCE.includes('حجز يوزر جديد'));
   assert.ok(
     SECTION_SOURCE.includes('أضف يوزراً جديداً لحجزه ومنع المستخدمين من استخدامه مستقبلاً.'),
   );
   assert.ok(SECTION_SOURCE.includes('حجز اليوزر'));
-  assert.ok(SECTION_SOURCE.includes('نسخ الكود'));
   // @ مرئية بجانب الحقل ولا تُخزَّن ضمن الاسم: الحقل يرسل ما كتبه المسؤول كما هو.
   assert.ok(SECTION_SOURCE.includes('>@<'));
   assert.ok(!SECTION_SOURCE.includes('@${reserveInput}'), 'لا تُضاف @ إلى الاسم المخزَّن');
+});
 
-  // النسخ محدود: عنوان ووصف وعدّادات فقط، بلا بيانات مستخدمين ولا قوائم ولا أسرار.
-  const copyBlock = SECTION_SOURCE.slice(
-    SECTION_SOURCE.indexOf('const copyCode'),
-    SECTION_SOURCE.indexOf('// ——— حجز يوزر جديد ———'),
+test('العدّادات ثلاثة في حاوية خاصة بالقسم، والصفوف تعرض النوعين والإجراء يميناً', () => {
+  assert.ok(SECTION_SOURCE.includes('aani-console-usernames__counters'));
+  assert.equal(/className="aani-console-grid"[^>]*usernames-counters/.test(SECTION_SOURCE), false);
+  for (const testId of ['usernames-total', 'usernames-granted', 'usernames-available']) {
+    assert.ok(SECTION_SOURCE.includes(testId), `عدّاد مفقود: ${testId}`);
+  }
+  for (const label of ['إجمالي الأسماء', 'الممنوحة', 'المتاحة للمنح']) {
+    assert.ok(SECTION_SOURCE.includes(`>${label}<`), `عنوان عدّاد مفقود: ${label}`);
+  }
+
+  // الحجز اليدوي له حالة «محجوز» وبلا زر منح أو نافذة منح.
+  assert.ok(SECTION_SOURCE.includes('manual_reserved'));
+  assert.ok(SECTION_SOURCE.includes('usernames-row-reserved'));
+  assert.ok(SECTION_SOURCE.includes('>محجوز<'));
+  assert.ok(SECTION_SOURCE.includes('usernames-row-granted'));
+  assert.ok(SECTION_SOURCE.includes('usernames-row-owner'));
+  // الإجراء يسبق الاسم في DOM ليظهر أقصى اليمين في RTL.
+  const rowBlock = SECTION_SOURCE.slice(
+    SECTION_SOURCE.indexOf('data-testid="usernames-row"'),
+    SECTION_SOURCE.indexOf('</li>', SECTION_SOURCE.indexOf('data-testid="usernames-row"')),
   );
-  assert.ok(copyBlock.includes('navigator.clipboard'));
-  assert.equal(/uuid|email|owner|registry/i.test(copyBlock), false);
+  assert.ok(rowBlock.indexOf('aani-console-usernames__action') < rowBlock.indexOf('aani-console-usernames__name'));
 });
 
 test('المكوّن لا يلمس السجل ولا يخترع حالة ولا يعرض القوائم المخفية', () => {
@@ -106,37 +132,104 @@ test('أسماء RPC الإدارية هي أسماء الخادم الحقيق�
   assert.equal(/p_actor|p_admin/.test(RPC_SOURCE), false, 'لا يرسل العميل هوية المسؤول');
 });
 
-test('محلّل قائمة الـ36 fail-closed ويقبل الشكل الصحيح فقط', () => {
+test('محلّل قائمة اليوزرات يقبل premium ثم manual_reserved ويرفض غير الصحيح fail-closed', () => {
+  const premiumA = 'a';
+  const premiumNames = [
+    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
+    'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+  ];
+  const premiumRows = premiumNames.map((username) => ({
+    kind: 'premium' as const,
+    username,
+    granted: username === premiumA,
+    ownerUsername: username === premiumA ? 'a' : null,
+  }));
+  const manualRow = {
+    kind: 'manual_reserved' as const,
+    username: 'mhmd',
+    granted: false as const,
+    ownerUsername: null,
+  };
   const valid = {
     ok: true,
-    total: 2,
+    total: 37,
     granted: 1,
-    available: 1,
-    rows: [
-      { username: 'a', granted: true, ownerUsername: 'a' },
-      { username: 'b', granted: false, ownerUsername: null },
-    ],
+    available: 35,
+    rows: [...premiumRows, manualRow],
   };
-  assert.deepEqual(parseAdminPremiumUsernames(valid), {
-    total: 2,
-    granted: 1,
-    available: 1,
-    rows: [
-      { username: 'a', granted: true, ownerUsername: 'a' },
-      { username: 'b', granted: false, ownerUsername: null },
-    ],
-  });
+  const parsed = parseAdminPremiumUsernames(valid);
+  assert.ok(parsed);
+  assert.equal(parsed?.rows.length, 37);
+  assert.equal(parsed?.rows[0].kind, 'premium');
+  assert.equal(parsed?.rows[36].kind, 'manual_reserved');
+  assert.equal(parsed?.rows[36].username, 'mhmd');
+  assert.deepEqual(parsed?.rows[36], manualRow);
 
-  // أي نقص/زيادة في الصفوف أو حقل ناقص أو ok=false → رفض.
-  assert.equal(parseAdminPremiumUsernames(null), null);
-  assert.equal(parseAdminPremiumUsernames({ ...valid, ok: false }), null);
-  assert.equal(parseAdminPremiumUsernames({ ...valid, rows: valid.rows.slice(0, 1) }), null);
+  // 36 اسماً مميزاً بلا حجوزات: الشكل القديم بلا kind يُرفض أيضاً.
+  const noManual = { ok: true, total: 36, granted: 1, available: 35, rows: premiumRows };
+  assert.ok(parseAdminPremiumUsernames(noManual));
   assert.equal(
-    parseAdminPremiumUsernames({ ...valid, rows: [{ username: 'a' }, { username: 'b', granted: false }] }),
+    parseAdminPremiumUsernames({
+      ...noManual,
+      rows: premiumRows.map(({ kind: _kind, ...rest }) => rest),
+    }),
     null,
   );
-  assert.equal(parseAdminPremiumUsernames({ ...valid, total: '2' as unknown as number }), null);
+
+  // أي نوع مجهول أو ترتيب خاطئ (manual قبل premium) → رفض.
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [{ ...manualRow, kind: 'other' }, ...premiumRows] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [manualRow, ...premiumRows] }),
+    null,
+  );
+
+  // الحجز اليدوي لا يُمنح ولا يملك مالكاً.
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...manualRow, granted: true }] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [...premiumRows, { ...manualRow, ownerUsername: 'x' }] }),
+    null,
+  );
+
+  // عدّادات غير متسقة: الممنوحة لا تشمل الحجز اليدوي، والإجمالي = 36 + اليدوي.
+  assert.equal(parseAdminPremiumUsernames({ ...valid, granted: 2 }), null);
+  assert.equal(parseAdminPremiumUsernames({ ...valid, available: 36 }), null);
+  assert.equal(parseAdminPremiumUsernames({ ...valid, total: 36 }), null);
+  assert.equal(parseAdminPremiumUsernames({ ...valid, total: 38 }), null);
+  assert.equal(parseAdminPremiumUsernames({ ...valid, rows: valid.rows.slice(0, 36) }), null);
+
+  // حقل ناقص أو ok=false أو عدد سالب أو قائمة ليست 36 → رفض.
+  assert.equal(parseAdminPremiumUsernames(null), null);
+  assert.equal(parseAdminPremiumUsernames({ ...valid, ok: false }), null);
+  assert.equal(parseAdminPremiumUsernames({ ...valid, total: '37' as unknown as number }), null);
   assert.equal(parseAdminPremiumUsernames({ ...valid, granted: -1 }), null);
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [{ ...premiumRows[0], username: '' }, ...premiumRows.slice(1), manualRow] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [{ ...premiumRows[0], ownerUsername: null }, ...premiumRows.slice(1), manualRow] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({ ...valid, rows: [{ ...premiumRows[0], granted: false }, ...premiumRows.slice(1), manualRow] }),
+    null,
+  );
+  assert.equal(
+    parseAdminPremiumUsernames({
+      ...valid,
+      total: 36,
+      available: 35,
+      rows: premiumRows.map((row, index) => (index === 0 ? { ...row, granted: false, ownerUsername: null } : row)),
+    }),
+    null,
+  );
 });
 
 test('محلّل نتائج البحث يقبل username فقط ويرفض غير ذلك', () => {

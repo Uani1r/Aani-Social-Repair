@@ -842,20 +842,35 @@ export const ADMIN_USERNAMES_SEARCH_RPC = 'aani_admin_search_username_owners';
 export const ADMIN_USERNAMES_GRANT_RPC = 'aani_admin_grant_premium_username';
 export const ADMIN_USERNAMES_RESERVE_RPC = 'aani_admin_reserve_username';
 
-/** صف واحد من الأسماء المميزة الـ36 كما يعيده الخادم (بلا UUID ولا بريد). */
+/** نوع صف قائمة اليوزرات كما يعيده الخادم. */
+export type AdminUsernameRowKind = 'premium' | 'manual_reserved';
+
+/** صف اسم مميز من الـ36 (بلا UUID ولا بريد). */
 export interface AdminPremiumUsernameRow {
+  kind: 'premium';
   username: string;
   granted: boolean;
   /** username المالك الحالي فقط، أو null إن لم يكن ممنوحاً. */
   ownerUsername: string | null;
 }
 
-/** قائمة الـ36 وعدّاداتها المستقلة (لا تخلط مع الحجوزات اليدوية). */
+/** صف حجز إداري يدوي من username_registry (لا يُمنح ولا يملك مالكاً). */
+export interface AdminManualReservedUsernameRow {
+  kind: 'manual_reserved';
+  username: string;
+  granted: false;
+  ownerUsername: null;
+}
+
+/** صف واحد في قائمة اليوزرات: اسم مميز أو حجز يدوي. */
+export type AdminUsernameRow = AdminPremiumUsernameRow | AdminManualReservedUsernameRow;
+
+/** قائمة الأسماء المميزة والحجوزات اليدوية وعدّاداتها المستقلة. */
 export interface AdminPremiumUsernames {
   total: number;
   granted: number;
   available: number;
-  rows: AdminPremiumUsernameRow[];
+  rows: AdminUsernameRow[];
 }
 
 /** نتيجة بحث الحسابات المستهدفة: username فقط. */
@@ -882,7 +897,10 @@ function readCount(value: unknown): number | null {
   return Math.trunc(value);
 }
 
-/** محلّل قائمة الـ36؛ أي صف ناقص أو غير صالح → null (fail-closed). */
+/**
+ * محلّل قائمة اليوزرات (premium ثم manual_reserved)؛ يتحقق من الحقول لكل نوع
+ * ومن تطابق العدّادات والترتيب، وأي صف أو استجابة غير صالحة → null (fail-closed).
+ */
 export function parseAdminPremiumUsernames(data: unknown): AdminPremiumUsernames | null {
   if (!isRecord(data) || data.ok !== true) return null;
   const total = readCount(data.total);
@@ -891,23 +909,59 @@ export function parseAdminPremiumUsernames(data: unknown): AdminPremiumUsernames
   if (total === null || granted === null || available === null) return null;
   if (!Array.isArray(data.rows)) return null;
   if (data.rows.length !== total) return null;
-  const rows: AdminPremiumUsernameRow[] = [];
+
+  const rows: AdminUsernameRow[] = [];
+  let premiumCount = 0;
+  let premiumGranted = 0;
+  let manualCount = 0;
+  let manualSeen = false;
+
   for (const entry of data.rows) {
     if (!isRecord(entry)) return null;
     if (typeof entry.username !== 'string' || entry.username === '') return null;
     if (typeof entry.granted !== 'boolean') return null;
-    if (entry.ownerUsername !== null && entry.ownerUsername !== undefined
-        && typeof entry.ownerUsername !== 'string') {
-      return null;
+    if (entry.kind === 'premium') {
+      // الصفوف المميزة أولاً وبلا رجوع إليها بعد بدء الحجوزات اليدوية.
+      if (manualSeen) return null;
+      const owner = entry.ownerUsername;
+      if (owner !== null && typeof owner !== 'string') return null;
+      const ownerUsername = typeof owner === 'string' && owner !== '' ? owner : null;
+      if (entry.granted && ownerUsername === null) return null;
+      if (!entry.granted && ownerUsername !== null) return null;
+      premiumCount += 1;
+      if (entry.granted) premiumGranted += 1;
+      rows.push({
+        kind: 'premium',
+        username: entry.username,
+        granted: entry.granted,
+        ownerUsername,
+      });
+      continue;
     }
-    rows.push({
-      username: entry.username,
-      granted: entry.granted,
-      ownerUsername: typeof entry.ownerUsername === 'string' && entry.ownerUsername !== ''
-        ? entry.ownerUsername
-        : null,
-    });
+    if (entry.kind === 'manual_reserved') {
+      manualSeen = true;
+      // الحجز اليدوي لا يُمنح ولا يملك مالكاً.
+      if (entry.granted !== false) return null;
+      if (entry.ownerUsername !== null) return null;
+      manualCount += 1;
+      rows.push({
+        kind: 'manual_reserved',
+        username: entry.username,
+        granted: false,
+        ownerUsername: null,
+      });
+      continue;
+    }
+    return null;
   }
+
+  // عقد الخادم: 36 اسماً مميزاً، والإجمالي = 36 + الحجوزات اليدوية،
+  // والممنوحة من الأسماء المميزة فقط، والمتاحة = 36 - الممنوحة.
+  if (premiumCount !== 36) return null;
+  if (premiumGranted !== granted) return null;
+  if (available !== premiumCount - granted) return null;
+  if (total !== premiumCount + manualCount) return null;
+
   return { total, granted, available, rows };
 }
 
