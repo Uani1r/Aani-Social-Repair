@@ -118,7 +118,7 @@ wait "$HIDE_PID"
 [ "$DELIVERIES_A" = "0" ] || fail "race A: a cancelled task must create no delivery row, found $DELIVERIES_A"
 AUTH_A="$("${PSQL[@]}" -c "
 select (public.aani_authorize_push_dispatch('$TASK_A', gen_random_uuid(), 'push-race-worker-a') ->> 'allowed');")"
-[ "$AUTH_A" = "f" ] || fail "race A: the gateway must refuse a task cancelled by the hide"
+[ "$AUTH_A" = "false" ] || fail "race A: the gateway must refuse a task cancelled by the hide, got '$AUTH_A'"
 echo "OK: race A (ensure waited on the hide lock and created no delivery; no dispatch authorization)"
 unhide_all
 
@@ -244,7 +244,7 @@ select id from public.aani_ensure_notification_deliveries('$TASK_F') where statu
 [ -n "$DELIVERY_F" ] || fail "race F: the pending delivery is missing"
 AUTH_F="$("${PSQL[@]}" -c "
 select public.aani_authorize_push_dispatch('$TASK_F', '$DELIVERY_F', 'push-race-worker-f') ->> 'allowed';")"
-[ "$AUTH_F" = "t" ] || fail "race F: a valid call must be authorized"
+[ "$AUTH_F" = "true" ] || fail "race F: a valid call must be authorized, got '$AUTH_F'"
 SENT_F="$("${PSQL[@]}" -c "
 select public.aani_complete_notification_delivery('$DELIVERY_F', 'sent', null, 'projects/x/messages/f', false);")"
 [ "$SENT_F" = "t" ] || fail "race F: the delivery must complete as sent"
