@@ -278,7 +278,11 @@ values
 
 -- حساب mg_target_three يحمل الاسم 'manualowned' فعلاً مع سلسلة إثبات مالك
 -- صحيحة (حجز يدوي موثّق ثم مطالبة مباشرة منه)، فيصبح الاسم مملوكاً لحساب آخر
--- غير الحساب المستهدف.
+-- غير الحساب المستهدف. يُحذف صف الحجز أولاً لأن حارس أسماء profiles يمنع
+-- المطالبة باسم reserved، ثم يُبنى الصف والتاريخ من جديد.
+delete from public.username_registry_audit where username = 'manualowned';
+delete from public.username_registry where username = 'manualowned';
+
 update public.profiles
 set username = 'manualowned'
 where id = 'f0000000-0001-4000-8000-000000000003';

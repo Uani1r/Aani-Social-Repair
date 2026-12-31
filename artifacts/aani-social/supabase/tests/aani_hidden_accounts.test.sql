@@ -98,9 +98,10 @@ on conflict (id) do update
       is_deactivated = excluded.is_deactivated,
       show_city = excluded.show_city;
 
+-- المدينة نفسها للثلاثة: مفتاح المدينة (city_key) عمود مُولَّد من city.
 update public.profiles
 set is_nearby_visible = true,
-    city_key = 'hidden_accounts_test_city'
+    city = 'Hidden Accounts Test City'
 where id in (
   '11111111-1111-4111-8111-111111111111',
   '22222222-2222-4222-8222-222222222222',
