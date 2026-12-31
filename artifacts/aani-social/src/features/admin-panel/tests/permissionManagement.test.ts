@@ -93,7 +93,7 @@ function actor(overrides: Partial<AdminActor>): AdminActor {
 
 test('أقسام الصلاحيات تغطي الكتالوج كاملاً بلا تكرار ولا صلاحية مخفية', () => {
   assert.equal(ROLE_PERMISSION_GROUPS.length, 9);
-  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 4);
+  assert.equal(PERMISSION_SECTIONS.length, ROLE_PERMISSION_GROUPS.length + 5);
   assert.deepEqual(
     PERMISSION_SECTIONS.map((section) => section.id),
     [
@@ -102,6 +102,7 @@ test('أقسام الصلاحيات تغطي الكتالوج كاملاً بل�
       'treasury',
       'gifts',
       'profile-visitors',
+      'support-chats',
     ],
   );
   const sectionIds = PERMISSION_SECTIONS.map((section) => section.id);

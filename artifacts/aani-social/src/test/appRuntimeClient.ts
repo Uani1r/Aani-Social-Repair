@@ -52,6 +52,8 @@ export type AppRuntimeConfig = {
   restoreSessionFromStorageOnly?: boolean;
   /** يجعل استعلام profiles يمرّ بطلب شبكة حقيقي (probe) ليفشل فعلياً بلا اتصال. */
   offlineNetworkProbe?: boolean;
+  /** يبدأ العميل بلا جلسة (زائر) مع إبقاء أدوات تبديل الحساب متاحة للاختبار. */
+  signedOutInitially?: boolean;
   /** يستخدم عميل @supabase/supabase-js الحقيقي في auth.getSession (التشغيل البارد). */
   realSupabaseAuth?: boolean;
 };
@@ -1426,9 +1428,32 @@ type PostgresChangeHandler = {
   callback: (payload: unknown) => void;
 };
 
-function makeChannel(handlers: Set<PostgresChangeHandler>): AnyRecord {
+type BroadcastChangeHandler = {
+  topic: string;
+  event: string;
+  callback: (message: unknown) => void;
+};
+
+const broadcastHandlers = new Set<BroadcastChangeHandler>();
+
+function emitBroadcast(topic: string, event: string, payload: unknown): void {
+  for (const handler of [...broadcastHandlers]) {
+    if (handler.topic === topic && handler.event === event) {
+      handler.callback({ payload, event, topic });
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  (window as unknown as {
+    __aaniSupportEmitBroadcast?: (topic: string, event: string, payload: unknown) => void;
+  }).__aaniSupportEmitBroadcast = emitBroadcast;
+}
+
+function makeChannel(handlers: Set<PostgresChangeHandler>, topic = ''): AnyRecord {
   const channel: AnyRecord = {};
   const localHandlers = new Set<PostgresChangeHandler>();
+  const localBroadcastHandlers = new Set<BroadcastChangeHandler>();
   Object.assign(channel, {
     on: (eventName: string, configOrCallback: unknown, maybeCallback?: unknown) => {
       if (eventName === 'postgres_changes' && typeof maybeCallback === 'function') {
@@ -1441,6 +1466,18 @@ function makeChannel(handlers: Set<PostgresChangeHandler>): AnyRecord {
         };
         handlers.add(entry);
         localHandlers.add(entry);
+      }
+      if (eventName === 'broadcast' && typeof maybeCallback === 'function') {
+        const config = (configOrCallback && typeof configOrCallback === 'object')
+          ? configOrCallback as { event?: unknown }
+          : {};
+        const entry: BroadcastChangeHandler = {
+          topic,
+          event: typeof config.event === 'string' ? config.event : '',
+          callback: maybeCallback as (message: unknown) => void,
+        };
+        broadcastHandlers.add(entry);
+        localBroadcastHandlers.add(entry);
       }
       return channel;
     },
@@ -1460,11 +1497,15 @@ function makeChannel(handlers: Set<PostgresChangeHandler>): AnyRecord {
     unsubscribe: () => {
       localHandlers.forEach(entry => handlers.delete(entry));
       localHandlers.clear();
+      localBroadcastHandlers.forEach(entry => broadcastHandlers.delete(entry));
+      localBroadcastHandlers.clear();
       return Promise.resolve('ok');
     },
     __releaseHandlers: () => {
       localHandlers.forEach(entry => handlers.delete(entry));
       localHandlers.clear();
+      localBroadcastHandlers.forEach(entry => broadcastHandlers.delete(entry));
+      localBroadcastHandlers.clear();
     },
     track: () => Promise.resolve('ok'),
     untrack: () => Promise.resolve('ok'),
@@ -1494,7 +1535,7 @@ function makeStorageBucket(): AnyRecord {
 
 export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient {
   let currentAccount: Account = ACCOUNTS[config.account];
-  let signedOut = false;
+  let signedOut = config.signedOutInitially === true;
   const listeners = new Set<AuthListener>();
   // In-memory likes for interaction hydration in browser tests (no network).
   let likesRows: { post_id: string; user_id: string }[] = [];
@@ -2077,7 +2118,7 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
       }, params));
     },
     channel: (topic?: unknown, options?: unknown) => {
-      const created = makeChannel(channelHandlers);
+      const created = makeChannel(channelHandlers, typeof topic === 'string' ? topic : '');
       if (typeof window !== 'undefined') {
         const holder = window as unknown as { __aaniChannelLog?: { topic: string; private: boolean }[] };
         if (!Array.isArray(holder.__aaniChannelLog)) holder.__aaniChannelLog = [];

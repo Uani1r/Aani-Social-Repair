@@ -28,6 +28,7 @@ import ConsoleShell from '@/features/admin-panel/components/console/ConsoleShell
 import AppealsSection from '@/features/admin-panel/components/console/AppealsSection';
 import ReportsSection from '@/features/admin-panel/components/console/ReportsSection';
 import SoundLibrarySection from '@/features/admin-panel/components/console/SoundLibrarySection';
+import SupportChatsSection from '@/features/admin-panel/components/console/SupportChatsSection';
 import { ADMIN_PANEL_PATH, isAdminPanelPath } from '@/features/admin-panel/console/navigation';
 import { setAdminPanelSupabaseClient } from '@/features/admin-panel/services/client';
 import type { UseAdminPanelResult } from '@/features/admin-panel/hooks/useAdminPanel';
@@ -60,6 +61,9 @@ const reportsMode = params.get('dataset') === 'reports';
 const soundsMode = params.get('dataset') === 'sounds';
 /** `?dataset=sounds-denied` يعرض مكتبة الأصوات بلا صلاحية admin.content.moderate. */
 const soundsDeniedMode = params.get('dataset') === 'sounds-denied';
+/** `?dataset=support-chats` يعرض قسم محادثات الدعم بصلاحية ممنوحة/غير ممنوحة. */
+const supportChatsDeniedMode = params.get('dataset') === 'support-chats-denied';
+const supportChatsMode = params.get('dataset') === 'support-chats' || supportChatsDeniedMode;
 const soundsDeleteFail = params.get('sounds-delete-fail') === '1';
 const soundsRenameFail = params.get('sounds-rename-fail') === '1';
 /** `?verify-fail=1` يجعل الخادم يرفض التوثيق، لاختبار عرض الخطأ في النافذة. */
@@ -104,6 +108,73 @@ const usernamesGrantFail = params.get('usernames-grant-fail') === '1';
 const usernamesReserveFail = params.get('usernames-reserve-fail') === '1';
 /** `?usernames-denied=1` يعرض اللوحة بلا صلاحية admin.users.manage. */
 const usernamesDenied = params.get('usernames-denied') === '1';
+/** «خادم» قسم محادثات الدعم المحاكى: محادثة واحدة وحالة ورسائل في الذاكرة. */
+const supportThreadId = '91000000-0000-4000-8000-000000000001';
+const supportReplyFailOnce = params.get('support-reply-fail') === '1';
+let supportReplyFailuresLeft = supportReplyFailOnce ? 1 : 0;
+let supportLastReplyKey: string | null = null;
+let supportLastReplyId: string | null = null;
+const supportState: {
+  status: string;
+  messages: Array<{
+    id: string;
+    senderType: string;
+    body: string;
+    createdAt: string;
+    idempotencyKey?: string | null;
+    attachment: { id: string; fileName: string; mimeType: string; fileSize: number } | null;
+  }>;
+} = {
+  status: 'pending',
+  messages: [{
+    id: 'support-message-1',
+    senderType: 'user',
+    body: 'أحتاج مساعدة في الحساب',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    attachment: {
+      id: 'support-attachment-1',
+      fileName: 'screenshot.png',
+      mimeType: 'image/png',
+      fileSize: 2048,
+    },
+  }],
+};
+
+type AdminBroadcastHandler = { event: string; callback: (message: unknown) => void };
+const adminBroadcastHandlers: AdminBroadcastHandler[] = [];
+(
+  window as unknown as {
+    __aaniSupportAdminEmit?: (event: string, payload: unknown) => void;
+    __aaniSupportAdminPushUserMessage?: (body: string) => string;
+  }
+).__aaniSupportAdminEmit = (event, payload) => {
+  for (const handler of [...adminBroadcastHandlers]) {
+    if (handler.event === event) handler.callback({ payload });
+  }
+};
+(
+  window as unknown as { __aaniSupportAdminPushUserMessage?: (body: string) => string }
+).__aaniSupportAdminPushUserMessage = (body) => {
+  const id = `support-message-${supportState.messages.length + 1}`;
+  supportState.messages.push({
+    id,
+    senderType: 'user',
+    body,
+    createdAt: '2026-12-01T10:10:00.000Z',
+    attachment: null,
+  });
+  supportState.status = 'pending';
+  (
+    window as unknown as { __aaniSupportAdminEmit?: (event: string, payload: unknown) => void }
+  ).__aaniSupportAdminEmit?.('support-thread-updated', {
+    threadId: supportThreadId,
+    status: supportState.status,
+    messageId: id,
+    senderType: 'user',
+  });
+  return id;
+};
+
 /**
  * قسم «إخفاء المتابعين»: «الخادم» يحاكي الحالة في الذاكرة (إخفاء/إلغاء)،
  * والبحث يعيد الصفوف المطابقة فقط بحالة is_hidden منطقية صريحة.
@@ -319,9 +390,44 @@ interface HarnessRpcParams {
   p_username?: string;
   p_target_username?: string;
   p_query?: string;
+  p_idempotency_key?: string | null;
+  p_status?: string;
+  p_thread_id?: string;
+  p_attachment_id?: string;
 }
 
 const fakeClient = {
+  auth: {
+    getSession: async () => ({ data: { session: { access_token: 'admin-test-token' } }, error: null }),
+  },
+  channel: () => {
+    const local: AdminBroadcastHandler[] = [];
+    const channel = {
+      on: (eventName: string, configOrCallback: unknown, maybeCallback?: unknown) => {
+        if (eventName === 'broadcast' && typeof maybeCallback === 'function') {
+          const config = (configOrCallback && typeof configOrCallback === 'object')
+            ? configOrCallback as { event?: string }
+            : {};
+          const entry: AdminBroadcastHandler = {
+            event: String(config.event ?? ''),
+            callback: maybeCallback as (message: unknown) => void,
+          };
+          adminBroadcastHandlers.push(entry);
+          local.push(entry);
+        }
+        return channel;
+      },
+      subscribe: () => channel,
+      unsubscribe: () => {
+        for (const entry of local) {
+          const index = adminBroadcastHandlers.indexOf(entry);
+          if (index >= 0) adminBroadcastHandlers.splice(index, 1);
+        }
+        local.length = 0;
+      },
+    };
+    return channel;
+  },
   // التخزين: رابط موقّع قصير الصلاحية يُنشأ كما في الإنتاج، ويسجّل المسار
   // المطلوب وحده (لا الرابط) حتى يتحقق الاختبار من مسار العرض.
   storage: {
@@ -392,6 +498,70 @@ const fakeClient = {
       if (!row) return { data: null, error: { message: 'user not found' } };
       row.hidden = hide;
       return { data: { ok: true, user_id: row.id, hidden: hide }, error: null };
+    }
+
+    // قسم «محادثات الدعم»: قائمة/تفاصيل/رد/حالة من «الخادم» في الذاكرة.
+    if (name === 'aani_admin_support_threads') {
+      return {
+        data: {
+          total: 1,
+          limit: 50,
+          offset: 0,
+          rows: [{
+            id: supportThreadId,
+            status: supportState.status,
+            createdAt: '2026-12-01T10:00:00.000Z',
+            lastActivityAt: '2026-12-01T10:00:00.000Z',
+            expiresAt: '2099-01-01T10:00:00.000Z',
+            createdVia: 'web',
+            messageCount: supportState.messages.length,
+            lastMessage: supportState.messages[supportState.messages.length - 1]?.body ?? '',
+            waitingForSupport: supportState.status === 'pending',
+            requester: { kind: 'guest', userId: null, fullName: null, username: null, avatarUrl: null },
+          }],
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_support_thread') {
+      return {
+        data: {
+          id: supportThreadId,
+          status: supportState.status,
+          createdAt: '2026-12-01T10:00:00.000Z',
+          lastActivityAt: '2026-12-01T10:00:00.000Z',
+          expiresAt: '2099-01-01T10:00:00.000Z',
+          createdVia: 'web',
+          requester: { kind: 'guest', userId: null, fullName: null, username: null, avatarUrl: null },
+          messages: supportState.messages,
+        },
+        error: null,
+      };
+    }
+
+    if (name === 'aani_admin_support_reply') {
+      if (supportReplyFailuresLeft > 0) {
+        supportReplyFailuresLeft -= 1;
+        return { data: null, error: { message: 'تعذّر إرسال الرد الآن.' } };
+      }
+      const body = String(query.p_body ?? '');
+      const key = typeof query.p_idempotency_key === 'string' ? query.p_idempotency_key : null;
+      if (key && key === supportLastReplyKey && supportLastReplyId) {
+        return { data: { id: supportLastReplyId, createdAt: '2026-12-01T10:05:00.000Z', duplicate: true }, error: null };
+      }
+      const id = `support-message-${supportState.messages.length + 1}`;
+      const createdAt = '2026-12-01T10:05:00.000Z';
+      supportState.messages.push({ id, senderType: 'support', body, createdAt, idempotencyKey: key, attachment: null });
+      supportState.status = 'open';
+      supportLastReplyKey = key;
+      supportLastReplyId = id;
+      return { data: { id, createdAt, duplicate: false }, error: null };
+    }
+
+    if (name === 'aani_admin_support_set_status') {
+      supportState.status = String(query.p_status ?? supportState.status);
+      return { data: { id: supportThreadId, status: supportState.status }, error: null };
     }
 
     if (name === 'aani_admin_console_counts') {
@@ -899,9 +1069,27 @@ const PANEL_NO_USERNAMES: UseAdminPanelResult = {
   hasPermission: (permission) => permission !== 'admin.users.manage',
 };
 
+/** لوحة بلا admin.support_chats.manage: قسم الدعم يعرض حالة عدم الصلاحية. */
+const PANEL_NO_SUPPORT: UseAdminPanelResult = {
+  ...PANEL,
+  hasPermission: (permission) => permission !== 'admin.support_chats.manage',
+};
+
 function Harness() {
   const [location] = useLocation();
   const panelPath = forcedPath ?? location;
+
+  // قسم محادثات الدعم الحقيقي بصلاحية ممنوحة أو غير ممنوحة.
+  if (supportChatsMode) {
+    return (
+      <>
+        <div dir="rtl" data-testid="support-admin-harness">
+          <SupportChatsSection panel={supportChatsDeniedMode ? PANEL_NO_SUPPORT : PANEL} />
+        </div>
+        <div data-testid="location" data-location={location} />
+      </>
+    );
+  }
 
   // قسم مكتبة الأصوات بلا صلاحية: يُعرض حاجز الحرمان الخادمي.
   if (soundsDeniedMode) {

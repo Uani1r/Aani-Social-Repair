@@ -41,6 +41,7 @@ import AdsSection from './AdsSection';
 import SoundLibrarySection from './SoundLibrarySection';
 import UsernamesSection from './UsernamesSection';
 import HideFollowListsSection from './HideFollowListsSection';
+import SupportChatsSection from './SupportChatsSection';
 import { AdminBroadcastSection } from '@/modules/admin-broadcast';
 
 /** العدد الحقيقي المعروض لكل قسم (من RPC الأعداد وحده). */
@@ -71,6 +72,8 @@ function countForSection(id: ConsoleSectionId, counts: ConsoleCounts | null): nu
       return null;
     case 'broadcast':
       return null;
+    case 'support-chats':
+      return null;
     default:
       return null;
   }
@@ -99,6 +102,8 @@ function countLabel(id: ConsoleSectionId): string {
     case 'problem-reports':
       return 'لا عدّاد';
     case 'broadcast':
+      return 'لا عدّاد';
+    case 'support-chats':
       return 'لا عدّاد';
     default:
       return 'عدد';
@@ -239,6 +244,7 @@ export default function ConsoleShell({ panel }: { panel: UseAdminPanelResult }) 
               {openId === 'sounds' ? <SoundLibrarySection panel={panel} /> : null}
               {openId === 'usernames' ? <UsernamesSection /> : null}
               {openId === 'hide-follow-lists' ? <HideFollowListsSection /> : null}
+              {openId === 'support-chats' ? <SupportChatsSection panel={panel} /> : null}
             </>
           ) : (
             <Notice tone="strong">

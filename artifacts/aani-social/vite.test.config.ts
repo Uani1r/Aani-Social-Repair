@@ -41,6 +41,7 @@ const APP_RUNTIME_ROUTES = new Set([
   '/messages',
   '/profile',
   '/settings/account',
+  '/support',
   '/admin/sandbox',
   '/admin/panel',
   '/admin/notification-diagnostics',

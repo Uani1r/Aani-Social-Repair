@@ -31,6 +31,7 @@ import LegalPage, { readLegalDocumentFromPath } from '@/pages/legal';
 import PostDetailPage from '@/pages/PostDetailPage';
 import ProfilePage from '@/pages/ProfilePage';
 import ProfileVisitorsScreen from '@/features/profile-visitors/ProfileVisitorsScreen';
+import SupportChatPage from '@/features/support/SupportChatPage';
 import AccountSettingsPage from '@/pages/AccountSettingsPage';
 import QiPurchasesPage from '@/pages/QiPurchasesPage';
 import ReelsPage from '@/pages/ReelsPage';
@@ -546,8 +547,21 @@ function App() {
   // المحتوى كما هو: شاشة انتظار، صفحة الشروط، أو بوابة التطبيق (دخول/خطأ/إكمال/قشرة).
   // شاشة الترحيب تُعرض فوقه في الموضع نفسه دائماً (آخر عنصر في الشظية الجذرية)،
   // فلا تُعاد تركيبها ولا تُعاد حركتها عند انتقال البوابة من الانتظار إلى الوجهة.
+  // مسار الدعم المباشر مستقل تماماً ويُخدم قبل أي حاجز مصادقة (للزائر أيضاً).
+  const directSupportPath = typeof window !== 'undefined'
+    && /(^|\/)support\/?$/.test(window.location.pathname);
   let content: ReactNode;
-  if (authPending) {
+  if (directSupportPath) {
+    content = (
+      <TooltipProvider>
+        <WouterRouter base={import.meta.env.BASE_URL ? import.meta.env.BASE_URL.replace(/\/$/, '') : ''}>
+          <Route path="/support"><SupportChatPage /></Route>
+        </WouterRouter>
+        <GlobalErrorToast />
+        <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
+      </TooltipProvider>
+    );
+  } else if (authPending) {
     content = sessionRestoreError ? (
       <>
         <SessionRestoreScreen onRetry={retrySessionRestore} />
@@ -576,6 +590,8 @@ function App() {
           <BrandLoadingScreen />
         ) : gate === 'signin' ? (
           <Switch>
+            {/* شاشة الدعم متاحة للزائر قبل حواجز المصادقة (مسار مباشر). */}
+            <Route path="/support"><SupportChatPage /></Route>
             <Route path="/signup"><AuthPage mode="signup" afterAuth={() => undefined} /></Route>
             <Route path="/login"><AuthPage mode="login" afterAuth={() => undefined} /></Route>
             <Route path="/"><AuthPage mode="login" afterAuth={() => undefined} /></Route>
@@ -672,6 +688,7 @@ function App() {
                   onOpenComments={openComments}
                 />
               </Route>
+              <Route path="/support"><SupportChatPage /></Route>
               <Route path="/post/:postId">
                 {params => (
                   <PostDetailPage

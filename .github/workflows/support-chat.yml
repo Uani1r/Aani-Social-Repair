@@ -1,0 +1,182 @@
+name: Support chat verification
+
+# فحوص نظام محادثات الدعم وإصلاح أيقونة تبويب المنشورات الكتابية فقط:
+#   - Typecheck + Build + اختبارات الوحدة (الواجهة والخادم) المرتبطة بالميزة.
+#   - اختبار SQL سلوكي على PostgreSQL معزول (هارنس + الترحيل + الاختبار).
+#   - اختبار متصفح الدعم واختبار ألوان أيقونات التبويبات (Chromium).
+# لا اتصال بـSupabase الإنتاجي ولا Render ولا AdMob؛ لا نشر ولا دمج.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'artifacts/aani-social/src/features/support/**'
+      - 'artifacts/aani-social/src/features/admin-panel/services/supportChats.ts'
+      - 'artifacts/aani-social/src/features/admin-panel/components/console/SupportChatsSection.tsx'
+      - 'artifacts/aani-social/src/features/admin-panel/console/sections.ts'
+      - 'artifacts/aani-social/src/features/admin-panel/console/format.ts'
+      - 'artifacts/aani-social/src/features/admin-panel/permissions/catalog.ts'
+      - 'artifacts/aani-social/src/pages/ProfilePage.tsx'
+      - 'artifacts/aani-social/src/App.tsx'
+      - 'artifacts/aani-social/supabase/migrations/20280211000000_aani_support_chat.sql'
+      - 'artifacts/aani-social/supabase/tests/aani_support_chat.test.sql'
+      - 'artifacts/aani-social/supabase/tests/harness/aani_support_chat_schema.sql'
+      - 'artifacts/aani-social/tests/browser/support-chat.spec.ts'
+      - 'artifacts/aani-social/tests/browser/admin-support-chats.spec.ts'
+      - 'artifacts/aani-social/tests/browser/profile-content-tabs.spec.ts'
+      - 'artifacts/aani-social/src/test/adminPanelHarness.tsx'
+      - 'artifacts/aani-social/src/test/appRuntimeClient.ts'
+      - 'artifacts/aani-social/app-runtime-test.html'
+      - 'artifacts/aani-social/vite.test.config.ts'
+      - 'artifacts/api-server/src/lib/supportDb.ts'
+      - 'artifacts/api-server/src/lib/supportCleanup.ts'
+      - 'artifacts/api-server/src/lib/mediaDeletionWorker.ts'
+      - 'artifacts/api-server/src/routes/support.ts'
+      - 'artifacts/api-server/src/routes/support.test.ts'
+      - 'artifacts/api-server/src/routes/mediaCleanup.ts'
+      - 'artifacts/api-server/src/index.ts'
+      - '.github/workflows/support-chat.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  support-unit-and-build:
+    name: Support unit tests, typecheck and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace libraries
+        run: pnpm run typecheck:libs
+
+      - name: Typecheck @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run typecheck
+
+      - name: Typecheck @workspace/api-server
+        run: pnpm --filter @workspace/api-server run typecheck
+
+      - name: Build web app
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: Build API server
+        run: pnpm --filter @workspace/api-server run build
+
+      - name: Support chat frontend unit tests
+        run: pnpm --filter @workspace/aani-social run test:support
+
+      - name: Support chat API tests (routes, admin permissions, outbox retry and concurrency)
+        run: pnpm --filter @workspace/api-server run test:support
+
+  support-sql:
+    name: Support chat SQL behavior tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aani_support_chat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create roles, schema harness and apply the support migration
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U postgres -d aani_support_chat_test -v ON_ERROR_STOP=1 \
+            -f artifacts/aani-social/supabase/tests/harness/aani_support_chat_schema.sql
+          psql -h 127.0.0.1 -U postgres -d aani_support_chat_test -v ON_ERROR_STOP=1 \
+            -f artifacts/aani-social/supabase/migrations/20280211000000_aani_support_chat.sql
+          # إعادة تطبيق الترحيل نفسه للتأكد من أنه idempotent (قابل للتطبيق مرتين بلا أخطاء).
+          psql -h 127.0.0.1 -U postgres -d aani_support_chat_test -v ON_ERROR_STOP=1 \
+            -f artifacts/aani-social/supabase/migrations/20280211000000_aani_support_chat.sql
+
+      - name: Run the support chat behavioral SQL test
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U postgres -d aani_support_chat_test -v ON_ERROR_STOP=1 \
+            -f artifacts/aani-social/supabase/tests/aani_support_chat.test.sql
+
+  support-browser:
+    name: Support chat and tab icon browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Drop the apt source that returns 403 on the runner image
+        run: |
+          set -euo pipefail
+          for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            test -f "$file" || continue
+            grep -q 'packages\.microsoft\.com' "$file" || continue
+            case "$file" in
+              *.sources) sudo rm -f "$file" ;;
+              *) sudo sed -i '/packages\.microsoft\.com/d' "$file" ;;
+            esac
+            echo "dropped packages.microsoft.com from $file"
+          done
+
+      - name: Install Chromium
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run support chat browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/support-chat.spec.ts --project=chromium
+
+      - name: Run support admin section browser tests (granted and denied permission)
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-support-chats.spec.ts --project=chromium
+
+      - name: Run profile content tabs and icon color browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/profile-content-tabs.spec.ts --project=chromium

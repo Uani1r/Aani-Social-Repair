@@ -469,3 +469,33 @@ test('لا يظهر EmptyState قبل انتهاء جلب المنشورات ا�
   await expect(visibleTextContent(page).filter({ hasText: /^نص كتابي 1$/ })).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[role="status"][aria-label="لا يوجد"]')).toHaveCount(0);
 });
+
+test('أيقونة المنشورات الكتابية تتبع نمط الأيقونات: بيضاء للنشط ورمادية لغير النشط في الداكن والفاتح', async ({ page }) => {
+  await openProfile(page, { account: 'account-a', profileId: ACCOUNT_B });
+  const bar = tabsBar(page);
+  await expect(bar).toBeVisible({ timeout: 20_000 });
+
+  for (const theme of ['dark', 'light'] as const) {
+    await page.evaluate((nextTheme) => {
+      document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+      document.documentElement.classList.toggle('light', nextTheme === 'light');
+    }, theme);
+
+    for (const label of TAB_LABELS) {
+      const button = bar.getByRole('button', { name: label, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute('aria-current', 'page');
+      const colors = await bar.locator('button svg').evaluateAll((nodes, activeLabel) => (
+        nodes.map((node) => {
+          const button = node.closest('button');
+          const active = button?.getAttribute('aria-label') === activeLabel;
+          return { active, color: getComputedStyle(node).color };
+        })
+      ), label);
+      for (const entry of colors) {
+        const expected = entry.active ? 'rgb(255, 255, 255)' : 'rgb(113, 118, 123)';
+        expect(entry.color, `${theme}/${label}/${entry.active ? 'active' : 'inactive'}`).toBe(expected);
+      }
+    }
+  }
+});

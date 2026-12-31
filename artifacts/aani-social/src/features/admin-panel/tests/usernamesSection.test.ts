@@ -42,7 +42,7 @@ test('القسم الرابع عشر «اليوزرات» بصلاحية admin.u
   assert.equal(section?.label, 'اليوزرات');
   assert.equal(section?.permission, 'admin.users.manage');
   assert.equal(section?.order, 14);
-  assert.equal(CONSOLE_SECTIONS.length, 15);
+  assert.equal(CONSOLE_SECTIONS.length, 16);
   assert.ok(SHELL_SOURCE.includes("openId === 'usernames' ? <UsernamesSection />"), 'القسم غير مربوط في الغلاف');
 });
 

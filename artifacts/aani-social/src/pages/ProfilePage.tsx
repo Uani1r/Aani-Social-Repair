@@ -381,6 +381,7 @@ function ProfileTabs({ activeTab, onChange }: {
       label: 'المنشورات الكتابية',
       icon: (active: boolean) => (
         <svg
+          className={active ? 'text-white' : 'text-[#71767B]'}
           xmlns="http://www.w3.org/2000/svg"
           width="24"
           height="24"
@@ -3467,7 +3468,7 @@ export default function ProfilePage({
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>
                   <p className="profile-settings-subscriptions-heading -mx-5 text-xs text-neutral-500 font-semibold px-5 pt-4 pb-1">الدعم والمعلومات</p>
-                  <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => navigateToSettingsScreen('support')}>
+                  <button type="button" className="profile-settings-row profile-settings-link profile-settings-support-row" onClick={() => { closeSettingsOverlay(); setLocation('/support'); }}>
                     <span>مركز المساعدة</span>
                     <ChevronLeft size={18} aria-hidden="true" />
                   </button>

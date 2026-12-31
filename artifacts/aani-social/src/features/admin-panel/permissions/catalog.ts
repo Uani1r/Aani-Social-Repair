@@ -51,6 +51,7 @@ export type AdminPermissionKey =
   | 'admin.ads.manage'
   | 'admin.audit.read'
   | 'admin.gifts.grant'
+  | 'admin.support_chats.manage'
   // ——— صلاحية ميزة الملف الشخصي (اختيارية مستقلة، لا تمنح وصولاً للوحة) ———
   | 'profile.visitors.read';
 
@@ -87,6 +88,7 @@ export const ADMIN_PERMISSIONS: ReadonlyArray<AdminPermissionDefinition> = Objec
   { key: 'admin.ads.manage', label: 'إدارة الإعلانات', description: 'تشغيل/إيقاف الإعلانات العادية وحدودها لكل موضع (لا علاقة لها بالمكافأة).', capability: 'admin' },
   { key: 'admin.audit.read', label: 'سجلات التدقيق', description: 'الاطلاع على سجل التدقيق الإداري.', capability: 'admin', sensitive: true },
   { key: 'admin.gifts.grant', label: 'منح الهدايا مجاناً', description: 'إرسال الهدايا ونقاط الشعبية دون خصم العملات أو مشاهدة إعلانات المكافآت.', capability: 'admin', optIn: true },
+  { key: 'admin.support_chats.manage', label: 'إدارة محادثات الدعم', description: 'قراءة محادثات الدعم والرد عليها وتحديث حالتها وعرض مرفقاتها.', capability: 'admin', optIn: true, sensitive: true },
   // صلاحية ميزة «زوار الملف»: مستقلة، لا تُمنح افتراضياً، ولا تمنح أي صلاحية إدارية.
   { key: 'profile.visitors.read', label: 'زوار الملف', description: 'إتاحة شاشة «زوار الملف» لصاحب الحساب ليرى من زار ملفه الشخصي.', capability: 'admin', optIn: true },
 ] as ReadonlyArray<AdminPermissionDefinition>);
@@ -157,9 +159,12 @@ export function adminIsPermissionLockedToCapability(
 ): boolean {
   const def = ADMIN_PERMISSION_BY_KEY.get(key);
   if (!def) return true;
-  // admin.gifts.grant و profile.visitors.read صلاحيتان اختياريتان قابلة للتفويض
-  // لحساب عادي (none).
-  if ((key === 'admin.gifts.grant' || key === 'profile.visitors.read') && role === 'none') return false;
+  // admin.gifts.grant و profile.visitors.read و admin.support_chats.manage
+  // صلاحيات اختيارية قابلة للتفويض لحساب عادي (none).
+  if (
+    (key === 'admin.gifts.grant' || key === 'profile.visitors.read' || key === 'admin.support_chats.manage')
+    && role === 'none'
+  ) return false;
   if (role === 'none') return true;
   return def.capability !== role;
 }
@@ -181,18 +186,20 @@ export function adminCanDelegatePermission(
   if (!adminIsDelegable(key)) {
     return { allowed: false, reason: 'هذه الصلاحية غير قابلة للتفويض (مالية أو إدارة أدوار).' };
   }
-  // admin.gifts.grant و profile.visitors.read قابلتان للتفويض لحساب عادي (none).
-  const allowsNormalTarget = key === 'admin.gifts.grant' || key === 'profile.visitors.read';
+  // admin.gifts.grant و profile.visitors.read و admin.support_chats.manage
+  // قابلة للتفويض لحساب عادي (none).
+  const allowsNormalTarget = key === 'admin.gifts.grant'
+    || key === 'profile.visitors.read'
+    || key === 'admin.support_chats.manage';
   if (targetRole !== 'admin' && !(allowsNormalTarget && targetRole === 'none')) {
     return { allowed: false, reason: 'لا يمكن منح صلاحيات إدارية لغير الحسابات الإدارية.' };
   }
   // المفوّض لا يمنح ما لا يملكه (الحد الأعلى للمفوّض).
-  // استثناءان فقط: admin.gifts.grant (صلاحية الهدايا) و profile.visitors.read
-  // (صلاحية ميزة زوار الملف) يمكن منحهما دون امتلاكهما. بقية الصلاحيات (بما فيها
-  // admin.problem_reports.read) تتطلب امتلاك المفوّض.
-  const isGiftsGrant = key === 'admin.gifts.grant';
-  const isVisitorsRead = key === 'profile.visitors.read';
-  if (!isGiftsGrant && !isVisitorsRead && !adminHasPermission(delegatorRole, key)) {
+  // استثناء: الصلاحيات الاختيارية يمكن منحها أول مرة دون امتلاكها.
+  const isOptInException = key === 'admin.gifts.grant'
+    || key === 'profile.visitors.read'
+    || key === 'admin.support_chats.manage';
+  if (!isOptInException && !adminHasPermission(delegatorRole, key)) {
     return { allowed: false, reason: 'المفوّض لا يملك هذه الصلاحية ليمنحها.' };
   }
   return { allowed: true };

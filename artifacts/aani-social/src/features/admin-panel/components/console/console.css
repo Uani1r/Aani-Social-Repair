@@ -1529,3 +1529,94 @@
   flex: 1;
   min-width: 0;
 }
+
+/* ——— قسم طلبات الدعم: المحادثة داخل اللوحة ——— */
+
+.aani-console-support-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.aani-console-support-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.aani-console-support-message {
+  max-width: 85%;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--aani-admin-border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.aani-console-support-message--user {
+  align-self: flex-start;
+  background: var(--aani-admin-raised);
+  color: var(--aani-admin-text);
+}
+
+.aani-console-support-message--support {
+  align-self: flex-end;
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+.aani-console-support-message--system {
+  align-self: center;
+  background: var(--aani-admin-surface);
+  color: var(--aani-admin-muted);
+  font-size: 13px;
+}
+
+.aani-console-support-message__meta {
+  font-size: 12px;
+  opacity: 0.7;
+  margin-bottom: 4px;
+}
+
+.aani-console-support-attachment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.aani-console-support-attachment__image {
+  max-width: 100%;
+  border-radius: 10px;
+  display: block;
+}
+
+.aani-console-support-attachment__meta {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.aani-console-support-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aani-console-support-textarea {
+  width: 100%;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--aani-admin-border-strong);
+  background: var(--aani-admin-raised);
+  color: var(--aani-admin-text);
+  font-family: inherit;
+  font-size: 15px;
+  direction: rtl;
+  resize: vertical;
+}
