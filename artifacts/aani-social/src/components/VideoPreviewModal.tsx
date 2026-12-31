@@ -1014,30 +1014,38 @@ export default function VideoPreviewModal({
             {!mentionSearching && mentionResults.map(person => {
               const picked = pickedMentions.some(item => item.id === person.id);
               return (
-                <button
+                <div
                   key={person.id}
-                  type="button"
                   onClick={() => toggleMention(person)}
                   dir="rtl"
-                  className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-right transition hover:bg-white/10"
+                  className="relative flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-right transition hover:bg-white/10"
                 >
-                  <Avatar profile={person} />
-                  <UserIdentity
-                    name={displayName(person)}
-                    username={person.username}
-                    verified={(person as { is_verified?: boolean }).is_verified === true}
-                    className="min-w-0 flex-1"
-                    nameClassName="text-xs font-semibold text-white"
-                    usernameClassName="text-[10px] text-white/50"
+                  <button
+                    type="button"
+                    aria-label={`${picked ? 'إلغاء الإشارة إلى' : 'الإشارة إلى'} ${displayName(person)}`}
+                    aria-pressed={picked}
+                    className="absolute inset-0 z-0 cursor-pointer rounded-xl"
                   />
-                  <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
-                      picked ? 'border-white bg-white text-[#121212]' : 'border-white/30 text-transparent'
-                    }`}
-                  >
-                    <Check size={13} />
-                  </span>
-                </button>
+                  <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                    <Avatar profile={person} />
+                    <UserIdentity
+                      userId={person.id}
+                      name={displayName(person)}
+                      username={person.username}
+                      verified={(person as { is_verified?: boolean }).is_verified === true}
+                      className="min-w-0 flex-1"
+                      nameClassName="text-xs font-semibold text-white"
+                      usernameClassName="text-[10px] text-white/50"
+                    />
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+                        picked ? 'border-white bg-white text-[#121212]' : 'border-white/30 text-transparent'
+                      }`}
+                    >
+                      <Check size={13} />
+                    </span>
+                  </div>
+                </div>
               );
             })}
             {!mentionSearching && mentionQuery.trim() && mentionResults.length === 0 && !mentionError && (

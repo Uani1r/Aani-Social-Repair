@@ -5,6 +5,7 @@ import { Route, Router as WouterRouter, Switch } from 'wouter';
 
 import GlobalErrorToast from '@/components/GlobalErrorToast';
 import DefaultAvatar from '@/components/DefaultAvatar';
+import UsernamePopover from '@/components/UsernamePopover';
 import AaniBrandLogo from '@/components/AaniBrandLogo';
 import { SkeletonBlock, SkeletonCircle, SkeletonLine } from '@/components/Skeletons';
 import type { Profile } from '@/lib/types';
@@ -131,7 +132,7 @@ function SessionRestoreScreen({ onRetry }: { onRetry: () => void }) {
  */
 function OfflinePreviewScreen({ profile, onRetry }: { profile: Profile | null; onRetry: () => void }) {
   const name = profile?.full_name || profile?.display_name || profile?.username || '';
-  const username = profile?.username ? `@${profile.username.replace(/^@+/, '')}` : '';
+  const cleanHandle = profile?.username ? profile.username.trim().replace(/^@+/, '') : '';
   return (
     <div
       dir="rtl"
@@ -159,9 +160,16 @@ function OfflinePreviewScreen({ profile, onRetry }: { profile: Profile | null; o
             <span data-testid="offline-preview-name" style={{ fontWeight: 700, fontSize: '15px', color: '#fafafa', overflowWrap: 'anywhere' }}>
               {name}
             </span>
-            {username && (
+            {cleanHandle && profile && (
               <span data-testid="offline-preview-username" dir="ltr" style={{ fontSize: '12px', color: '#a8a8a8' }}>
-                {username}
+                @<UsernamePopover
+                  userId={profile.id}
+                  username={cleanHandle}
+                  founderNumber={profile.founder_number}
+                  createdAt={profile.created_at}
+                >
+                  {cleanHandle}
+                </UsernamePopover>
               </span>
             )}
           </div>

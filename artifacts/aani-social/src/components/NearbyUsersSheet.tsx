@@ -847,23 +847,31 @@ export default function NearbyUsersSheet({
               const areaOfPerson = personAreaLabel(person);
               return (
                 <li key={person.id} className="nearby-list__item">
-                  <button type="button" className="nearby-row" onClick={() => openProfile(person.id)}>
-                    <Avatar profile={person} large />
-                    <UserIdentity
-                      name={displayName(person)}
-                      username={person.username}
-                      verified={person.is_verified === true}
-                      className="min-w-0 flex-1"
-                      nameClassName="nearby-row__name"
-                      usernameClassName="nearby-row__username"
+                  <div className="nearby-row relative" onClick={() => openProfile(person.id)}>
+                    <button
+                      type="button"
+                      aria-label={`فتح ملف ${displayName(person)}`}
+                      className="absolute inset-0 z-0 cursor-pointer"
                     />
-                    {areaOfPerson ? (
-                      <span className="nearby-row__area">
-                        <MapPin size={11} aria-hidden="true" />
-                        {areaOfPerson}
-                      </span>
-                    ) : null}
-                  </button>
+                    <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                      <Avatar profile={person} large />
+                      <UserIdentity
+                        userId={person.id}
+                        name={displayName(person)}
+                        username={person.username}
+                        verified={person.is_verified === true}
+                        className="min-w-0 flex-1"
+                        nameClassName="nearby-row__name"
+                        usernameClassName="nearby-row__username"
+                      />
+                      {areaOfPerson ? (
+                        <span className="nearby-row__area">
+                          <MapPin size={11} aria-hidden="true" />
+                          {areaOfPerson}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
                 </li>
               );
             })}

@@ -100,8 +100,10 @@ test('الشاشة كاملة مستقلة: عنوان، حالات تحميل/�
   assert.match(SCREEN_SOURCE, /import FollowButton from '@\/components\/FollowButton'/);
   assert.match(SCREEN_SOURCE, /<FollowButton/);
   // الضغط على الصورة/الاسم يفتح الملف الشخصي، وزر المتابعة خارج الرابط.
-  assert.match(SCREEN_SOURCE, /<Link[\s\S]*href=\{`\/profile\/\$\{encodeURIComponent\(visitor\.userId\)\}`\}/);
-  const linkEnd = SCREEN_SOURCE.indexOf('</Link>');
+  assert.match(SCREEN_SOURCE, /const profileHref = `\/profile\/\$\{encodeURIComponent\(visitor\.userId\)\}`;/);
+  assert.match(SCREEN_SOURCE, /<Link[\s\S]*?href=\{profileHref\}[\s\S]*?className="absolute inset-0 z-0 cursor-pointer rounded-xl"/);
+  const linkAt = SCREEN_SOURCE.indexOf('<Link');
+  const linkEnd = SCREEN_SOURCE.indexOf('/>', linkAt);
   const followAt = SCREEN_SOURCE.indexOf('<FollowButton');
   assert.ok(linkEnd > 0 && followAt > linkEnd, 'زر المتابعة يجب أن يكون خارج رابط الملف الشخصي');
 });
@@ -229,7 +231,8 @@ test('اختبار المتصفح يمرّر بيانات التفاعلات إ�
 });
 
 test('الإعجابات: الصورة والاسم والمساحة التعريفية رابط واحد، والمتابعة مستقلة، وبلا تكرار', () => {
-  assert.match(LIKES_SOURCE, /<Link[\s\S]*href=\{`\/profile\/\$\{encodeURIComponent\(user\.id\)\}`\}/);
+  assert.match(LIKES_SOURCE, /const profileHref = `\/profile\/\$\{encodeURIComponent\(user\.id\)\}`;/);
+  assert.match(LIKES_SOURCE, /<Link[\s\S]*?href=\{profileHref\}[\s\S]*?className="absolute inset-0 z-0 cursor-pointer rounded-xl"/);
   assert.match(LIKES_SOURCE, /<Avatar profile=\{user\.profile\} \/>/);
   assert.match(LIKES_SOURCE, /user-identity-name-row/);
   assert.match(LIKES_SOURCE, /<FitSingleLineName/);
@@ -237,7 +240,8 @@ test('الإعجابات: الصورة والاسم والمساحة التعر�
   assert.match(LIKES_SOURCE, /user-identity-badge/);
   assert.match(LIKES_SOURCE, /new Set\(/);
   assert.match(LIKES_SOURCE, /releaseOverlayBackForNavigation\(\)/);
-  const linkEnd = LIKES_SOURCE.indexOf('</Link>');
+  const linkAt = LIKES_SOURCE.indexOf('<Link');
+  const linkEnd = LIKES_SOURCE.indexOf('/>', linkAt);
   const followAt = LIKES_SOURCE.indexOf('<FollowButton');
   assert.ok(linkEnd > 0 && followAt > linkEnd, 'زر المتابعة يجب أن يكون خارج رابط الملف الشخصي');
 });

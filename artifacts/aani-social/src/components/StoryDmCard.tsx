@@ -142,9 +142,10 @@ export default function StoryDmCard({
         )}
 
         {!loading && story && !expired && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-4 bg-gradient-to-b from-black/70 to-transparent p-2">
+          <div className="story-dm-card__identity pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-4 bg-gradient-to-b from-black/70 to-transparent p-2">
             <ProfileAvatar src={story.author?.avatar_url} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
             <UserIdentity
+              userId={story.author?.id ?? story.user_id}
               name={authorLabel}
               username={story.author?.username}
               verified={(story.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}

@@ -157,6 +157,36 @@ test.describe('شاشة زوار الملف الكاملة', () => {
     await expect(page.getByTestId('profile-visitors-empty')).toBeVisible();
     await expect(page.getByText('لا يوجد زوار للملف بعد.')).toBeVisible();
   });
+
+  test('username الزائر يفتح قائمة الحساب بلا انتقال، ولا عنصر تفاعلي متداخل', async ({ page }) => {
+    await openSocialHarness(page, 'visitors', { visitors: { allowed: true, rows: VISITOR_ROWS } });
+    await expectNoHarnessError(page);
+    await page.evaluate((rows) => {
+      (window as unknown as { __aaniProfileFieldsFixture?: unknown }).__aaniProfileFieldsFixture = {
+        profiles: Object.fromEntries(rows.map(row => [row.userId, {
+          username: row.username,
+          founder_number: 0,
+          created_at: '2020-05-15T17:08:00.000Z',
+          show_founder_number: false,
+        }])),
+      };
+    }, VISITOR_ROWS);
+    const nested = await page.evaluate(() => document.querySelectorAll(
+      'a [role="button"], button [role="button"], a button, button button, label [role="button"], [role="button"] [role="button"], [role="link"] [role="button"]',
+    ).length);
+    expect(nested, 'لا role=button داخل رابط أو زر أو عنصر تفاعلي').toBe(0);
+
+    const row = page.getByTestId('profile-visitor-visitor-newest');
+    const beforeUrl = page.url();
+    await row.locator('.js-username-trigger').click();
+    const pop = page.locator('.micro-account-popover.is-open');
+    await expect(pop).toBeVisible();
+    await expect(pop.locator('.mp-number')).toContainText('#0');
+    expect(page.url()).toBe(beforeUrl);
+    await expect(page.getByTestId('profile-visitors-screen')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pop).toHaveCount(0);
+  });
 });
 
 test.describe('التعليقات وفتح الملفات الشخصية', () => {
@@ -247,5 +277,34 @@ test.describe('قائمة الإعجابات', () => {
     await first.getByRole('link', { name: 'الملف الشخصي لـ معجب أول' }).click();
     await expect(page.getByTestId('route-location')).toHaveAttribute('data-location', '/profile/liker-a');
     await expect(sheet).toHaveCount(0);
+  });
+
+  test('username المعجب يفتح القائمة داخل الرابط بلا انتقال ولا تداخل تفاعلي', async ({ page }) => {
+    await openSocialHarness(page, 'likes', { interactions }, '/profile');
+    await expectNoHarnessError(page);
+    await page.evaluate((ids) => {
+      (window as unknown as { __aaniProfileFieldsFixture?: unknown }).__aaniProfileFieldsFixture = {
+        profiles: Object.fromEntries(ids.map(([id, username]) => [id, {
+          username,
+          founder_number: 1,
+          created_at: '2020-05-15T17:08:00.000Z',
+          show_founder_number: false,
+        }])),
+      };
+    }, [['liker-a', 'liker_a'], ['liker-b', 'liker_b']]);
+    const sheet = page.getByRole('dialog', { name: 'الإعجابات' });
+    const first = sheet.locator('li', { hasText: 'معجب أول' });
+    const nested = await page.evaluate(() => document.querySelectorAll(
+      'a [role="button"], button [role="button"], a button, button button, label [role="button"], [role="button"] [role="button"], [role="link"] [role="button"]',
+    ).length);
+    expect(nested, 'لا role=button داخل الرابط أو الزر').toBe(0);
+    await first.locator('.js-username-trigger').click();
+    const pop = page.locator('.micro-account-popover.is-open');
+    await expect(pop).toBeVisible();
+    await expect(pop.locator('.mp-number')).toContainText('#1');
+    await expect(page.getByTestId('route-location')).toHaveAttribute('data-location', '/profile');
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pop).toHaveCount(0);
   });
 });

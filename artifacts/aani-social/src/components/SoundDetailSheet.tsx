@@ -258,6 +258,7 @@ export default function SoundDetailSheet() {
             <p className="break-words text-lg font-bold leading-6">{title}</p>
             {creatorName && (
               <UserIdentity
+                userId={sound?.creator_id ?? (sound?.creator as { id?: string } | null | undefined)?.id}
                 name={creatorName}
                 verified={(sound?.creator as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                 className="mt-1 min-w-0"
@@ -288,21 +289,28 @@ export default function SoundDetailSheet() {
             <ul>
               {posts.map(post => (
                 <li key={post.id}>
-                  <button
-                    type="button"
+                  <div
                     onClick={() => openPost(post.id)}
-                    className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl px-2 py-2 text-right transition hover:bg-white/[0.06]"
+                    className="relative flex min-h-[64px] w-full cursor-pointer items-center gap-3 rounded-2xl px-2 py-2 text-right transition hover:bg-white/[0.06]"
                   >
-                    <Avatar profile={post.author} />
-                    <UserIdentity
-                      name={displayName(post.author)}
-                      username={post.author?.username ?? null}
-                      verified={(post.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
-                      className="min-w-0 flex-1"
-                      nameClassName="text-sm font-semibold text-white"
-                      usernameClassName="text-xs text-zinc-500"
+                    <button
+                      type="button"
+                      aria-label={`فتح منشور ${displayName(post.author)}`}
+                      className="absolute inset-0 z-0 cursor-pointer rounded-2xl"
                     />
-                  </button>
+                    <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                      <Avatar profile={post.author} />
+                      <UserIdentity
+                        userId={post.author?.id ?? post.user_id}
+                        name={displayName(post.author)}
+                        username={post.author?.username ?? null}
+                        verified={(post.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}
+                        className="min-w-0 flex-1"
+                        nameClassName="text-sm font-semibold text-white"
+                        usernameClassName="text-xs text-zinc-500"
+                      />
+                    </div>
+                  </div>
                 </li>
               ))}
             </ul>

@@ -409,25 +409,26 @@ export default function FollowListView({ kind, targetUserId, currentUserId, onCl
                 // — النقل يتم دون إغلاق الشاشة حتى يعود المستخدم إليها بالضغط على الرجوع.
                 <li
                   key={person.id}
-                  role="button"
-                  tabIndex={0}
                   onClick={() => openProfileFromCard(person.id)}
-                  onKeyDown={event => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return;
-                    event.preventDefault();
-                    openProfileFromCard(person.id);
-                  }}
-                  className="flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.03]"
+                  className="relative flex cursor-pointer items-center gap-3 px-4 py-2.5 transition hover:bg-white/[0.03]"
                 >
-                  <Avatar profile={person} large />
-                  <UserIdentity
-                    name={displayName(person)}
-                    username={person.username}
-                    verified={(person as { is_verified?: boolean }).is_verified === true}
-                    className="min-w-0 flex-1"
-                    nameClassName="text-sm font-semibold text-white"
-                    usernameClassName="text-xs text-zinc-400"
+                  <button
+                    type="button"
+                    aria-label={`فتح ملف ${displayName(person)}`}
+                    className="absolute inset-0 z-0 cursor-pointer"
                   />
+                  <div className="pointer-events-none relative z-10 flex min-w-0 flex-1 items-center gap-3">
+                    <Avatar profile={person} large />
+                    <UserIdentity
+                      userId={person.id}
+                      name={displayName(person)}
+                      username={person.username}
+                      verified={(person as { is_verified?: boolean }).is_verified === true}
+                      className="min-w-0 flex-1"
+                      nameClassName="text-sm font-semibold text-white"
+                      usernameClassName="text-xs text-zinc-400"
+                    />
+                  </div>
                   {person.id !== currentUserId && (
                     <FollowButton
                       targetUserId={person.id}

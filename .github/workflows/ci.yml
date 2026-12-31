@@ -4481,6 +4481,14 @@ jobs:
       - name: Re-apply founder number private by default migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280209000000_aani_founder_number_private_by_default.sql
 
+      # إتاحة الرقم التأسيسي وتاريخ الإنشاء لقائمة الحساب الصغيرة لكل مستخدم
+      # مصادق عليه، بلا اعتماد على show_founder_number.
+      - name: Apply founder number username popover migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280213000000_aani_founder_number_username_popover.sql
+
+      - name: Re-apply founder number username popover migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280213000000_aani_founder_number_username_popover.sql
+
       # كما في الإنتاج: Trigger التسجيل موجود ومفعّل على auth.users. الاختبارات
       # لا تحذفه ولا تعيد إنشائه، بل تتحقق من وجوده وتختبر الدالة القائمة عبره.
       - name: Install the production registration trigger on auth.users
@@ -4507,6 +4515,9 @@ jobs:
 
       - name: Run the profile phone and founder number SQL tests (PostgreSQL 17)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_profile_phone_founder_number.test.sql
+
+      - name: Run the username founder popover SQL tests (PostgreSQL 17)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_username_founder_popover.test.sql
 
       - name: Concurrent founder number assignment (PostgreSQL 17)
         env:
