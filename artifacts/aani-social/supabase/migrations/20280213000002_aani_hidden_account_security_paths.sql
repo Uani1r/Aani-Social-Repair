@@ -932,31 +932,68 @@ grant execute on function public.aani_list_blocked_users() to authenticated;
 -- ---------------------------------------------------------------------
 -- 4) قائمة المسموح لهم بالتعليق: نفس الشرط (صاحب المنشور وحده) مع استبعاد
 --    الحسابات المخفية من المصفوفة. نوع الإرجاع uuid[] وإعدادات الخصوصية كما هي.
+--    القاعدة تُغلِّف دوال SECURITY DEFINER القديمة بغلاف فحص التعطيل
+--    (aani_<name>__suspended_impl): يُعاد تعريف النسخة الداخلية وحدها حين
+--    يكون الغلاف موجوداً، فلا يُفقد فحص التعطيل ولا يُستبدل الغلاف.
 -- ---------------------------------------------------------------------
-create or replace function public.aani_get_allowed_commenters(p_post_id uuid)
-returns uuid[]
-language sql
-stable
-security definer
-set search_path = public, pg_temp
-as $$
-  select coalesce(
-    array_agg(filtered.member_id order by filtered.ordinality),
-    '{}'::uuid[]
-  )
-  from (
-    select entry.member as member_id, entry.ordinality
-    from public.posts as post
-    cross join lateral unnest(coalesce(post.allowed_commenters, '{}'::uuid[]))
-      with ordinality as entry(member, ordinality)
-    where post.id = p_post_id
-      and post.user_id = auth.uid()
-  ) as filtered
-  where not aani_internal.aani_account_hidden_by_admin(filtered.member_id);
+do $$
+begin
+  if to_regprocedure('public.aani_get_allowed_commenters__suspended_impl(uuid)') is not null then
+    execute $q$
+      create or replace function public.aani_get_allowed_commenters__suspended_impl(p_post_id uuid)
+      returns uuid[]
+      language sql
+      stable
+      security definer
+      set search_path = public, pg_temp
+      as $fn$
+        select coalesce(
+          array_agg(filtered.member_id order by filtered.ordinality),
+          '{}'::uuid[]
+        )
+        from (
+          select entry.member as member_id, entry.ordinality
+          from public.posts as post
+          cross join lateral unnest(coalesce(post.allowed_commenters, '{}'::uuid[]))
+            with ordinality as entry(member, ordinality)
+          where post.id = p_post_id
+            and post.user_id = auth.uid()
+        ) as filtered
+        where not aani_internal.aani_account_hidden_by_admin(filtered.member_id)
+      $fn$;
+    $q$;
+    execute 'revoke all on function public.aani_get_allowed_commenters__suspended_impl(uuid)
+      from public, anon, authenticated';
+  else
+    execute $q$
+      create or replace function public.aani_get_allowed_commenters(p_post_id uuid)
+      returns uuid[]
+      language sql
+      stable
+      security definer
+      set search_path = public, pg_temp
+      as $fn$
+        select coalesce(
+          array_agg(filtered.member_id order by filtered.ordinality),
+          '{}'::uuid[]
+        )
+        from (
+          select entry.member as member_id, entry.ordinality
+          from public.posts as post
+          cross join lateral unnest(coalesce(post.allowed_commenters, '{}'::uuid[]))
+            with ordinality as entry(member, ordinality)
+          where post.id = p_post_id
+            and post.user_id = auth.uid()
+        ) as filtered
+        where not aani_internal.aani_account_hidden_by_admin(filtered.member_id)
+      $fn$;
+    $q$;
+    execute 'revoke all on function public.aani_get_allowed_commenters(uuid)
+      from public, anon, authenticated';
+    execute 'grant execute on function public.aani_get_allowed_commenters(uuid) to authenticated';
+  end if;
+end
 $$;
-
-revoke all on function public.aani_get_allowed_commenters(uuid) from public, anon, authenticated;
-grant execute on function public.aani_get_allowed_commenters(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- 5) مسارات SECURITY DEFINER المكمّلة: المنشور المخفي لا يُسأل عنه غيره
@@ -1427,26 +1464,61 @@ revoke all on function public.aani_profile_visitors(integer, integer) from publi
 grant execute on function public.aani_profile_visitors(integer, integer) to authenticated;
 
 -- ---------------------------------------------------------------------
--- 7) الشعبية: عدد شعبية الحساب المخفي لا يُكشف لغير صاحبه (نفس عقد الدالة).
+-- 7) الشعبية: عدد شعبية الحساب المخفي لا يُكشف لغير صاحبه (نفس عقد الدالة،
+--    ونفس سلوك غلاف فحص التعطيل: تُعاد تعريف النسخة الداخلية حين يوجد الغلاف).
 -- ---------------------------------------------------------------------
-create or replace function public.aani_user_popularity(p_user_id uuid)
-returns integer
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select case
-    when auth.uid() is not null
-      and auth.uid() is distinct from p_user_id
-      and aani_internal.aani_account_hidden_by_admin(p_user_id)
-      then 0
-    else (
-      select coalesce(sum(gt.popularity_points), 0)::integer
-      from public.gift_transactions gt
-      where gt.recipient_id = p_user_id
-    )
-  end;
+do $$
+begin
+  if to_regprocedure('public.aani_user_popularity__suspended_impl(uuid)') is not null then
+    execute $q$
+      create or replace function public.aani_user_popularity__suspended_impl(p_user_id uuid)
+      returns integer
+      language sql
+      stable
+      security definer
+      set search_path = ''
+      as $fn$
+        select case
+          when auth.uid() is not null
+            and auth.uid() is distinct from p_user_id
+            and aani_internal.aani_account_hidden_by_admin(p_user_id)
+            then 0
+          else (
+            select coalesce(sum(gt.popularity_points), 0)::integer
+            from public.gift_transactions gt
+            where gt.recipient_id = p_user_id
+          )
+        end;
+      $fn$;
+    $q$;
+    execute 'revoke all on function public.aani_user_popularity__suspended_impl(uuid)
+      from public, anon, authenticated';
+  else
+    execute $q$
+      create or replace function public.aani_user_popularity(p_user_id uuid)
+      returns integer
+      language sql
+      stable
+      security definer
+      set search_path = ''
+      as $fn$
+        select case
+          when auth.uid() is not null
+            and auth.uid() is distinct from p_user_id
+            and aani_internal.aani_account_hidden_by_admin(p_user_id)
+            then 0
+          else (
+            select coalesce(sum(gt.popularity_points), 0)::integer
+            from public.gift_transactions gt
+            where gt.recipient_id = p_user_id
+          )
+        end;
+      $fn$;
+    $q$;
+    execute 'revoke all on function public.aani_user_popularity(uuid) from public, anon';
+    execute 'grant execute on function public.aani_user_popularity(uuid) to authenticated';
+  end if;
+end
 $$;
 
 -- ---------------------------------------------------------------------
@@ -1457,6 +1529,7 @@ declare
   v_spec record;
   v_proc record;
   v_policy record;
+  v_source text;
 begin
   -- بوابات الوسائط
   if has_function_privilege('authenticated', 'public.aani_can_read_media_object(text)', 'EXECUTE')
@@ -1539,28 +1612,29 @@ begin
   end loop;
 
   -- الدوال المحدّثة تحمل شرط الإخفاء وتبقى SECURITY DEFINER بلا search_path مفتوح.
+  -- الدالتان المغلَّفتان بغلاف فحص التعطيل تُفحص نسختهما الداخلية (المنفِّذة فعلياً)
+  -- حين يوجد الغلاف، وإلا فالدالة نفسها.
   for v_spec in
     select * from (values
-      ('public.aani_create_call_session(text,uuid,text,jsonb,text,text,text)'),
-      ('public.aani_accept_call_session(text,jsonb)'),
-      ('public.aani_add_call_ice_candidate(text,jsonb,boolean)'),
-      ('public.aani_list_call_ice_candidates(text)'),
-      ('public.aani_ringing_ack_call_session(text)'),
-      ('public.aani_get_active_call_session()'),
-      ('public.aani_enqueue_call_session_push()'),
-      ('public.aani_send_call_signal(uuid,jsonb)'),
-      ('public.aani_admin_hide_account(uuid)'),
-      ('public.aani_get_blocked_user_ids()'),
-      ('public.aani_list_blocked_users()'),
-      ('public.aani_get_allowed_commenters(uuid)'),
-      ('public.aani_can_view_post_comments(uuid,uuid)'),
-      ('public.aani_can_comment_on_post(uuid,uuid)'),
-      ('public.aani_can_view_profile_highlight(uuid,boolean)'),
-      ('public.aani_can_view_story(uuid,uuid)'),
-      ('public.aani_record_profile_visit(uuid)'),
-      ('public.aani_profile_visitors(integer,integer)'),
-      ('public.aani_user_popularity(uuid)')
-    ) as spec(fn)
+      ('public.aani_create_call_session(text,uuid,text,jsonb,text,text,text)', null),
+      ('public.aani_accept_call_session(text,jsonb)', null),
+      ('public.aani_add_call_ice_candidate(text,jsonb,boolean)', null),
+      ('public.aani_list_call_ice_candidates(text)', null),
+      ('public.aani_ringing_ack_call_session(text)', null),
+      ('public.aani_get_active_call_session()', null),
+      ('public.aani_enqueue_call_session_push()', null),
+      ('public.aani_send_call_signal(uuid,jsonb)', null),
+      ('public.aani_get_blocked_user_ids()', null),
+      ('public.aani_list_blocked_users()', null),
+      ('public.aani_get_allowed_commenters(uuid)', 'public.aani_get_allowed_commenters__suspended_impl(uuid)'),
+      ('public.aani_can_view_post_comments(uuid,uuid)', null),
+      ('public.aani_can_comment_on_post(uuid,uuid)', null),
+      ('public.aani_can_view_profile_highlight(uuid,boolean)', null),
+      ('public.aani_can_view_story(uuid,uuid)', null),
+      ('public.aani_record_profile_visit(uuid)', null),
+      ('public.aani_profile_visitors(integer,integer)', null),
+      ('public.aani_user_popularity(uuid)', 'public.aani_user_popularity__suspended_impl(uuid)')
+    ) as spec(fn, impl_fn)
   loop
     if to_regprocedure(v_spec.fn) is null then
       raise exception 'ASSERT: % is missing', v_spec.fn;
@@ -1571,11 +1645,29 @@ begin
     if v_proc.prosecdef is not true then
       raise exception 'ASSERT: % must be SECURITY DEFINER', v_spec.fn;
     end if;
-    if position('aani_account_hidden_by_admin' in coalesce(v_proc.prosrc, '')) = 0
-       and position('aani_call_session_readable' in coalesce(v_proc.prosrc, '')) = 0 then
+    v_source := coalesce(v_proc.prosrc, '');
+    if v_spec.impl_fn is not null and to_regprocedure(v_spec.impl_fn) is not null then
+      select proc.prosrc into v_source
+      from pg_proc as proc
+      where proc.oid = to_regprocedure(v_spec.impl_fn);
+    end if;
+    if position('aani_account_hidden_by_admin' in coalesce(v_source, '')) = 0
+       and position('aani_call_session_readable' in coalesce(v_source, '')) = 0 then
       raise exception 'ASSERT: % must apply the hidden account rule', v_spec.fn;
     end if;
   end loop;
+
+  -- الإخفاء يُنهي الجلسات النشطة ويلغي أحداث Push المعلّقة (في المعاملة نفسها).
+  select proc.prosrc into v_source
+  from pg_proc as proc
+  where proc.oid = 'public.aani_admin_hide_account(uuid)'::regprocedure;
+  if position('public.call_sessions' in coalesce(v_source, '')) = 0
+     or position('ended_reason' in coalesce(v_source, '')) = 0 then
+    raise exception 'ASSERT: hiding an account must end its active call sessions';
+  end if;
+  if position('public.notification_outbox' in coalesce(v_source, '')) = 0 then
+    raise exception 'ASSERT: hiding an account must cancel its pending call pushes';
+  end if;
 
   -- المشغّل ما زال موجوداً ولا مشغّل تعطيل جديد.
   if not exists (
