@@ -547,8 +547,21 @@ function App() {
   // المحتوى كما هو: شاشة انتظار، صفحة الشروط، أو بوابة التطبيق (دخول/خطأ/إكمال/قشرة).
   // شاشة الترحيب تُعرض فوقه في الموضع نفسه دائماً (آخر عنصر في الشظية الجذرية)،
   // فلا تُعاد تركيبها ولا تُعاد حركتها عند انتقال البوابة من الانتظار إلى الوجهة.
+  // مسار الدعم المباشر مستقل تماماً ويُخدم قبل أي حاجز مصادقة (للزائر أيضاً).
+  const directSupportPath = typeof window !== 'undefined'
+    && /(^|\/)support\/?$/.test(window.location.pathname);
   let content: ReactNode;
-  if (authPending) {
+  if (directSupportPath) {
+    content = (
+      <TooltipProvider>
+        <WouterRouter base={import.meta.env.BASE_URL ? import.meta.env.BASE_URL.replace(/\/$/, '') : ''}>
+          <Route path="/support"><SupportChatPage /></Route>
+        </WouterRouter>
+        <GlobalErrorToast />
+        <Toaster position="top-center" duration={10000} theme={resolvedTheme === 'light' ? 'light' : 'dark'} />
+      </TooltipProvider>
+    );
+  } else if (authPending) {
     content = sessionRestoreError ? (
       <>
         <SessionRestoreScreen onRetry={retrySessionRestore} />
