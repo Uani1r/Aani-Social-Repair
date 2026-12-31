@@ -19,6 +19,11 @@
 
 \set ON_ERROR_STOP on
 set client_min_messages = warning;
+-- مخطط الاختبار المحلي يجب أن يطابق عمود كتم المحادثة الذي
+-- تقرؤه دالة aani_enqueue_push_outbox الموجودة في سلسلة الترحيلات.
+-- هذا تعديل على قاعدة الاختبار المؤقتة فقط، وليس ترحيلاً إنتاجياً.
+alter table public.message_conversation_settings
+  add column if not exists is_muted boolean not null default false;
 
 -- ---------------------------------------------------------------------
 -- 0) الجدول يبدأ فارغاً، والصلاحيات وحدود الوصول

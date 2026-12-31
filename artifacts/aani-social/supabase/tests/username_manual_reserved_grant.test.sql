@@ -340,7 +340,7 @@ do $$
 declare
   v_result jsonb;
 begin
-  v_result := public.aani_admin_grant_premium_username('manualowned', 'mg_target_two');
+  v_result := public.aani_admin_grant_premium_username('manualowned', 'mg_target_one');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: a manual reservation owned by another account must be refused (%)', v_result;
   end if;
