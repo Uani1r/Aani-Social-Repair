@@ -160,7 +160,7 @@ declare
   v_event_type text;
   v_locked_at timestamptz;
   v_locked_by text;
-  v_task public.notification_outbox;
+  v_payload jsonb;
   v_block text := '';
 begin
   if p_outbox_id is null then
@@ -175,8 +175,8 @@ begin
          task.event_type,
          task.locked_at,
          task.locked_by,
-         task
-    into v_recipient, v_status, v_event_type, v_locked_at, v_locked_by, v_task
+         task.payload
+    into v_recipient, v_status, v_event_type, v_locked_at, v_locked_by, v_payload
   from public.notification_outbox as task
   where task.id = p_outbox_id
   for update;
@@ -196,9 +196,9 @@ begin
     -- مهمة مكالمة: يجب أن تكون الجلسة صالحة وطرفاها غير مخفيين (من الجداول).
     if v_event_type = 'call' then
       v_block := aani_internal.aani_call_push_block_reason(
-        coalesce(v_task.payload ->> 'call_id', ''),
-        coalesce(v_task.payload ->> 'sender_id', ''),
-        coalesce(v_task.payload ->> 'recipient_id', ''),
+        coalesce(v_payload ->> 'call_id', ''),
+        coalesce(v_payload ->> 'sender_id', ''),
+        coalesce(v_payload ->> 'recipient_id', ''),
         v_recipient
       );
     end if;
