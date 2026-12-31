@@ -20,7 +20,7 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 const SECTION = read('../components/console/HiddenAccountsSection.tsx');
 const SHELL = read('../components/console/ConsoleShell.tsx');
 const CONSOLE_SERVICE = read('../services/console.ts');
-const MIGRATION = read('../../../../supabase/migrations/20280213000000_aani_admin_hidden_accounts.sql');
+const MIGRATION = read('../../../../supabase/migrations/20280213000001_aani_admin_hidden_accounts.sql');
 
 test('قسم إخفاء الحسابات مستقل بترتيبه وصلاحيته ومربوط في الغلاف', () => {
   const section = CONSOLE_SECTION_BY_ID.get('hidden-accounts');

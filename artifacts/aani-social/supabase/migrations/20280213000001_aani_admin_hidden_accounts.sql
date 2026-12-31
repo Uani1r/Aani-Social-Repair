@@ -1,6 +1,6 @@
 -- =====================================================================
 -- Aani Social — إخفاء الحسابات بالكامل من لوحة الإدارة (مستقل عن التعطيل)
--- الإصدار: 20280213000000
+-- الإصدار: 20280213000001
 -- =====================================================================
 -- ⚠️ للمراجعة فقط — لا يُطبَّق على الإنتاج من هذه المهمة.
 --
@@ -70,23 +70,23 @@ begin
      or to_regclass('public.stories') is null
      or to_regclass('public.comments') is null
      or to_regclass('public.messages') is null then
-    raise exception 'apply the social features migrations before 20280213000000';
+    raise exception 'apply the social features migrations before 20280213000001';
   end if;
   if to_regprocedure('public.aani_public_profile(uuid)') is null then
-    raise exception 'apply 20271224000000 (public profile) before 20280213000000';
+    raise exception 'apply 20271224000000 (public profile) before 20280213000001';
   end if;
   if to_regprocedure('public.aani_can_read_media_object_gated(text)') is null then
-    raise exception 'apply 20271221000000 (media gate) before 20280213000000';
+    raise exception 'apply 20271221000000 (media gate) before 20280213000001';
   end if;
   if to_regprocedure('public.aani_can_read_post_interactions(uuid,uuid)') is null then
-    raise exception 'apply 20270205000000 (interaction read rule) before 20280213000000';
+    raise exception 'apply 20270205000000 (interaction read rule) before 20280213000001';
   end if;
   if to_regprocedure('public.aani_nearby_people_by_location(uuid,uuid,uuid,integer)') is null
      or to_regprocedure('public.aani_nearby_people(integer)') is null then
-    raise exception 'apply 20280106000000 and 20271213000000 (nearby RPCs) before 20280213000000';
+    raise exception 'apply 20280106000000 and 20271213000000 (nearby RPCs) before 20280213000001';
   end if;
   if to_regprocedure('public.aani_profile_follow_counts(uuid)') is null then
-    raise exception 'apply 20280208000000 (follow counts) before 20280213000000';
+    raise exception 'apply 20280208000000 (follow counts) before 20280213000001';
   end if;
   if to_regproc('auth.uid') is null then
     raise exception 'auth.uid() is missing: this migration runs inside Supabase, not a bare PostgreSQL';
