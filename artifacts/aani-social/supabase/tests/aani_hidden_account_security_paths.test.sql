@@ -572,10 +572,6 @@ reset role;
 -- ---------------------------------------------------------------------
 -- 10) مسارات مكمّلة: القصة المخفية والزيارات والشعبية
 -- ---------------------------------------------------------------------
-insert into public.profiles (id, username, full_name, notification_settings)
-values ('55555555-5555-4555-8555-555555555555', 'sec_story', 'Security Story', '{}'::jsonb)
-on conflict (id) do nothing;
-
 insert into public.stories (id, user_id, media_url, media_type, created_at, expires_at)
 values (
   'eeeeeeee-0000-4000-8000-000000000001',
@@ -584,21 +580,33 @@ values (
 )
 on conflict (id) do nothing;
 
+-- سياسة قراءة زوار الملف تستبعد الزائر المخفي.
+do $$
+declare
+  v_policy record;
+begin
+  if to_regclass('public.profile_visits') is null then
+    return;
+  end if;
+  select * into v_policy
+  from pg_policies
+  where schemaname = 'public' and tablename = 'profile_visits'
+    and policyname = 'aani_profile_visits_owner_select';
+  if not found then
+    raise exception 'ASSERT: the profile visits owner policy is missing';
+  end if;
+  if position('aani_account_hidden_by_admin' in coalesce(v_policy.qual, '')) = 0 then
+    raise exception 'ASSERT: the profile visits policy must exclude hidden visitors';
+  end if;
+end $$;
+
 select set_config('request.jwt.claim.sub', '53333333-3333-4333-8333-333333333333', false);
 set role authenticated;
 do $$
-declare
-  v_visit jsonb;
-  v_visitors jsonb;
 begin
   -- قصة الحساب المخفي لا تُرى لغيره (نفس دالة قرار سياسة القصص).
   if public.aani_can_view_story('eeeeeeee-0000-4000-8000-000000000001', auth.uid()) then
     raise exception 'ASSERT: a hidden account story must not be viewable by others';
-  end if;
-  -- زيارة الحساب المخفي لا تُسجَّل.
-  v_visit := public.aani_record_profile_visit('53333333-3333-4333-8333-333333333333');
-  if (v_visit ->> 'ok')::boolean then
-    raise exception 'ASSERT: a hidden account visit must not be recorded (%)', v_visit;
   end if;
 end $$;
 reset role;
@@ -606,7 +614,14 @@ reset role;
 select set_config('request.jwt.claim.sub', '52222222-2222-4222-8222-222222222222', false);
 set role authenticated;
 do $$
+declare
+  v_visit jsonb;
 begin
+  -- زيارة الحساب المخفي لا تُسجَّل (فلا يُكشف إخفاؤه بقائمة الزوار).
+  v_visit := public.aani_record_profile_visit('53333333-3333-4333-8333-333333333333');
+  if (v_visit ->> 'ok')::boolean then
+    raise exception 'ASSERT: a hidden account visit must not be recorded (%)', v_visit;
+  end if;
   -- صاحب القصة المخفي يراها.
   if not public.aani_can_view_story('eeeeeeee-0000-4000-8000-000000000001', auth.uid()) then
     raise exception 'ASSERT: the hidden owner must keep viewing their own story';

@@ -70,7 +70,11 @@ const activePolicies = new Map();
  * مساعد داخلي غير مكشوف (aani_internal) تستدعيه سياسة قصة، وجدول سجله الصغير:
  * يُستخرجان من الترحيل نفسه كما يُستخرج أي تعريف آخر، فلا تبقى نسخة يدوية في
  * الـharness. يُطبَّقان قبل السياسات.
+ *
+ * قد يعرّف المشروع أكثر من دالة في aani_internal (مثل مساعد قراءة جلسة المكالمة)،
+ * فلا يُطبَّق في الـharness إلا ما تستدعيه سياسة قصة فعلية من السياسات المستخرجة.
  */
+const hiddenHelperFunctions = new Map();
 let hiddenHelperFunction = null;
 let hiddenHelperTable = null;
 
@@ -118,11 +122,11 @@ for (const file of migrationFiles) {
       throw new Error(`Function aani_internal.${name} in ${file} has an unterminated body`);
     }
     const end = bodyStart + closeMatch.index + closeMatch[0].length;
-    hiddenHelperFunction = {
+    hiddenHelperFunctions.set(name, {
       name: `aani_internal.${name}`,
       sql: sqlText.slice(start, end).trim(),
       file,
-    };
+    });
   }
 
   const hiddenTableHeader = /^[ \t]*create\s+table\s+if\s+not\s+exists\s+public\.aani_hidden_accounts\s*\(/im;
@@ -215,6 +219,12 @@ const sortedPolicies = [...activePolicies.values()].sort((left, right) => left.n
 // والمساعد وجدول سجله الصغير في الـharness قبل السياسات، من الترحيل نفسه.
 const usesHiddenHelper = sortedPolicies.some((policy) => policy.sql.includes('aani_internal.'));
 if (usesHiddenHelper) {
+  const referencedHelpers = [...hiddenHelperFunctions.values()].filter((helper) =>
+    sortedPolicies.some((policy) => policy.sql.includes(`${helper.name}(`)),
+  );
+  if (referencedHelpers.length === 1) {
+    [hiddenHelperFunction] = referencedHelpers;
+  }
   if (!hiddenHelperFunction || !hiddenHelperTable) {
     throw new Error(
       'a story policy calls aani_internal but its helper function or registry table was not found in migrations',
