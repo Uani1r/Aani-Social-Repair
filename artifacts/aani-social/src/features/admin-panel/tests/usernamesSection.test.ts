@@ -80,7 +80,14 @@ test('العدّادات ثلاثة في حاوية خاصة بالقسم، وا
   }
 
   // الحجز اليدوي غير الممنوح له زر «منح» نفسه، والممنوح له «اليوزر ممنوح» ومالكه.
-  assert.ok(SECTION_SOURCE.includes('manual_reserved'));
+  // النوع كما يعيده الخادم يُحفظ في data-kind، والتفريق في العرض بالحالة granted لا بالنوع.
+  assert.ok(SECTION_SOURCE.includes('data-kind={row.kind}'));
+  assert.equal(
+    SECTION_SOURCE.includes("row.kind === 'manual_reserved'"),
+    false,
+    'العرض لا يفرّق بين الاسم المميز والحجز اليدوي',
+  );
+  assert.ok(RPC_SOURCE.includes("kind: 'manual_reserved'"));
   assert.ok(SECTION_SOURCE.includes('usernames-row-granted'));
   assert.ok(SECTION_SOURCE.includes('usernames-row-owner'));
   assert.ok(SECTION_SOURCE.includes('>اليوزر ممنوح<'));
