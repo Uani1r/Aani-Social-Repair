@@ -199,6 +199,30 @@ const followListAccounts = [
 ];
 /** `?follow-lists-hide-fail=1` يجعل الخادم يرفض الإخفاء بلا صلاحية. */
 const followListHideFail = params.get('follow-lists-hide-fail') === '1';
+/**
+ * قسم «إخفاء الحسابات»: «الخادم» في الذاكرة، مستقل عن حسابات إخفاء المتابعين.
+ * الحالة تبدأ «غير مخفي» ولا يُخفى أي حساب بلا طلب الإداري.
+ */
+const hiddenAccounts = [
+  {
+    id: 'b0000000-0000-4000-8000-000000000041',
+    username: 'acct_visible_one',
+    full_name: 'حساب ظاهر أول',
+    display_name: null as string | null,
+    avatar_url: null as string | null,
+    hidden: false,
+  },
+  {
+    id: 'b0000000-0000-4000-8000-000000000042',
+    username: 'acct_visible_two',
+    full_name: 'حساب ظاهر ثانٍ',
+    display_name: null as string | null,
+    avatar_url: null as string | null,
+    hidden: false,
+  },
+];
+/** `?hidden-accounts-fail=1` يجعل الخادم يرفض الإخفاء بلا صلاحية. */
+const hiddenAccountActionFail = params.get('hidden-accounts-fail') === '1';
 /** أصوات مكتبة الإدارة: تُحاكى القائمة والحذف في الذاكرة كما يعيدها الخادم. */
 const soundRows = [
   {
@@ -496,6 +520,36 @@ const fakeClient = {
       }
       const row = followListAccounts.find((item) => item.id === String(query.p_user_id ?? ''));
       if (!row) return { data: null, error: { message: 'user not found' } };
+      row.hidden = hide;
+      return { data: { ok: true, user_id: row.id, hidden: hide }, error: null };
+    }
+
+    // قسم «إخفاء الحسابات»: البحث والحالة والإخفاء من «الخادم» في الذاكرة.
+    if (name === 'aani_admin_search_hidden_accounts') {
+      const term = String(query.p_search ?? '').trim().toLowerCase();
+      const limit = Math.min(Math.max(Number(query.p_limit ?? 20), 1), 50);
+      if (!term) return { data: { rows: [] }, error: null };
+      const matched = hiddenAccounts
+        .filter((row) => [row.username, row.full_name].join(' ').toLowerCase().includes(term))
+        .slice(0, limit)
+        .map((row) => ({
+          id: row.id,
+          username: row.username,
+          full_name: row.full_name,
+          display_name: row.display_name,
+          avatar_url: row.avatar_url,
+          is_hidden: row.hidden,
+        }));
+      return { data: { rows: matched }, error: null };
+    }
+
+    if (name === 'aani_admin_hide_account' || name === 'aani_admin_unhide_account') {
+      const hide = name === 'aani_admin_hide_account';
+      if (hiddenAccountActionFail) {
+        return { data: null, error: { message: 'not authorized: admin.users.manage', code: '42501' } };
+      }
+      const row = hiddenAccounts.find((item) => item.id === String(query.p_user_id ?? ''));
+      if (!row) return { data: { ok: false, error: 'لا يوجد حساب بهذا المعرّف.' }, error: null };
       row.hidden = hide;
       return { data: { ok: true, user_id: row.id, hidden: hide }, error: null };
     }

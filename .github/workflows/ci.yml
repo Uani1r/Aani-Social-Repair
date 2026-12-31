@@ -2832,6 +2832,12 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-hide-follow-lists.spec.ts --project=chromium --project=webkit
 
+      # قسم إخفاء الحسابات (المستقل): البحث الخادمي، الإخفاء وإلغاؤه بعد إثبات
+      # الخادم، ورفض الخادم بلا تغيير حالة.
+      - name: Run the admin hidden accounts browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-hidden-accounts.spec.ts --project=chromium --project=webkit
+
       # لوحة الإدارة على الهاتف: الورقة/النافذة، نافذة تأكيد التوثيق الصغيرة
       # بلا سبب، ألوانها المحسوبة، والنقر المزدوج وفشل الخادم.
       - name: Run the admin panel mobile browser tests
