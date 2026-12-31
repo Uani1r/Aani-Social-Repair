@@ -7,6 +7,19 @@ set client_min_messages = warning;
 -- =====================================================================
 -- 0) تحضير: حجز يدوي حقيقي موثّق، وحجز مزعوم بلا تاريخ، واسم محمي بتاريخ
 -- =====================================================================
+-- حسابات مستهدفة خاصة بهذا الاختبار (لا تعتمد على حالة تركتها اختبارات
+-- سابقة في المهمة نفسها: أسماء المستهدفين هناك قد تكون مُنحت اسماً مميزاً).
+insert into auth.users (id, email) values
+  ('f0000000-0001-4000-8000-000000000001', 'mg_target_one@example.com'),
+  ('f0000000-0001-4000-8000-000000000002', 'mg_target_two@example.com'),
+  ('f0000000-0001-4000-8000-000000000003', 'mg_target_three@example.com')
+on conflict (id) do nothing;
+insert into public.profiles (id, username, full_name, created_at) values
+  ('f0000000-0001-4000-8000-000000000001', 'mg_target_one', 'Manual Target One', now() - interval '4 days'),
+  ('f0000000-0001-4000-8000-000000000002', 'mg_target_two', 'Manual Target Two', now() - interval '3 days'),
+  ('f0000000-0001-4000-8000-000000000003', 'mg_target_three', 'Manual Target Three', now() - interval '2 days')
+on conflict (id) do update set username = excluded.username;
+
 insert into public.username_registry
   (username, state, user_id, actor_id, actor_kind, reason, reserved_until, created_at, updated_at)
 values
@@ -107,7 +120,7 @@ declare
   v_rejected boolean := false;
 begin
   begin
-    perform public.aani_admin_grant_premium_username('manualgrant', 'target_two');
+    perform public.aani_admin_grant_premium_username('manualgrant', 'mg_target_two');
   exception when insufficient_privilege then v_rejected := true;
   end;
   if not v_rejected then
@@ -124,19 +137,19 @@ declare
   v_result jsonb;
 begin
   -- حجز مزعوم بلا تاريخ مطابق.
-  v_result := public.aani_admin_grant_premium_username('fakegrant', 'target_two');
+  v_result := public.aani_admin_grant_premium_username('fakegrant', 'mg_target_two');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: granting an unproven reservation must be refused (%)', v_result;
   end if;
 
   -- اسم محمي (google) محجوز إدارياً بتاريخ: يبقى مرفوضاً.
-  v_result := public.aani_admin_grant_premium_username('google', 'target_two');
+  v_result := public.aani_admin_grant_premium_username('google', 'mg_target_two');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: a protected name must stay refused (%)', v_result;
   end if;
 
   -- اسم عادي غير محجوز إدارياً.
-  v_result := public.aani_admin_grant_premium_username('plainname', 'target_two');
+  v_result := public.aani_admin_grant_premium_username('plainname', 'mg_target_two');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: a plain name must not be granted by the manual path (%)', v_result;
   end if;
@@ -176,7 +189,7 @@ declare
   v_row jsonb;
   v_found boolean := false;
 begin
-  v_result := public.aani_admin_grant_premium_username('manualgrant', 'target_two');
+  v_result := public.aani_admin_grant_premium_username('manualgrant', 'mg_target_two');
   if (v_result ->> 'ok') is distinct from 'true' then
     raise exception 'ASSERT: granting the proven manual reservation must succeed (%)', v_result;
   end if;
@@ -193,7 +206,7 @@ begin
   if (v_result ->> 'ok') is distinct from 'true' or (v_result ->> 'changed')::boolean is not false then
     raise exception 'ASSERT: regranting to the same owner must be idempotent (%)', v_result;
   end if;
-  v_result := public.aani_admin_grant_premium_username('manualgrant', 'target_two');
+  v_result := public.aani_admin_grant_premium_username('manualgrant', 'mg_target_two');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: the renamed-away username is no longer an account (%)', v_result;
   end if;
@@ -247,7 +260,7 @@ values
   ('manualowned', 'available', 'reserved', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin',
    'حجز يدوي من الإدارة');
 
--- حجز ثانٍ يُمنح لـtarget_one بعد أن يملك اسماً مميزاً.
+-- حجز ثانٍ يُمنح لحساب يملك اسماً مميزاً.
 insert into public.username_registry
   (username, state, user_id, actor_id, actor_kind, reason, reserved_until, created_at, updated_at)
 values
@@ -273,6 +286,30 @@ values
   ('manualowned', 'reserved', 'claimed', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'admin', 'منح حجز إداري يدوي');
 
+-- mg_target_one يملك اسماً مميزاً (أول اسم مميز غير مملوك) لاختبار رفض منح
+-- الحجز اليدوي لحساب يملك اسماً مميزاً آخر.
+do $$
+declare
+  v_premium text;
+begin
+  select names.name into v_premium
+  from unnest(public._aani_username_premium_names()) as names(name)
+  where not exists (select 1 from public.profiles as p where p.username = names.name)
+    and not exists (
+      select 1 from public.username_registry as registry
+      where registry.username = names.name and registry.state = 'claimed'
+    )
+  order by names.name
+  limit 1;
+  if v_premium is null then
+    raise exception 'ASSERT: no free premium name to build the fixture';
+  end if;
+  update public.profiles
+  set username = v_premium
+  where id = 'f0000000-0001-4000-8000-000000000001';
+  perform set_config('test.mg_premium_name', v_premium, false);
+end $$;
+
 select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', false);
 set role authenticated;
 
@@ -280,19 +317,20 @@ do $$
 declare
   v_result jsonb;
 begin
-  v_result := public.aani_admin_grant_premium_username('manualowned', 'target_two');
+  v_result := public.aani_admin_grant_premium_username('manualowned', 'mg_target_two');
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: a manual reservation owned by another account must be refused (%)', v_result;
   end if;
 
-  -- target_one يملك اسماً مميزاً (x) ثم يُطلب منحه حجزاً يدوياً.
-  v_result := public.aani_admin_grant_premium_username('x', 'target_one');
-  if (v_result ->> 'ok') is distinct from 'true' then
-    raise exception 'ASSERT: granting the premium name x to target_one must succeed (%)', v_result;
-  end if;
-  v_result := public.aani_admin_grant_premium_username('manualpremium', 'target_one');
+  -- mg_target_one يملك اسماً مميزاً ثم يُطلب منحه حجزاً يدوياً.
+  v_result := public.aani_admin_grant_premium_username(
+    'manualpremium', current_setting('test.mg_premium_name')
+  );
   if (v_result ->> 'ok') is distinct from 'false' then
     raise exception 'ASSERT: an account owning another premium name must be refused (%)', v_result;
+  end if;
+  if (v_result ->> 'error') is distinct from 'هذا الحساب يملك اسماً مميزاً آخر.' then
+    raise exception 'ASSERT: the refusal must name the other premium name (%)', v_result;
   end if;
 end $$;
 
