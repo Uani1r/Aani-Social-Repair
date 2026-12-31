@@ -18,6 +18,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import CommentsDrawer from '@/components/CommentsDrawer';
 import PasswordRecoverySheet from '@/components/PasswordRecoverySheet';
 import NotificationsModal from '@/components/NotificationsModal';
+import NotificationBanner from '@/components/NotificationBanner';
 import Shell from '@/components/Shell';
 import StoriesBar from '@/components/StoriesBar';
 import { AuthPage } from '@/pages/AuthPage';
@@ -53,6 +54,7 @@ import {
 } from '@/lib/pushNotifications';
 import { createNativePushManager } from '@/lib/pushNative';
 import { createCapacitorNativePushBridge } from '@/lib/capacitorPushBridge';
+import { resetNotificationBanners } from '@/lib/notificationBanner';
 import { useModalBodyScrollLock } from '@/hooks/useModalBodyScrollLock';
 import { useInteractionRealtime } from '@/lib/interactions';
 import type { StoryRow as StoryDmCardStory } from '@/components/StoryDmCard';
@@ -343,7 +345,13 @@ function App() {
     },
   ), []);
 
-  // تبديل الحساب أو تسجيل الخروج: تُبطل نتائج التسجيل السابقة ويُسمح بتسجيل جديد.
+  // تبديل الحساب أو تسجيل الخروج: تُمسح بطاقات الإشعار ومؤقتاتها ومؤشرات
+  // الضغط، فلا تظهر بطاقة حساب سابق لحساب جديد. المتجر عالمي (خارج مكوّن)،
+  // فالمسح مطلوب صراحةً عند تغيّر المعرّف.
+  useEffect(() => {
+    resetNotificationBanners();
+  }, [user?.id]);
+  // تبديل الحساب أو الخروج يُبطل نتائج التسجيل السابقة ويسمح بتسجيل جديد.
   useEffect(() => {
     nativePush.setAccount(user?.id ?? null);
   }, [user?.id, nativePush]);
@@ -761,6 +769,8 @@ function App() {
         )}
       </WouterRouter>
       <GlobalErrorToast />
+      {/* بطاقة الإشعار الزجاجية: مسار العرض الوحيد للإشعارات داخل التطبيق. */}
+      <NotificationBanner />
       {/* تشخيص فشل النشر في الإنتاج: زر يظهر بعد أول فشل، ولوحة تفاصيل مع نسخ. */}
       <PublishErrorBadge />
       <PublishErrorPanel />

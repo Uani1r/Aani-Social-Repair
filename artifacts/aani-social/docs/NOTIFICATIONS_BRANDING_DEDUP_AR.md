@@ -111,22 +111,12 @@
 
 ---
 
-## 3. مسار عرض واحد — والإشعارات داخل التطبيق بلا بطاقة
+## 3. مسار عرض واحد — والبطاقة الداخلية أثناء فتح التطبيق
 
 | الحالة | من يعرض | ملاحظة |
 |---|---|---|
-| الصفحة **ظاهرة** | مسار Push الداخلي السابق بلا بطاقة منبثقة | Realtime في Shell يحدّث العدّادات فقط |
+| الصفحة **ظاهرة** | **البطاقة الداخلية وحدها** (Realtime في Shell) | لا إشعار نظام من مسار `onMessage` |
 | التطبيق في الخلفية أو مغلق | عامل الخدمة (`firebase-messaging-sw.js`) | إشعار النظام الوحيد |
-
-- **أُزيلت بطاقة الإشعار الداخلية نهائياً**: حُذف `NotificationBanner.tsx` و
-  `src/lib/notificationBanner.ts`، وأُزيل تركيبها من `App.tsx` ومن `Shell.tsx`
-  (`showRealtimeToast`). لا يوجد أي مسار عرض منبثق داخل التطبيق.
-- اشتراك Realtime في `Shell.tsx` باقٍ كما هو: يستقبل `INSERT`/`UPDATE` من
-  `notifications`، ويحدّث العدّادات (`refreshUnreadCount` / `setUnreadCount`)،
-  ويشغّل `playMessageChime`، دون عرض بطاقة.
-- **Push الخارجي كما هو**: `public/firebase-messaging-sw.js` و`pushForeground.ts`
-  و`pushNotifications.ts` و`pushNative.ts` و`capacitorPushBridge.ts` و
-  `push-outbox` لم تتغير.
 
 - `src/lib/pushForeground.ts` لا يعرض شيئاً: يقرأ حالة الصفحة ويعيد
   `in-app` (ظاهرة)، أو `skipped-hidden` (مخفية)، أو `skipped-permission`
@@ -145,18 +135,20 @@
 
 ---
 
-## 4. البطاقة داخل التطبيق (أُزيلت)
+## 4. البطاقة داخل التطبيق
 
-أُزيلت البطاقة الداخلية نهائياً في هذا الفرع: حُذفت `src/lib/notificationBanner.ts`
-و`components/NotificationBanner.tsx`، وأُزيل `showRealtimeToast` من `Shell.tsx`،
-ولم يعد `App.tsx` يركّب `<NotificationBanner />`. ما بقي من هذا القسم مرجع
-تاريخي للأفعال والوجهات التي كانت تستخدمها البطاقة، و`notificationCopy` و
-`notificationTargets` ما زالا مستخدمين في مسار Push وواجهة الإشعارات.
+`src/lib/notificationBanner.ts` (منطق + مخزن) و`components/NotificationBanner.tsx`
+(واجهة) مثبتة في `App.tsx`، ومصدر الحدث اشتراك Realtime نفسه في `Shell.tsx`.
 
-- التجميع كان بـ**`actorId`** وحده: حسابان بنفس الاسم لا يُدمجان.
-- **حدث بلا `actor_id`**: بلا استعلام ملف، وبطاقة باسم `آني` الاحتياطي.
-- الشكل السابق: خلفية شبه شفافة، `backdrop-filter`، زوايا 21px، وحركة تُلغى مع
-  `prefers-reduced-motion`. أُزيلت قواعد `aani-banner` من `src/index.css`.
+- التجميع بـ**`actorId`** وحده: حسابان بنفس الاسم لا يُدمجان، وأحداث بلا معرّف
+  فاعل بطاقات مستقلة.
+- **حدث بلا `actor_id`**: لا استعلام ملف، وبطاقة باسم `آني` الاحتياطي وبلا صورة.
+- **تبديل الحساب/الخروج**: `resetNotificationBanners()` عند تغيّر `user.id`،
+  فتُمسح البطاقات والمؤقتات ومؤشرات الضغط.
+- الشكل: خلفية شبه شفافة، `backdrop-filter: blur(15px)`، حد `0.10`، زوايا 21px،
+  Alexandria، حرف أول (لا صورة)، شارة عدّاد، «الآن»، والحركة تُلغى مع
+  `prefers-reduced-motion`. صورة الفاعل في البطاقة **غير منفَّذة**: Shell لا
+  يمرّر `actorAvatar` ولا استعلام العميل يقرأ `avatar_url`، ولم تُوسَّع RLS.
 
 ### وجهات النقر (18 نوعاً)
 
@@ -259,8 +251,8 @@
   وهمي مع IndexedDB مزيفة وساعة وهمية — الوعد لا يُحسم قبل `oncomplete`،
   وسياق عامل ثانٍ بقاعدة البيانات نفسها لا يعرض الحدث المعروض، وفشل المعاملة لا
   يسجّل بصمة، وفشل العرض يحرّر الحجز، ومحاولة قديمة لا تكتب فوق أحدث.
-- `notificationDedupe` و`notificationCopy` و`notificationTargets` و`diagnostics`:
-  كما في الأقسام أعلاه. ولا اختبار لـ`notificationBanner` بعد حذف الوحدة.
+- `notificationDedupe` و`notificationBanner` و`notificationCopy` و
+  `notificationTargets` و`diagnostics`: كما في الأقسام أعلاه.
 
 ---
 
