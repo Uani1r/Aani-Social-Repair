@@ -166,6 +166,7 @@ export default function StoryViewersPanel({
                     <Avatar profile={item.viewer} />
                     <div className="min-w-0 flex-1">
                       <UserIdentity
+                        userId={item.viewer?.id ?? item.user_id}
                         name={storyViewerDisplayName(item.viewer)}
                         username={cleanUsername(item.viewer?.username) || 'اسم المستخدم غير متاح'}
                         verified={(item.viewer as { is_verified?: boolean } | null | undefined)?.is_verified === true}

@@ -258,6 +258,7 @@ export default function SoundDetailSheet() {
             <p className="break-words text-lg font-bold leading-6">{title}</p>
             {creatorName && (
               <UserIdentity
+                userId={sound?.creator_id ?? (sound?.creator as { id?: string } | null | undefined)?.id}
                 name={creatorName}
                 verified={(sound?.creator as { is_verified?: boolean } | null | undefined)?.is_verified === true}
                 className="mt-1 min-w-0"
@@ -295,6 +296,7 @@ export default function SoundDetailSheet() {
                   >
                     <Avatar profile={post.author} />
                     <UserIdentity
+                      userId={post.author?.id ?? post.user_id}
                       name={displayName(post.author)}
                       username={post.author?.username ?? null}
                       verified={(post.author as { is_verified?: boolean } | null | undefined)?.is_verified === true}

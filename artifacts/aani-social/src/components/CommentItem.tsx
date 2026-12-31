@@ -239,6 +239,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                 } : undefined}
               >
                 <UserIdentity
+                  userId={comment.user_id}
                   name={authorName}
                   username={cleanUsername(author?.username)}
                   verified={author?.is_verified === true}

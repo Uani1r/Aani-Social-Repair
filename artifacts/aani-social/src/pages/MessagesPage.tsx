@@ -24,6 +24,7 @@ import StoryReplyCard from '@/components/stories/StoryReplyCard';
 import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import UserIdentity from '@/components/UserIdentity';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import UsernamePopover from '@/components/UsernamePopover';
 import { MessagesSkeleton, ListSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import ConversationComposerGate from '@/components/messages/ConversationComposerGate';
@@ -132,7 +133,7 @@ import {
   removeThreadCache,
   threadCacheKey,
 } from '@/lib/messagesHidden';
-import { displayName, type Profile } from '@/lib/types';
+import { cleanUsername, displayName, type Profile } from '@/lib/types';
 
 import {
   captureRenderError,
@@ -4846,7 +4847,7 @@ export default function MessagesPage({
                           </span>
                         ) : null}
                       </span>
-                      <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? `@${currentProfile.username.replace(/^@+/, '')}` : ''}</span>
+                      <span className="messages-menu-username" dir="ltr">{currentProfile?.username ? <>@{<UsernamePopover userId={currentProfile.id} username={cleanUsername(currentProfile.username)}>{cleanUsername(currentProfile.username)}</UsernamePopover>}</> : ''}</span>
                     </Link>
                   </div>
                 )}
@@ -5019,6 +5020,7 @@ export default function MessagesPage({
                   <Link href={`/profile/${encodeURIComponent(target.id)}`} className="messages-thread-person">
                     <Avatar profile={target} />
                     <UserIdentity
+                      userId={target.id}
                       name={displayName(target)}
                       username={target.username}
                       verified={(target as { is_verified?: boolean }).is_verified === true}
@@ -6425,6 +6427,7 @@ export default function MessagesPage({
                 >
                   <Avatar profile={person} large />
                   <UserIdentity
+                    userId={person.id}
                     name={displayName(person)}
                     username={person.username}
                     verified={(person as { is_verified?: boolean }).is_verified === true}
@@ -6533,6 +6536,7 @@ export default function MessagesPage({
                   />
                   <Avatar profile={person} large />
                   <UserIdentity
+                    userId={person.id}
                     name={displayName(person)}
                     username={person.username}
                     verified={(person as { is_verified?: boolean }).is_verified === true}

@@ -15,6 +15,7 @@ import EmptyState from '@/components/EmptyState';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import FollowButton from '@/components/FollowButton';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import UsernamePopover from '@/components/UsernamePopover';
 import { ListSkeleton } from '@/components/Skeletons';
 import { setFollowState } from '@/lib/followState';
 import { cleanUsername, displayName } from '@/lib/types';
@@ -210,7 +211,9 @@ export default function ProfileVisitorsScreen({ currentUserId }: { currentUserId
                           className="min-w-0 max-w-full"
                           contentClassName="text-right leading-5 text-[#a0a0a0] text-[13px]"
                         >
-                          {username || 'اسم المستخدم غير متاح'}
+                          {username ? (
+                            <UsernamePopover userId={visitor.userId} username={username}>{username}</UsernamePopover>
+                          ) : 'اسم المستخدم غير متاح'}
                         </FitSingleLineName>
                         <time
                           dateTime={visitor.lastVisitedAt}

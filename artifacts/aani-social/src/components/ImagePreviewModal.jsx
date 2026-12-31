@@ -815,6 +815,7 @@ export default function ImagePreviewModal({
                 >
                   <Avatar profile={person} />
                   <UserIdentity
+                    userId={person.id}
                     name={displayName(person)}
                     username={person.username}
                     verified={person.is_verified === true}

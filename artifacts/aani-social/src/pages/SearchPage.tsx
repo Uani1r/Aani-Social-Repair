@@ -426,6 +426,7 @@ export default function SearchPage({ userId }: { userId: string }) {
                 >
                   <Avatar profile={profile} large />
                   <UserIdentity
+                    userId={profile.id}
                     name={displayName(profile)}
                     username={profile.username}
                     verified={(profile as { is_verified?: boolean }).is_verified === true}
@@ -478,6 +479,7 @@ export default function SearchPage({ userId }: { userId: string }) {
               <div className="flex min-w-0 items-center gap-4">
                 <Avatar profile={profile} large />
                 <UserIdentity
+                  userId={profile.id}
                   name={displayName(profile)}
                   username={profile.username}
                   verified={(profile as { is_verified?: boolean }).is_verified === true}

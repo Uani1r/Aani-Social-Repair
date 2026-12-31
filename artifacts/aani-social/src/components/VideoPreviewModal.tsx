@@ -1023,6 +1023,7 @@ export default function VideoPreviewModal({
                 >
                   <Avatar profile={person} />
                   <UserIdentity
+                    userId={person.id}
                     name={displayName(person)}
                     username={person.username}
                     verified={(person as { is_verified?: boolean }).is_verified === true}

@@ -5,6 +5,7 @@ import DefaultAvatar from '@/components/DefaultAvatar';
 import FollowButton from '@/components/FollowButton';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import UsernamePopover from '@/components/UsernamePopover';
 import { forgetMediaFailure, useMediaUrlState } from '@/lib/mediaAccess';
 import { displayName } from '@/lib/types';
 import { suggestionReasonLabel, type UserSuggestion } from '@/lib/userSuggestions';
@@ -136,7 +137,7 @@ export default function UserSuggestionCard({
           </div>
           {username ? (
             <span className="mt-0.5 block truncate text-[12px] text-[#8e8e93]" dir="ltr">
-              @{username}
+              @<UsernamePopover userId={user.id} username={username}>{username}</UsernamePopover>
             </span>
           ) : null}
           <span className="mt-0.5 block truncate text-[11px] text-[#c98d73]">{reasonLabel}</span>

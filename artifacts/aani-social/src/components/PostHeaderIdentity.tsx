@@ -5,6 +5,7 @@ import { MoreHorizontal, X } from 'lucide-react';
 import Avatar from '@/components/Avatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
+import UsernamePopover from '@/components/UsernamePopover';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { IDENTITY_BADGE_GAP_PX } from '@/lib/textLayout';
@@ -84,9 +85,12 @@ export default function PostHeaderIdentity({
   return (
     <>
       <UserIdentity
+        userId={usernameNode ? post.user_id : undefined}
         name={nameNode}
         nameText={nameText}
         username={usernameNode}
+        founderNumber={post.author?.founder_number}
+        createdAt={post.author?.created_at}
         verified={(post.author as { is_verified?: boolean } | undefined)?.is_verified === true}
         className={className}
         nameClassName={nameClassName}
@@ -199,7 +203,7 @@ function TaggedUsersSheet({ mentions, onClose }: TaggedUsersSheetProps) {
                   className="min-w-0 max-w-full"
                   contentClassName="text-[11px] text-white/50"
                 >
-                  @{mention.label}
+                  @<UsernamePopover userId={profileId} username={mention.label}>{mention.label}</UsernamePopover>
                 </FitSingleLineName>
               </div>
             </Link>

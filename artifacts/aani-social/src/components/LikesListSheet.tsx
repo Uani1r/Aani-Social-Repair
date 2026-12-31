@@ -6,6 +6,7 @@ import { Link } from 'wouter';
 import Avatar from './Avatar';
 import FitSingleLineName from './FitSingleLineName';
 import VerifiedBadge from './VerifiedBadge';
+import UsernamePopover from './UsernamePopover';
 import { ListSkeleton } from './Skeletons';
 import { useBottomSheetDismiss } from '@/hooks/useBottomSheetDismiss';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
@@ -298,7 +299,9 @@ export default function LikesListSheet({ postId, currentUserId, open, onClose }:
                           className="min-w-0 max-w-full"
                           contentClassName="text-right leading-5 text-[#a0a0a0] text-[13px]"
                         >
-                          {username || 'اسم المستخدم غير متاح'}
+                          {username ? (
+                            <UsernamePopover userId={user.id} username={username}>{username}</UsernamePopover>
+                          ) : 'اسم المستخدم غير متاح'}
                         </FitSingleLineName>
                       </div>
                     </Link>

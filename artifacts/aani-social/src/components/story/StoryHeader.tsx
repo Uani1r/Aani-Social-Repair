@@ -6,6 +6,7 @@ import Avatar from '@/components/Avatar';
 import DefaultAvatar from '@/components/DefaultAvatar';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import UserIdentity from '@/components/UserIdentity';
+import UsernamePopover from '@/components/UsernamePopover';
 import { useMediaUrl } from '@/lib/mediaAccess';
 import { cleanUsername, displayName, formatDate } from '@/lib/types';
 
@@ -165,6 +166,7 @@ export default function StoryHeader({
               className="story-header-identity min-w-0 flex-1"
             >
               <UserIdentity
+                userId={currentStory.author?.id ?? currentStory.user_id}
                 name={(
                   <span className="flex min-w-0 items-center gap-1">
                     <span>{displayName(currentStory.author)}</span>
@@ -217,7 +219,7 @@ export default function StoryHeader({
                   className="min-w-0 max-w-full"
                   contentClassName="text-[9px] font-medium text-white/80"
                 >
-                  @{originalUsername}
+                  @<UsernamePopover userId={originalAuthorId} username={originalUsername}>{originalUsername}</UsernamePopover>
                 </FitSingleLineName>
               </div>
             )}

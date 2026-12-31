@@ -39,6 +39,7 @@ const CommentMentionSuggestions: React.FC<CommentMentionSuggestionsProps> = ({
           <ProfileAvatar src={person.avatar_url} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
 
           <UserIdentity
+            userId={person.id}
             name={displayName(person)}
             username={person.username}
             verified={person.is_verified === true}

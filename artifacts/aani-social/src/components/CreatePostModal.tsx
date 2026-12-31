@@ -314,6 +314,7 @@ export default function CreatePostModal({
           <div className="flex min-w-0 items-center gap-3">
             <Avatar profile={profile} extraLarge />
             <UserIdentity
+              userId={profile?.id}
               name={composerDisplayName(profile)}
               username={cleanUsername(profile?.username) || null}
               verified={(profile as { is_verified?: boolean } | null | undefined)?.is_verified === true}
@@ -483,6 +484,7 @@ export default function CreatePostModal({
                     >
                       <Avatar profile={person} />
                       <UserIdentity
+                        userId={person.id}
                         name={displayName(person)}
                         username={person.username}
                         verified={person.is_verified === true}

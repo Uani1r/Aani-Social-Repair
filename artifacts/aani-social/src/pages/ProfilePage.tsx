@@ -32,6 +32,7 @@ import ProfileSettingsPreferences, { type ProfileSettingsPreferenceScreen } from
 import SavedPostsView from '@/components/SavedPostsView';
 import HighlightCoverCropper from '@/components/HighlightCoverCropper';
 import UserIdentity from '@/components/UserIdentity';
+import UsernamePopover from '@/components/UsernamePopover';
 import { ProfileHighlightStoryStrip, ProfileHighlightsRow, ProfileMediaGrid, type ReorderBinding } from '@/components/profile/ProfileContentPreview';
 import { shouldShowPostViews } from '@/features/post-views/services/postViews';
 // حركة الدخول السينمائية: وحدة مستقلة بذاتها، لا يعرف هذا الملف من توقيتها ولا
@@ -836,7 +837,7 @@ export default function ProfilePage({
   const [currentSessionLoading, setCurrentSessionLoading] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
-  // حالة قراءة الحقول المشروطة (الهاتف/الموقع/الرقم التأسيسي/المدينة/المهنة/الميلاد):
+  // حالة قراءة الحقول المشروطة (الهاتف/الموقع/المدينة/المهنة/الميلاد):
   // 'ready' فقط تعني أن القيم موثوقة وتجوز كتابتها. عند الفشل تبقى القيم السابقة
   // للحساب نفسه ولا يُرسل أي حقل حساس بقيمة null.
   const [conditionalFieldsStatus, setConditionalFieldsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('loading');
@@ -886,7 +887,6 @@ export default function ProfilePage({
   const [showBirthDateDraft, setShowBirthDateDraft] = useState(Boolean(person?.show_birth_date));
   const [showPhoneDraft, setShowPhoneDraft] = useState(Boolean(person?.show_phone));
   const [showWebsiteDraft, setShowWebsiteDraft] = useState(person?.show_website ?? true);
-  const [showFounderNumberDraft, setShowFounderNumberDraft] = useState(person?.show_founder_number ?? false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const coverImageRef = useRef<HTMLImageElement>(null);
@@ -1140,21 +1140,12 @@ export default function ProfilePage({
   const profileBirthDate = person?.birth_date?.trim() || '';
   const profileWebsiteUrl = normalizeWebsiteUrl(person?.website);
   const profilePhone = person?.phone_number?.trim() || '';
-  const profileFounderNumberRaw = person?.founder_number;
-  const profileFounderNumber = typeof profileFounderNumberRaw === 'number' ? profileFounderNumberRaw : 0;
   const showPublicCity = person?.show_city ?? Boolean(profileCity);
   const showPublicJob = Boolean(person?.show_job && profileJob);
   const formattedBirthDate = formatProfileBirthDate(profileBirthDate);
   const showPublicBirthDate = Boolean(person?.show_birth_date && formattedBirthDate);
   const showPublicPhone = Boolean(person?.show_phone && profilePhone);
   const showPublicWebsite = Boolean((person?.show_website ?? true) && profileWebsiteUrl);
-  const showPublicFounderNumber = Boolean(
-    person?.show_founder_number === true
-    && conditionalFieldsStatus === 'ready'
-    && typeof profileFounderNumberRaw === 'number'
-    && Number.isSafeInteger(profileFounderNumberRaw)
-    && profileFounderNumberRaw >= 0,
-  );
   const currentFontLabel = fontPreferenceLabel(resolveFontPreference(person?.font_preference, readStoredLocalFontPreference()));
   const currentFontSize = readLocalFontSize();
   // شارة المزوّد تظهر لـGoogle/Apple/الهاتف فقط: لا شارة «البريد الإلكتروني»
@@ -1340,8 +1331,7 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person?.show_birth_date));
     setShowPhoneDraft(Boolean(person?.show_phone));
     setShowWebsiteDraft(person?.show_website ?? true);
-    setShowFounderNumberDraft(person?.show_founder_number ?? false);
-  }, [isEditingProfile, person?.id, person?.full_name, person?.display_name, person?.username, person?.bio, person?.city, person?.location, person?.job, person?.birth_date, person?.website, person?.phone_number, person?.show_city, person?.show_job, person?.show_birth_date, person?.show_phone, person?.show_website, person?.show_founder_number]);
+  }, [isEditingProfile, person?.id, person?.full_name, person?.display_name, person?.username, person?.bio, person?.city, person?.location, person?.job, person?.birth_date, person?.website, person?.phone_number, person?.show_city, person?.show_job, person?.show_birth_date, person?.show_phone, person?.show_website]);
 
   useEffect(() => {
     if (!showSettingsOverlay) return;
@@ -1961,7 +1951,6 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person.show_birth_date));
     setShowPhoneDraft(Boolean(person.show_phone));
     setShowWebsiteDraft(person.show_website ?? true);
-    setShowFounderNumberDraft(person.show_founder_number ?? false);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -1992,7 +1981,6 @@ export default function ProfilePage({
     setShowBirthDateDraft(Boolean(person.show_birth_date));
     setShowPhoneDraft(Boolean(person.show_phone));
     setShowWebsiteDraft(person.show_website ?? true);
-    setShowFounderNumberDraft(person.show_founder_number ?? false);
     setCoverPosition({ x: person.cover_position_x ?? 50, y: person.cover_position_y ?? 50 });
     setImagePreview('avatar', person.avatar_url || null);
     setImagePreview('cover', person.cover_url || null);
@@ -2542,7 +2530,6 @@ export default function ProfilePage({
       show_birth_date: showBirthDateDraft,
       show_phone: showPhoneDraft,
       show_website: showWebsiteDraft,
-      show_founder_number: showFounderNumberDraft,
       cover_position_x: coverPosition.x,
       cover_position_y: coverPosition.y,
     };
@@ -3108,13 +3095,6 @@ export default function ProfilePage({
                     {showWebsiteDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
                   </button>
                 </div>
-                <div className="profile-edit-metadata-row">
-                  <label htmlFor="profile-edit-founder-number">الرقم التأسيسي</label>
-                  <span id="profile-edit-founder-number" dir="rtl" className="profile-edit-founder-number-value"># {person?.founder_number ?? 0}</span>
-                  <button type="button" role="switch" aria-checked={showFounderNumberDraft} aria-label="إظهار الرقم التأسيسي في الملف الشخصي العام" onClick={() => setShowFounderNumberDraft(value => !value)} className={`profile-edit-visibility-toggle${showFounderNumberDraft ? ' is-enabled' : ''}`}>
-                    {showFounderNumberDraft && <Check size={14} strokeWidth={3} aria-hidden="true" />}
-                  </button>
-                </div>
                 {conditionalFieldsStatus !== 'ready' && (
                   <div className="profile-edit-fields-load-state" role="alert" data-testid="conditional-fields-load-state">
                     <span>
@@ -3235,7 +3215,14 @@ export default function ProfilePage({
             {username && (
               <>
                 <span className="profile-header-identity-separator" aria-hidden="true" />
-                <span className="profile-header-username" title={username}>{username}</span>
+                <UsernamePopover
+                  userId={person?.id ?? activeUserId}
+                  username={username}
+                  founderNumber={person?.founder_number}
+                  createdAt={person?.created_at}
+                >
+                  <span className="profile-header-username" title={username}>{username}</span>
+                </UsernamePopover>
               </>
             )}
           </div>
@@ -3726,6 +3713,7 @@ export default function ProfilePage({
                         <Avatar profile={managedProfile} />
                         <UserIdentity
                           name={displayName(managedProfile)}
+                          userId={managedProfile.id}
                           username={managedProfile.username}
                           verified={managedProfile.is_verified === true}
                           className="min-w-0 flex-1" nameClassName="text-sm text-white" usernameClassName="text-xs text-zinc-400" />
@@ -4108,7 +4096,7 @@ export default function ProfilePage({
           {person.bio?.trim() && <p id="bioText" className="whitespace-pre-line text-[15px] leading-relaxed text-[#F7F9F9]">{person.bio}</p>}
         </div>
 
-        {(showPublicCity && profileCity || showPublicJob || showPublicBirthDate || showPublicWebsite || showPublicPhone || showPublicFounderNumber) && (
+        {(showPublicCity && profileCity || showPublicJob || showPublicBirthDate || showPublicWebsite || showPublicPhone) && (
           <div className="profile-public-meta profile-info-reveal" aria-label="معلومات الملف الشخصي">
             {showPublicJob && (
               <span className="profile-public-meta-item"><Briefcase aria-hidden="true" />{profileJob}</span>
@@ -4133,27 +4121,6 @@ export default function ProfilePage({
                   </g>
                 </svg>
                 <span dir="ltr" className="profile-public-phone">{profilePhone}</span>
-              </span>
-            )}
-            {showPublicFounderNumber && (
-              <span className="profile-public-meta-item">
-                <span className="founder-number-row" dir="rtl" aria-label="الرقم التأسيسي">
-                  <svg
-                    className="founder-number-icon"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <line x1="4" y1="9" x2="20" y2="9" />
-                    <line x1="4" y1="15" x2="20" y2="15" />
-                    <line x1="10" y1="3" x2="8" y2="21" />
-                    <line x1="16" y1="3" x2="14" y2="21" />
-                  </svg>
-                  <span>{profileFounderNumber}</span>
-                </span>
               </span>
             )}
           </div>

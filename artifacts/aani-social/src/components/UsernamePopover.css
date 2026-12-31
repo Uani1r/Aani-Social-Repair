@@ -1,0 +1,127 @@
+/* القائمة المنسدلة الصغيرة Micro-Popover — لا تغيّر شكل اسم المستخدم الأصلي. */
+.username-popover-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+
+/* عنصر الضغط شفاف بصرياً: يرث كل خصائص اليوزر الأصلية. */
+.js-username-trigger {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.js-username-trigger:focus-visible {
+  outline: 1px dotted rgba(255, 255, 255, 0.55);
+  outline-offset: 2px;
+}
+
+.micro-account-popover {
+  position: fixed;
+  width: 132px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(20, 22, 27, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.8);
+  text-align: center;
+  z-index: 9999;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(-6px) scale(0.95);
+  transform-origin: top center;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+  font-family: 'Cairo', system-ui, sans-serif;
+}
+
+/* السهم العلوي الصغير. */
+.micro-account-popover::before {
+  content: '';
+  position: absolute;
+  top: -5.5px;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  background: rgba(20, 22, 27, 0.94);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.micro-account-popover.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
+.micro-account-popover .mp-number {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.micro-account-popover .mp-number span {
+  color: #a1a1aa;
+  font-size: 15px;
+  margin-right: 1px;
+}
+
+.micro-account-popover .mp-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  margin: 7px 0;
+}
+
+.micro-account-popover .mp-date {
+  font-size: 10px;
+  font-weight: 600;
+  color: #e4e4e7;
+  line-height: 1.3;
+}
+
+.micro-account-popover .mp-time {
+  font-size: 9px;
+  color: #a1a1aa;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.micro-account-popover .mp-state {
+  color: #e4e4e7;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.micro-account-popover .mp-error {
+  color: #fecaca;
+}
+
+.micro-account-popover .mp-retry {
+  display: block;
+  margin: 6px auto 0;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: transparent;
+  color: #ffffff;
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+}

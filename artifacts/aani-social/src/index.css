@@ -9,6 +9,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;700&family=Playfair+Display:wght@400;700&family=Courier+Prime:wght@400;700&family=Cormorant+Garamond:wght@400;700&family=Great+Vibes&family=Creepster&family=Bebas+Neue&display=swap');
 
 @import "tailwindcss";
+@import "./components/UsernamePopover.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* 2.1 خط Alexandria مستضاف محلياً (بدون شبكة خارجية) — كل الأوزان

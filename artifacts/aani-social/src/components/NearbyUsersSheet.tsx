@@ -850,6 +850,7 @@ export default function NearbyUsersSheet({
                   <button type="button" className="nearby-row" onClick={() => openProfile(person.id)}>
                     <Avatar profile={person} large />
                     <UserIdentity
+                      userId={person.id}
                       name={displayName(person)}
                       username={person.username}
                       verified={person.is_verified === true}

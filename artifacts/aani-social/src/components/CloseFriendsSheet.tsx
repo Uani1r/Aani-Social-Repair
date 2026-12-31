@@ -235,6 +235,7 @@ export default function CloseFriendsSheet({ open, currentUserId, onClose }: Clos
               >
                                   <ProfileAvatar src={person.avatar_url} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
                 <UserIdentity
+                  userId={person.id}
                   name={displayName(person)}
                   username={person.username}
                   verified={(person as { is_verified?: boolean }).is_verified === true}

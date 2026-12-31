@@ -10,6 +10,7 @@ import {
   type NameFitMode,
 } from '@/lib/textLayout';
 import FitSingleLineName from '@/components/FitSingleLineName';
+import UsernamePopover from '@/components/UsernamePopover';
 import VerifiedBadge from '@/components/VerifiedBadge';
 
 interface UserIdentityProps {
@@ -17,6 +18,12 @@ interface UserIdentityProps {
   /** نص الاسم الخام (للاتجاه والقياس عند اختلافه عن المحتوى). */
   nameText?: string;
   username?: ReactNode;
+  /** معرّف صاحب الحساب — يربط قائمة الرقم التأسيسي بالحساب الفعلي لا بالاسم. */
+  userId?: string | null;
+  /** الرقم التأسيسي إن كان متوفراً في العنصر الأب (الصفر قيمة صحيحة). */
+  founderNumber?: number | null;
+  /** تاريخ إنشاء الحساب (ISO) إن كان متوفراً في العنصر الأب. */
+  createdAt?: string | null;
   /**
    * حالة التوثيق من `profiles.is_verified` فقط (true = شارة).
    * تُترك غير معرّفة حيث لا يصل الحقل، فلا تُعرض شارة غير مستحقة.
@@ -36,6 +43,9 @@ export default function UserIdentity({
   name,
   nameText,
   username,
+  userId,
+  founderNumber,
+  createdAt,
   verified = false,
   className = '',
   nameClassName = 'text-sm font-bold text-white',
@@ -130,7 +140,18 @@ export default function UserIdentity({
           className={`user-identity-username text-right leading-tight ${IDENTITY_USERNAME_CLASS}`}
           contentClassName={`text-right leading-tight ${usernameClassName}`}
         >
-          {visibleUsername}
+          {userId && typeof visibleUsername === 'string' ? (
+            <UsernamePopover
+              userId={userId}
+              username={visibleUsername}
+              founderNumber={founderNumber}
+              createdAt={createdAt}
+            >
+              {visibleUsername}
+            </UsernamePopover>
+          ) : (
+            visibleUsername
+          )}
         </FitSingleLineName>
       )}
     </div>
