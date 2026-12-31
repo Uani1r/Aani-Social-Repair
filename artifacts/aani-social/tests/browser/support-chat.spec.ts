@@ -396,6 +396,21 @@ test('الرد من الإدارة يصل إلى المستخدم عبر Realtim
   await expect(body.getByText(/الموظف|admin|مشرف/)).toHaveCount(0);
 });
 
+test('زر «تواصل مع الدعم» في شاشة تسجيل الدخول يفتح محادثة الدعم للزائر', async ({ page }) => {
+  await installSupportRoutes(page);
+  await page.goto('/login', { waitUntil: 'domcontentloaded' });
+  await waitForWelcomeToPass(page);
+
+  await page.getByRole('button', { name: 'تواصل مع الدعم' }).click();
+  await expect(page).toHaveURL(/\/support$/);
+  await waitForWelcomeToPass(page);
+
+  const screen = page.getByTestId('support-chat-page');
+  await expect(screen).toBeVisible({ timeout: 15_000 });
+  await expect(screen).toHaveAttribute('data-actor', 'guest');
+  await expect(page.getByTestId('support-chat-messages').getByText('أهلاً بك في أني')).toHaveCount(1);
+});
+
 test('رفض الملفات غير المسموحة (ZIP وHTML) قبل الرفع', async ({ page }) => {
   await installSupportRoutes(page);
   await page.goto('/support', { waitUntil: 'domcontentloaded' });

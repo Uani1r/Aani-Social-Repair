@@ -35,12 +35,6 @@ const invokePhoneLogin = createPhoneFunctionInvoker({
 const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 const TURNSTILE_SITE_KEY = String(import.meta.env.VITE_TURNSTILE_SITE_KEY || '').trim();
 
-/**
- * عنوان بريد الدعم: يُضبط عند البناء عبر `VITE_SUPPORT_EMAIL`، ولا عنوان
- * مخترع في الكود. بلا قيمة لا يُفتح بريد بلا مستلم، بل تظهر رسالة واضحة.
- */
-const SUPPORT_EMAIL = String(import.meta.env.VITE_SUPPORT_EMAIL || '').trim();
-
 declare global {
   interface Window {
     turnstile?: TurnstileApi;
@@ -220,9 +214,6 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
     });
     return () => { cancelled = true; };
   }, []);
-
-  // حالة قناة الدعم: تُعرض عندما لا يُضبط عنوان بريد الدعم بعد.
-  const [supportNotice, setSupportNotice] = useState('');
 
   // ودجت Turnstile لمسار الهاتف فقط: مفتاح عام لا سر، ويُعاد ضبطه بعد كل فشل.
   const [captchaToken, setCaptchaToken] = useState('');
@@ -503,22 +494,6 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
     }
   };
 
-  /**
-   * التواصل مع الدعم: لا عنوان بريد مخترع في الكود. العنوان يُضبط عند البناء
-   * عبر `VITE_SUPPORT_EMAIL`؛ وبلا عنوان لا تُفتح رسالة بلا مستلم، بل تظهر
-   * رسالة واضحة أن قناة الدعم لم تُضبط بعد.
-   */
-  const openSupportEmail = () => {
-    if (!SUPPORT_EMAIL) {
-      setSupportNotice('قناة الدعم لم تُضبط بعد. ستظهر وسيلة التواصل هنا بعد تفعيلها.');
-      return;
-    }
-    setSupportNotice('');
-    const subject = encodeURIComponent('تواصل مع دعم آني Aani');
-    const body = encodeURIComponent('مرحباً فريق دعم آني،\n\nأود التواصل بخصوص: \n\n---\n\nمعلومات حسابي (إن وجدت):\n- البريد الإلكتروني: \n- اسم المستخدم: \n\nوصف المشكلة/الاستفسار:\n');
-    window.location.href = `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
-  };
-
   return (
     <div style={styles.pageContainer}>
       <div style={styles.card}>
@@ -736,12 +711,10 @@ export function AuthPage({ mode, afterAuth }: { mode: 'login' | 'signup'; afterA
             </>
           )}
 
-          {supportNotice && <div style={styles.noticeInfo} role="status">{supportNotice}</div>}
-
           <button
             type="button"
             style={styles.supportBtn}
-            onClick={openSupportEmail}
+            onClick={() => setLocation('/support')}
             disabled={busy || fallbackBusy}
           >
             <SupportIcon />
