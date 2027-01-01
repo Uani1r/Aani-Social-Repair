@@ -187,7 +187,7 @@ export function buildChannel(
   userId: string,
   onBroken: () => void,
   deps: BuildChannelDeps = {},
-): { channel: RealtimeChannel; dispose: () => Promise<void> } {
+): { channel: RealtimeChannel; dispose: () => Promise<boolean> } {
   const createChannel =
     deps.channelFactory ?? ((name: string) => supabase.channel(name));
   const removeChannel =
@@ -231,19 +231,29 @@ export function buildChannel(
   });
 
   let disposed = false;
+  let disposePromise: Promise<boolean> | null = null;
   return {
     channel,
-    dispose: async () => {
-      if (disposed) return;
+    dispose: () => {
+      // الاستدعاء المتكرر يعيد النتيجة نفسها ولا يرسل طلب إزالة مكرراً.
+      if (disposed) {
+        return disposePromise ?? Promise.resolve(false);
+      }
       disposed = true;
       processor.dispose();
       // يجب انتظار انتهاء إزالة القناة قبل إنشاء بديل لها.
-      // إذا رفضت عملية الإزالة، لا نترك الرفض غير معالج.
-      try {
-        await removeChannel(channel);
-      } catch {
-        // فشل الإزالة لا يجب أن يسبب رفضاً غير معالج.
-      }
+      disposePromise = (async () => {
+        try {
+          const result = await removeChannel(channel);
+          // Supabase يعيد "ok" عند نجاح الإزالة، و"error" أو "timed out"
+          // عند الفشل. لا نعتبر النجاح إلا عند "ok".
+          return result === "ok";
+        } catch {
+          // رفض Promise أو الاستثناء يعني أن الإزالة لم تنجح.
+          return false;
+        }
+      })();
+      return disposePromise;
     },
   };
 }
@@ -283,7 +293,12 @@ export function useInteractionRealtime(
       lastRebuildAt = now;
       try {
         // ننتظر إزالة القناة القديمة قبل إنشاء القناة الجديدة.
-        await active.dispose();
+        const removalSucceeded = await active.dispose();
+        // إذا فشلت الإزالة لا ننشئ قناة بديلة، ولا نعيد المحاولة فوراً.
+        if (!removalSucceeded) {
+          rebuildQueued = false;
+          return;
+        }
         // ربما غادر المستخدم المكون أثناء انتظار إزالة القناة.
         if (disposed || current !== active) {
           return;
