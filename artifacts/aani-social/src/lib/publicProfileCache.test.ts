@@ -7,6 +7,8 @@ import {
   PUBLIC_PROFILE_CACHE_STALE_TTL_MS,
   readPublicProfileCache,
   writePublicProfileCache,
+  invalidatePublicProfileCache,
+  invalidatePublicProfileCacheForProfile,
   type PublicProfileCacheInput,
 } from './publicProfileCache';
 function makeProfile(
@@ -313,4 +315,134 @@ test('rejects mismatched profile identity and does not create a cache entry', ()
     readPublicProfileCache('viewer-1', 'expected-profile', now),
     null,
   );
+});
+test('invalidates only the requested viewer/profile cache entry', () => {
+  clearPublicProfileCache();
+  const now = 10_000_000;
+  assert.equal(
+    writePublicProfileCache('viewer-1', 'profile-1', makeProfile('profile-1'), now),
+    true,
+  );
+  assert.equal(
+    writePublicProfileCache('viewer-2', 'profile-1', makeProfile('profile-1'), now),
+    true,
+  );
+  assert.equal(
+    writePublicProfileCache('viewer-1', 'profile-2', makeProfile('profile-2'), now),
+    true,
+  );
+
+  const beforeViewer1Profile1 = readPublicProfileCache('viewer-1', 'profile-1', now);
+  const beforeViewer2Profile1 = readPublicProfileCache('viewer-2', 'profile-1', now);
+  const beforeViewer1Profile2 = readPublicProfileCache('viewer-1', 'profile-2', now);
+  assert.equal(beforeViewer1Profile1?.status, 'Fresh');
+  assert.equal(beforeViewer2Profile1?.status, 'Fresh');
+  assert.equal(beforeViewer1Profile2?.status, 'Fresh');
+
+  invalidatePublicProfileCache('viewer-1', 'profile-1');
+
+  const afterViewer1Profile1 = readPublicProfileCache('viewer-1', 'profile-1', now);
+  const afterViewer2Profile1 = readPublicProfileCache('viewer-2', 'profile-1', now);
+  const afterViewer1Profile2 = readPublicProfileCache('viewer-1', 'profile-2', now);
+
+  assert.equal(afterViewer1Profile1?.status, 'Stale');
+  assert.equal(afterViewer1Profile1?.profile?.id, 'profile-1');
+  assert.equal(afterViewer1Profile1?.cachedAt, now);
+  assert.equal(afterViewer2Profile1?.status, 'Fresh');
+  assert.equal(afterViewer1Profile2?.status, 'Fresh');
+});
+
+test('invalidates a profile across all viewers without affecting other profiles', () => {
+  clearPublicProfileCache();
+  const now = 11_000_000;
+  assert.equal(
+    writePublicProfileCache('viewer-1', 'profile-1', makeProfile('profile-1'), now),
+    true,
+  );
+  assert.equal(
+    writePublicProfileCache('viewer-2', 'profile-1', makeProfile('profile-1'), now),
+    true,
+  );
+  assert.equal(
+    writePublicProfileCache('viewer-1', 'profile-2', makeProfile('profile-2'), now),
+    true,
+  );
+
+  const beforeViewer1Profile1 = readPublicProfileCache('viewer-1', 'profile-1', now);
+  const beforeViewer2Profile1 = readPublicProfileCache('viewer-2', 'profile-1', now);
+  const beforeViewer1Profile2 = readPublicProfileCache('viewer-1', 'profile-2', now);
+  assert.equal(beforeViewer1Profile1?.status, 'Fresh');
+  assert.equal(beforeViewer2Profile1?.status, 'Fresh');
+  assert.equal(beforeViewer1Profile2?.status, 'Fresh');
+
+  invalidatePublicProfileCacheForProfile('profile-1');
+
+  const afterViewer1Profile1 = readPublicProfileCache('viewer-1', 'profile-1', now);
+  const afterViewer2Profile1 = readPublicProfileCache('viewer-2', 'profile-1', now);
+  const afterViewer1Profile2 = readPublicProfileCache('viewer-1', 'profile-2', now);
+
+  assert.equal(afterViewer1Profile1?.status, 'Stale');
+  assert.equal(afterViewer1Profile1?.profile?.id, 'profile-1');
+  assert.equal(afterViewer1Profile1?.cachedAt, now);
+  assert.equal(afterViewer2Profile1?.status, 'Stale');
+  assert.equal(afterViewer2Profile1?.profile?.id, 'profile-1');
+  assert.equal(afterViewer2Profile1?.cachedAt, now);
+  assert.equal(afterViewer1Profile2?.status, 'Fresh');
+  assert.equal(afterViewer1Profile2?.profile?.id, 'profile-2');
+});
+
+test('a new write restores Fresh status after invalidation', () => {
+  clearPublicProfileCache();
+  const now1 = 12_000_000;
+  const now2 = 12_000_001;
+  assert.equal(
+    writePublicProfileCache(
+      'viewer-1',
+      'profile-1',
+      makeProfile('profile-1'),
+      now1,
+    ),
+    true,
+  );
+
+  invalidatePublicProfileCache('viewer-1', 'profile-1');
+
+  const staleResult = readPublicProfileCache('viewer-1', 'profile-1', now1);
+  assert.equal(staleResult?.status, 'Stale');
+
+  assert.equal(
+    writePublicProfileCache(
+      'viewer-1',
+      'profile-1',
+      makeProfile('profile-1', { full_name: 'Updated profile name' }),
+      now2,
+    ),
+    true,
+  );
+
+  const freshResult = readPublicProfileCache('viewer-1', 'profile-1', now2);
+  assert.equal(freshResult?.status, 'Fresh');
+  assert.equal(freshResult?.profile?.full_name, 'Updated profile name');
+  assert.equal(freshResult?.profile?.id, 'profile-1');
+  assert.equal(freshResult?.cachedAt, now2);
+});
+
+test('invalidation ignores blank viewer and profile identifiers', () => {
+  clearPublicProfileCache();
+  const now = 13_000_000;
+  assert.equal(
+    writePublicProfileCache('viewer-1', 'profile-1', makeProfile('profile-1'), now),
+    true,
+  );
+
+  invalidatePublicProfileCache('', 'profile-1');
+  invalidatePublicProfileCache('   ', 'profile-1');
+  invalidatePublicProfileCache('viewer-1', '');
+  invalidatePublicProfileCache('viewer-1', '   ');
+  invalidatePublicProfileCacheForProfile('');
+  invalidatePublicProfileCacheForProfile('   ');
+
+  const result = readPublicProfileCache('viewer-1', 'profile-1', now);
+  assert.equal(result?.status, 'Fresh');
+  assert.equal(result?.profile?.id, 'profile-1');
 });
