@@ -239,6 +239,30 @@ function fallbackProfile(id: string, fullName: string): Profile {
 }
 
 /**
+ * يحدد ملف صاحب إعادة النشر: إذا كان موجوداً في profMap (من جلب auteurs) فلا
+ * استعلام إضافي؛ وإلا يُجلب مرة واحدة، مع fallback عند فشل الجلب أو غياب ملف
+ * صالح. مُصدَّر لاختبار قرار الجلب وعدد مراته.
+ */
+export async function resolveReposterProfile(
+  targetUserId: string,
+  profMap: Map<string, Profile>,
+  fetchProfile: () => Promise<{ data: unknown; error: unknown }>,
+): Promise<Profile> {
+  const existing = profMap.get(targetUserId);
+  if (existing) return existing;
+
+  try {
+    const { data, error } = await fetchProfile();
+    if (error) {
+      return fallbackProfile(targetUserId, 'مستخدم');
+    }
+    return normalizePostProfile(data) || fallbackProfile(targetUserId, 'مستخدم');
+  } catch {
+    return fallbackProfile(targetUserId, 'مستخدم');
+  }
+}
+
+/**
  * يجلب إعادات النشر العامة لوجهة ما، ويُميّز بين الفراغ الصحيح والفشل الحقيقي:
  *   * مصفوفة — وقد تكون فارغة — إذا نجح الاستعلام فعلاً ولا توجد إعادات نشر
  *     مطابقة أو مرئية. الفراغ هنا نتيجة صحيحة وليس فشلاً.
@@ -1359,15 +1383,17 @@ export function usePosts(query: 'feed' | 'reel' | 'profile', targetUserId?: stri
             .from('profiles')
             .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
             .in('id', authorIds);
-          const { data: reposterProfileData } = await supabase
-            .from('profiles')
-            .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
-            .eq('id', targetUserId)
-            .maybeSingle();
 
           const profMap = profileMap(profileData);
-          const reposterProfile = normalizePostProfile(reposterProfileData)
-            || fallbackProfile(targetUserId, 'مستخدم');
+          const reposterProfile = await resolveReposterProfile(
+            targetUserId,
+            profMap,
+            async () => supabase
+              .from('profiles')
+              .select('id, username, full_name, display_name, avatar_url, gender, is_verified')
+              .eq('id', targetUserId)
+              .maybeSingle(),
+          );
 
           const formattedPosts: Post[] = allRaw
             .map((post): Post => ({
