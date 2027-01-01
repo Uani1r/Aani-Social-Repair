@@ -24,10 +24,13 @@ function uninstallWindow() {
   delete (globalThis as { window?: unknown }).window;
 }
 
-test('sandbox tab state: no fixed "admin" fallback when the identity is unknown', () => {
-  // عند فشل getUser أو غياب المستخدم يبقى المعرف فارغاً.
-  assert.match(SANDBOX_SOURCE, /setCurrentUserId\(data\.user\?\.id \|\| ''\)/);
+test('sandbox tab state: uses getClaims and claims.sub for identity, no admin fallback', () => {
+  // يقرأ Claims موثّقة ويستخرج sub كهوية، ولا يستخدم getUser.
+  assert.match(SANDBOX_SOURCE, /supabase\.auth\.getClaims\(\)/);
+  assert.match(SANDBOX_SOURCE, /if \(error\) throw error;/);
+  assert.match(SANDBOX_SOURCE, /typeof data\?\.claims\?\.sub === 'string' \? data\.claims\.sub : ''/);
   assert.match(SANDBOX_SOURCE, /catch \{[\s\S]*?setCurrentUserId\(''\)/);
+  assert.equal(SANDBOX_SOURCE.includes('supabase.auth.getUser()'), false);
   assert.equal(/setCurrentUserId\((?:'|")admin(?:'|")\)/.test(SANDBOX_SOURCE), false);
   assert.equal(SANDBOX_SOURCE.includes("|| 'admin'"), false);
 });

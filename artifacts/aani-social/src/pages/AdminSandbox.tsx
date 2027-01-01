@@ -60,9 +60,15 @@ export default function AdminSandbox() {
     let active = true;
     void (async () => {
       try {
-        const { data } = await supabase.auth.getUser();
-        // بلا هوية حقيقية يبقى المعرف فارغاً: لا مفتاح تخزين مشترك بين الحسابات.
-        if (active) setCurrentUserId(data.user?.id || '');
+        const { data, error } = await supabase.auth.getClaims();
+        if (error) throw error;
+        // نستخدم sub للهوية فقط، وليس لإثبات أي صلاحية إدارية.
+        // عند غياب Claim صالح يبقى المعرف فارغاً لمنع مفتاح تخزين مشترك.
+        if (active) {
+          setCurrentUserId(
+            typeof data?.claims?.sub === 'string' ? data.claims.sub : '',
+          );
+        }
       } catch {
         if (active) setCurrentUserId('');
       }
