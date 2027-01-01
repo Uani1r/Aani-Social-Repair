@@ -218,19 +218,37 @@ export default function PublishOptionsSheet({
         <h2 className="mb-[30px] text-center text-[18px] font-bold text-white">ماذا تريد أن تنشر؟</h2>
 
         <div className="grid grid-cols-4 justify-between gap-[10px]">
-          {options.map(({ key, label, Icon, iconClassName, backgroundClassName }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => handleOption(key)}
-              className="flex min-w-0 flex-col items-center gap-[10px] rounded-2xl px-1 text-[#8b8d98] transition active:scale-95"
-            >
-              <span className={`flex h-[60px] w-[60px] items-center justify-center rounded-[22px] ${backgroundClassName}`}>
-                <Icon size={24} strokeWidth={2.2} className={iconClassName} />
-              </span>
-              <span className="text-[13px] text-[#8b8d98]">{label}</span>
-            </button>
-          ))}
+          {options.map(({ key, label, Icon, iconClassName, backgroundClassName }) => {
+            const isMore = key === 'more';
+            return (
+              <button
+                key={key}
+                type="button"
+                data-publish-option={key}
+                disabled={isMore}
+                aria-disabled={isMore ? 'true' : undefined}
+                onPointerDown={isMore ? event => event.stopPropagation() : undefined}
+                onPointerUp={isMore ? event => event.stopPropagation() : undefined}
+                onPointerCancel={isMore ? event => event.stopPropagation() : undefined}
+                onTouchStart={isMore ? event => event.stopPropagation() : undefined}
+                onTouchEnd={isMore ? event => event.stopPropagation() : undefined}
+                onClick={event => {
+                  if (isMore) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                  }
+                  handleOption(key);
+                }}
+                className={`flex min-w-0 flex-col items-center gap-[10px] rounded-2xl px-1 text-[#8b8d98] ${isMore ? '' : 'transition active:scale-95'}`}
+              >
+                <span className={`flex h-[60px] w-[60px] items-center justify-center rounded-[22px] ${backgroundClassName}`}>
+                  <Icon size={24} strokeWidth={2.2} className={iconClassName} />
+                </span>
+                <span className="text-[13px] text-[#8b8d98]">{label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <input

@@ -32,6 +32,7 @@ interface CommentsListProps {
   highlightCommentId?: string | null;
   onOpenProfile?: (userId: string) => void;
   commentFollowInfo?: Record<string, CommentFollowInfo>;
+  canAdminDelete?: boolean;
 }
 
 const CommentsList: React.FC<CommentsListProps> = ({
@@ -60,6 +61,7 @@ const CommentsList: React.FC<CommentsListProps> = ({
   highlightCommentId,
   onOpenProfile,
   commentFollowInfo,
+  canAdminDelete = false,
 }) => (
   <div className="comments-list flex-1 overflow-y-auto overscroll-contain px-4 py-1">
     {error && (
@@ -108,6 +110,7 @@ const CommentsList: React.FC<CommentsListProps> = ({
           onToggleRestriction={onToggleRestriction}
           onOpenProfile={onOpenProfile}
           commentFollowInfo={commentFollowInfo}
+          canAdminDelete={canAdminDelete}
         />
       ))
     ) : null}

@@ -39,6 +39,8 @@ export type StoryViewerProps = {
   onMenuChange: (open: boolean) => void;
   onReportStory: () => void;
   onDeleteStory: () => void;
+  /** يملك المستخدم الحالي admin.content.moderate (مُتحقق منه خادمياً) وقصة غيره. */
+  canAdminDeleteStory?: boolean;
   onCloseViewer: () => void;
   onNextStory: () => void;
   onPreviousStory: () => void;

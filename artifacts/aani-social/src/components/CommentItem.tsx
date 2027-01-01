@@ -62,6 +62,8 @@ interface CommentItemProps {
   /** خريطة حالات المتابعة لكل أصحاب التعليقات والردود (حسب userId). كل تعليق
    *  ورد يقرأ حالة صاحبه من comment.user_id ولا يرث حالة التعليق الأب. */
   commentFollowInfo?: Record<string, CommentFollowInfo>;
+  /** هل يملك المستخدم الحالي admin.content.moderate (مُتحقق منه خادمياً)؟ */
+  canAdminDelete?: boolean;
 }
 
 type FlatReply = {
@@ -153,6 +155,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
   highlightCommentId,
   onOpenProfile,
   commentFollowInfo,
+  canAdminDelete = false,
 }) => {
   // حالة متابعة صاحب هذا التعليق وحده (رئيسياً كان أو رداً) من الخريطة.
   const followInfo = commentFollowInfo?.[comment.user_id] ?? null;
@@ -371,6 +374,16 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                             </button>
                           </>
                         )}
+                        {canAdminDelete && !isOwnComment && (
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => selectAction(() => onDelete(comment))}
+                            className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-right text-xs font-bold text-black hover:bg-zinc-200 disabled:opacity-50"
+                          >
+                            <Trash2 size={14} className="text-black" /> حذف*
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -530,6 +543,7 @@ export const CommentItem: React.FC<CommentItemProps> = ({
                   highlightCommentId={highlightCommentId}
                   onOpenProfile={onOpenProfile}
                   commentFollowInfo={commentFollowInfo}
+                  canAdminDelete={canAdminDelete}
                 />
               ))}
             </div>

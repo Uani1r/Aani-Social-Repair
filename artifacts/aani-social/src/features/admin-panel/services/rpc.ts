@@ -56,6 +56,8 @@ export const ADMIN_CINEMATIC_ENTRY_STATE_RPC = 'aani_admin_profile_cinematic_ent
 export const ADMIN_GRANT_CINEMATIC_ENTRY_RPC = 'aani_admin_grant_profile_cinematic_entry';
 export const ADMIN_REVOKE_CINEMATIC_ENTRY_RPC = 'aani_admin_revoke_profile_cinematic_entry';
 export const ADMIN_DELETE_POST_RPC = 'aani_admin_delete_post';
+export const ADMIN_DELETE_COMMENT_RPC = 'aani_admin_delete_comment';
+export const ADMIN_DELETE_STORY_RPC = 'aani_admin_delete_story';
 export const ADMIN_READ_AUDIT_RPC = 'aani_admin_read_audit';
 export const ADMIN_LIST_SUSPENSIONS_RPC = 'aani_admin_list_suspensions';
 export const ADMIN_LIST_APPEALS_RPC = 'aani_admin_list_appeals';
@@ -482,6 +484,34 @@ export function adminDeletePost(params: {
     ADMIN_DELETE_POST_RPC,
     { p_post_id: params.postId },
     (data) => parseActionResult<{ ok: boolean; post_id?: string; error?: string }>(data),
+  );
+}
+
+export function adminDeleteComment(params: {
+  commentId: string;
+}): Promise<AdminRpcResult<{
+  ok: boolean;
+  comment_id?: string;
+  error?: string;
+}>> {
+  return callRpc<{ ok: boolean; comment_id?: string; error?: string }>(
+    ADMIN_DELETE_COMMENT_RPC,
+    { p_comment_id: params.commentId },
+    (data) => parseActionResult<{ ok: boolean; comment_id?: string; error?: string }>(data),
+  );
+}
+
+export function adminDeleteStory(params: {
+  storyId: string;
+}): Promise<AdminRpcResult<{
+  ok: boolean;
+  story_id?: string;
+  error?: string;
+}>> {
+  return callRpc<{ ok: boolean; story_id?: string; error?: string }>(
+    ADMIN_DELETE_STORY_RPC,
+    { p_story_id: params.storyId },
+    (data) => parseActionResult<{ ok: boolean; story_id?: string; error?: string }>(data),
   );
 }
 

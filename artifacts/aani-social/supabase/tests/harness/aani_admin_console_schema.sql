@@ -91,6 +91,7 @@ create table if not exists public.stories (
   is_close_friends boolean not null default false,
   duration_seconds integer not null default 5,
   timed_texts jsonb not null default '[]'::jsonb,
+  expires_at timestamptz not null default (now() + interval '24 hours'),
   created_at timestamptz not null default now()
 );
 

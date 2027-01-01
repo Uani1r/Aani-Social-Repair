@@ -29,6 +29,7 @@ import {
   type CommentWithDetails,
 } from '../lib/interactions';
 import { supabase, supabaseConfigured, storageBucket } from '../lib/supabase';
+import { adminDeleteComment, hasPermissionServer } from '@/features/admin-panel/services/rpc';
 import { loadBlockedUserIds, notifyBlockChanged } from '../lib/blockState';
 import { cleanUsername, displayName } from '../lib/types';
 import { extractMentions, findActiveMention, type MentionQuery } from '../lib/mentions';
@@ -204,6 +205,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   const [peopleDirectory, setPeopleDirectory] = useState<MentionCandidate[]>([]);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [canAdminDeleteContent, setCanAdminDeleteContent] = useState(false);
   const {
     dragOffset,
     dragging,
@@ -214,6 +216,26 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
     onTouchEnd: onHandleTouchEnd,
     onTouchCancel: onHandleTouchCancel,
   } = useBottomSheetDismiss(isOpen, onClose);
+
+  // زر الحذف الإداري لا يظهر قبل اكتمال التحقق من الصلاحية خادمياً، وأي فشل = مخفي.
+  useEffect(() => {
+    if (!isOpen || !currentUserId) {
+      setCanAdminDeleteContent(false);
+      return undefined;
+    }
+    let active = true;
+    setCanAdminDeleteContent(false);
+    void hasPermissionServer('admin.content.moderate')
+      .then((allowed) => {
+        if (active) setCanAdminDeleteContent(allowed === true);
+      })
+      .catch(() => {
+        if (active) setCanAdminDeleteContent(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, currentUserId]);
 
   // أشخاص يمكن ذكرهم: من أتابعهم ومن يتابعونني (بدون مستخدمين عشوائيين)
   useEffect(() => {
@@ -1108,18 +1130,26 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
   };
 
   const handleDeleteComment = async (comment: CommentWithDetails) => {
-    const canDelete = comment.user_id === currentUserId || postOwnerId === currentUserId;
-    if (!canDelete || pendingDeleteIds[comment.id] || !window.confirm('هل تريد حذف هذا التعليق؟')) return;
+    const canDeleteOwnOrPost = comment.user_id === currentUserId || postOwnerId === currentUserId;
+    const canAdminDelete = !canDeleteOwnOrPost && canAdminDeleteContent;
+    if ((!canDeleteOwnOrPost && !canAdminDelete) || pendingDeleteIds[comment.id] || !window.confirm('هل تريد حذف هذا التعليق؟')) return;
 
     const previousComments = comments;
     setPendingDeleteIds((prev) => ({ ...prev, [comment.id]: true }));
     // Optimistic: يختفي التعليق (وما تحته) فوراً، ويُعاد كاملاً عند الفشل
     setComments((previous) => removeCommentFromTree(previous, comment.id));
     try {
-      const { error } = await supabase.rpc('aani_delete_comment', {
-        p_comment_id: comment.id,
-      });
-      if (error) throw error;
+      if (canAdminDelete) {
+        const result = await adminDeleteComment({ commentId: comment.id });
+        if (!result.ok || result.data?.ok !== true) {
+          throw new Error(result.ok ? (result.data?.error || 'delete_failed') : result.error);
+        }
+      } else {
+        const { error } = await supabase.rpc('aani_delete_comment', {
+          p_comment_id: comment.id,
+        });
+        if (error) throw error;
+      }
       toast.success('تم حذف التعليق');
       void loadComments(false);
     } catch (error: unknown) {
@@ -1482,6 +1512,7 @@ export const CommentsDrawer: React.FC<CommentsDrawerProps> = ({
             onToggleRestriction={handleToggleRestriction}
             onOpenProfile={openCommentProfile}
             commentFollowInfo={commentFollowInfo}
+            canAdminDelete={canAdminDeleteContent}
           />
         ) : (
           <div className="flex flex-1 items-center justify-center px-8 text-center text-xs leading-6 text-zinc-400">
