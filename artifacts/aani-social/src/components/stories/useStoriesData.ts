@@ -272,15 +272,20 @@ export function useStoriesData({
 
     const scheduleRebuildRetry = () => {
       if (disposed) return;
-      // مؤقت إعادة بناء واحد فقط: ألغِ المؤقت السابق قبل إنشاء جديد.
-      clearRebuildTimer();
+      // مؤقت إعادة بناء واحد فقط: ادمج الأحداث المتكررة ولا تُنشئ مؤقتاً جديداً
+      // ولا تُلغِ/تُعيد تشغيل المؤقت الموجود، ولا ترفع العداد لنفس العطل.
+      if (rebuildTimer !== null) return;
       failedAttempts += 1;
       const exponentialDelay = Math.min(
         REBUILD_BASE_DELAY_MS * 2 ** (failedAttempts - 1),
         REBUILD_MAX_DELAY_MS,
       );
       const jitter = 1 + (Math.random() * 2 - 1) * REBUILD_JITTER_RATIO;
-      const delay = Math.round(exponentialDelay * jitter);
+      // Jitter ±20% must not push the delay beyond REBUILD_MAX_DELAY_MS.
+      const delay = Math.min(
+        REBUILD_MAX_DELAY_MS,
+        Math.round(exponentialDelay * jitter),
+      );
       const generation = lifecycleGeneration;
       rebuildTimer = window.setTimeout(() => {
         rebuildTimer = null;
@@ -319,7 +324,8 @@ export function useStoriesData({
             return;
           }
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            void rebuildChannel();
+            // لا إعادة بناء فورية: جدول retry مؤجل مع Backoff + Jitter.
+            scheduleRebuildRetry();
           }
         });
     };
