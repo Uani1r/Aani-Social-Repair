@@ -230,31 +230,42 @@ export function buildChannel(
     }
   });
 
-  let disposed = false;
+  let processorDisposed = false;
   let disposePromise: Promise<boolean> | null = null;
+  const dispose = (): Promise<boolean> => {
+    // كل الاستدعاءات المتزامنة أثناء المحاولة نفسها
+    // تشترك في الوعد نفسه.
+    if (disposePromise) {
+      return disposePromise;
+    }
+    // تنظيف المعالج مرة واحدة فقط.
+    if (!processorDisposed) {
+      processorDisposed = true;
+      processor.dispose();
+    }
+    const attempt = (async (): Promise<boolean> => {
+      try {
+        const result = await removeChannel(channel);
+        return result === "ok";
+      } catch {
+        return false;
+      }
+    })();
+    let trackedAttempt: Promise<boolean>;
+    trackedAttempt = attempt.then(success => {
+      // بعد الفشل فقط نسمح بمحاولة جديدة لاحقاً.
+      // لا نمسح وعد محاولة أحدث.
+      if (!success && disposePromise === trackedAttempt) {
+        disposePromise = null;
+      }
+      return success;
+    });
+    disposePromise = trackedAttempt;
+    return trackedAttempt;
+  };
   return {
     channel,
-    dispose: () => {
-      // الاستدعاء المتكرر يعيد النتيجة نفسها ولا يرسل طلب إزالة مكرراً.
-      if (disposed) {
-        return disposePromise ?? Promise.resolve(false);
-      }
-      disposed = true;
-      processor.dispose();
-      // يجب انتظار انتهاء إزالة القناة قبل إنشاء بديل لها.
-      disposePromise = (async () => {
-        try {
-          const result = await removeChannel(channel);
-          // Supabase يعيد "ok" عند نجاح الإزالة، و"error" أو "timed out"
-          // عند الفشل. لا نعتبر النجاح إلا عند "ok".
-          return result === "ok";
-        } catch {
-          // رفض Promise أو الاستثناء يعني أن الإزالة لم تنجح.
-          return false;
-        }
-      })();
-      return disposePromise;
-    },
+    dispose,
   };
 }
 

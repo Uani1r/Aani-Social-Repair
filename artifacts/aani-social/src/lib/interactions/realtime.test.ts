@@ -1308,3 +1308,141 @@ test('channel cleanup batches hydration into one flush and dispose clears the ti
   harness.runTimers();
   assert.equal(harness.hydrateCalls.length, 1);
 });
+
+function createDisposeTarget(
+  removeChannel: (channel: RealtimeChannel) => Promise<unknown>,
+) {
+  const fake = createFakeChannel();
+  const timers: Array<{ id: number; cleared: boolean }> = [];
+  let timerId = 0;
+  let clearTimerCalls = 0;
+  const built = buildChannel('dispose-user', () => {}, {
+    channelFactory: () => fake.channel,
+    removeChannel,
+    hydratePostIds: async () => {},
+    hydrateSavesCount: async () => {},
+    patchCache: () => {},
+    dispatchEvent: () => {},
+    setTimer: () => {
+      const entry = { id: ++timerId, cleared: false };
+      timers.push(entry);
+      return entry.id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: handle => {
+      clearTimerCalls += 1;
+      const entry = timers.find(item => item.id === (handle as unknown as number));
+      if (entry) entry.cleared = true;
+    },
+  });
+  return { built, fake, timers, clearTimerCalls: () => clearTimerCalls };
+}
+
+test('buildChannel dispose keeps a successful removal and does not call removeChannel again', async () => {
+  const calls: RealtimeChannel[] = [];
+  const target = createDisposeTarget(async channel => {
+    calls.push(channel);
+    return 'ok';
+  });
+
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], target.built.channel);
+});
+
+test('buildChannel dispose retries removeChannel after an error result and succeeds on the next attempt', async () => {
+  const results = ['error', 'ok'];
+  let calls = 0;
+  const target = createDisposeTarget(async () => {
+    calls += 1;
+    return results.shift();
+  });
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(calls, 1);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+  // النجاح يبقى محفوظاً فلا إزالة ثالثة.
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose retries removeChannel after a timed out result', async () => {
+  const results = ['timed out', 'ok'];
+  let calls = 0;
+  const target = createDisposeTarget(async () => {
+    calls += 1;
+    return results.shift();
+  });
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose retries removeChannel after a rejected promise without unhandled rejection', async () => {
+  let calls = 0;
+  const target = createDisposeTarget(async () => {
+    calls += 1;
+    if (calls === 1) {
+      throw new Error('remove failed');
+    }
+    return 'ok';
+  });
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose shares one in-flight removal promise and retries only after it fails', async () => {
+  const resolvers: Array<(value: string) => void> = [];
+  let calls = 0;
+  const target = createDisposeTarget(channel => {
+    calls += 1;
+    assert.equal(channel, target.built.channel);
+    return new Promise<string>(resolve => {
+      resolvers.push(resolve);
+    });
+  });
+
+  const first = target.built.dispose();
+  const second = target.built.dispose();
+  assert.equal(first, second);
+  assert.equal(calls, 1);
+
+  resolvers[0]?.('error');
+  assert.equal(await first, false);
+  assert.equal(calls, 1);
+
+  const third = target.built.dispose();
+  assert.notEqual(third, first);
+  assert.equal(calls, 2);
+  resolvers[1]?.('ok');
+  assert.equal(await third, true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose cleans the processor once and keeps it disposed across removal retries', async () => {
+  const results = ['error', 'ok'];
+  const target = createDisposeTarget(async () => results.shift() ?? 'error');
+
+  const callback = target.fake.listeners.get('likes');
+  assert.ok(callback);
+  callback?.({ eventType: 'INSERT', new: { post_id: 'dispose-post-1' } });
+  assert.equal(target.timers.length, 1);
+  assert.equal(target.timers[0]?.cleared, false);
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(target.clearTimerCalls(), 1);
+  assert.equal(target.timers[0]?.cleared, true);
+
+  // المعالج disposed: أحداث جديدة بعد فشل الإزالة لا تجدول مؤقتات.
+  callback?.({ eventType: 'INSERT', new: { post_id: 'dispose-post-2' } });
+  assert.equal(target.timers.length, 1);
+
+  // إعادة المحاولة لا تعيد تشغيل المعالج ولا تجدول مؤقتات جديدة.
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(target.timers.length, 1);
+  assert.equal(target.clearTimerCalls(), 1);
+});
