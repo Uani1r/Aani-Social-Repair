@@ -137,6 +137,9 @@ function NearbyVisibilitySwitch({
 const REFRESH_INTERVAL_MS = 8000;
 const REALTIME_DEBOUNCE_MS = 600;
 const CHANNEL_REBUILD_COOLDOWN_MS = 5000;
+const REBUILD_BASE_DELAY_MS = 1000;
+const REBUILD_MAX_DELAY_MS = 30000;
+const REBUILD_JITTER_RATIO = 0.2;
 
 /**
  * شاشة «الأشخاص القريبون» — RTL، خلفية سوداء، صفوف بلا بطاقات.
@@ -168,9 +171,14 @@ export default function NearbyUsersSheet({
   const [, navigate] = useLocation();
 
   const requestSeqRef = useRef(0);
-  const debounceRef = useRef<number | null>(null);
+  const lifecycleSeqRef = useRef(0);
   const locateGuardRef = useRef(false);
   const resetGuardRef = useRef(false);
+  const locateOwnerRef = useRef(0);
+  const resetOwnerRef = useRef(0);
+  const toggleOwnerRef = useRef(0);
+  const togglePreviousVisibleRef = useRef<boolean | null>(null);
+  const seqRef = useRef(0);
   const autoLocateTriedRef = useRef(Boolean(restoredSession));
   const skipInitialOpenRef = useRef(Boolean(restoredSession));
   const regionRef = useRef<NearbyRegion>(restoredSession?.region ?? EMPTY_REGION);
@@ -274,6 +282,7 @@ export default function NearbyUsersSheet({
 
   // ---------- جلب القائمة ----------
   const refresh = useCallback(async () => {
+    if (seqRef.current !== lifecycleSeqRef.current) return;
     if (!supabaseConfigured) {
       setPeopleState({ status: 'error', people: [], errorText: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' });
       return;
@@ -312,14 +321,6 @@ export default function NearbyUsersSheet({
     else setPeopleState({ status: 'ready', people: data, errorText: '' });
   }, []);
 
-  const scheduleRefresh = useCallback(() => {
-    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
-    debounceRef.current = window.setTimeout(() => {
-      debounceRef.current = null;
-      void refresh();
-    }, REALTIME_DEBOUNCE_MS);
-  }, [refresh]);
-
   // ---------- تحديد الموقع (تلقائي مرة واحدة لكل فتح) ----------
   // على Android الأصلي فقط: يضمن تشغيل خدمة الموقع عبر نافذة النظام قبل طلب
   // الإحداثيات؛ على الويب/iOS يعيد enabled=true بلا أي نداء أصلي.
@@ -329,14 +330,26 @@ export default function NearbyUsersSheet({
   }, []);
 
   const locate = useCallback(async () => {
-    if (locateGuardRef.current || !supabaseConfigured) return;
+    if (!supabaseConfigured) return;
+    if (seqRef.current !== lifecycleSeqRef.current) return;
+    // قفل عالق من دورة سابقة: إلغاؤه للسماح بالعملية الجديدة.
+    if (locateOwnerRef.current !== 0 && locateOwnerRef.current !== seqRef.current) {
+      locateOwnerRef.current = 0;
+      locateGuardRef.current = false;
+    }
+    if (locateGuardRef.current) return;
     locateGuardRef.current = true;
+    locateOwnerRef.current = seqRef.current;
+    const locateSeq = seqRef.current;
     setPhaseError('');
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setPhase('unsupported');
       setPhaseError(UNSUPPORTED_MESSAGE);
-      locateGuardRef.current = false;
+      if (locateOwnerRef.current === locateSeq) {
+        locateOwnerRef.current = 0;
+        locateGuardRef.current = false;
+      }
       return;
     }
 
@@ -357,6 +370,7 @@ export default function NearbyUsersSheet({
           return { error: saved.error };
         },
       });
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
 
       if (outcome.status !== 'located') {
         setPhase(outcome.status);
@@ -369,14 +383,18 @@ export default function NearbyUsersSheet({
       // التقسيم: من الصف المحفوظ على الخادم، وإلا من دالة التحديد.
       let nextRegion = EMPTY_REGION;
       const savedState = await getMyLocationState();
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       if (savedState.regionIds.governorateId) {
         nextRegion = await divisionNamesFor(savedState.regionIds);
+        if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       }
       if (!nextRegion.governorate) {
         const { data: division } = await resolveAdminDivision(position.latitude, position.longitude);
+        if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
         nextRegion = division ?? EMPTY_REGION;
       }
 
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       // الموقع العام محافظة وحدها: «المثنى» تعني جميع مناطق المثنى.
       const general = governorateOnlyRegion(nextRegion);
       applyRegion(general);
@@ -394,11 +412,15 @@ export default function NearbyUsersSheet({
 
       void refresh();
     } catch (error) {
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       console.error('[nearby] تعذر تحديد الموقع:', error);
       setPhase('failed');
       setPhaseError(LOCATION_GENERIC_MESSAGE);
     } finally {
-      locateGuardRef.current = false;
+      if (locateOwnerRef.current === locateSeq) {
+        locateOwnerRef.current = 0;
+        locateGuardRef.current = false;
+      }
     }
   }, [applyRegion, currentUserId, ensureLocationService, refresh]);
 
@@ -408,11 +430,65 @@ export default function NearbyUsersSheet({
       autoLocateTriedRef.current = false;
       return undefined;
     }
+
+    // هوية دورة جديدة وصالحة قبل أي مسار خروج مبكر.
+    lifecycleSeqRef.current += 1;
+    const cycle = lifecycleSeqRef.current;
+    seqRef.current = cycle;
+
+    // إلغاء ملكية الأقفال/المفتاح العالقة من دورة سابقة.
+    if (locateOwnerRef.current !== cycle) {
+      locateOwnerRef.current = 0;
+      locateGuardRef.current = false;
+    }
+    if (resetOwnerRef.current !== cycle) {
+      resetOwnerRef.current = 0;
+      resetGuardRef.current = false;
+      setResettingLocation(false);
+    }
+    if (toggleOwnerRef.current !== cycle) {
+      if (togglePreviousVisibleRef.current !== null) {
+        setNearbyVisible(togglePreviousVisibleRef.current);
+        togglePreviousVisibleRef.current = null;
+      }
+      toggleOwnerRef.current = 0;
+      setTogglingVisible(false);
+    }
+
+    const invalidateCycle = () => {
+      requestSeqRef.current += 1;
+      if (locateOwnerRef.current === cycle) {
+        locateOwnerRef.current = 0;
+        locateGuardRef.current = false;
+      }
+      if (resetOwnerRef.current === cycle) {
+        resetOwnerRef.current = 0;
+        resetGuardRef.current = false;
+        setResettingLocation(false);
+      }
+      if (toggleOwnerRef.current === cycle) {
+        toggleOwnerRef.current = 0;
+        if (togglePreviousVisibleRef.current !== null) {
+          setNearbyVisible(togglePreviousVisibleRef.current);
+        }
+        togglePreviousVisibleRef.current = null;
+        setTogglingVisible(false);
+      }
+    };
+
     if (skipInitialOpenRef.current) {
       skipInitialOpenRef.current = false;
-      return undefined;
+      return () => {
+        invalidateCycle();
+        lifecycleSeqRef.current += 1;
+      };
     }
-    if (autoLocateTriedRef.current) return undefined;
+    if (autoLocateTriedRef.current) {
+      return () => {
+        invalidateCycle();
+        lifecycleSeqRef.current += 1;
+      };
+    }
     autoLocateTriedRef.current = true;
 
     let active = true;
@@ -443,6 +519,7 @@ export default function NearbyUsersSheet({
         },
       });
       if (!active) return;
+      if (seqRef.current !== lifecycleSeqRef.current) return;
 
       if (plan.action === 'service-disabled') {
         setPhase('service-disabled');
@@ -465,72 +542,222 @@ export default function NearbyUsersSheet({
 
     return () => {
       active = false;
+      invalidateCycle();
+      lifecycleSeqRef.current += 1;
     };
   }, [open, currentUserId, applyRegion, refresh, locate]);
 
   // Realtime + فحص دوري: تحديث القائمة فقط، بلا طلب موقع أو إذن.
   useEffect(() => {
     if (!open || !supabaseConfigured) return undefined;
-
     let disposed = false;
+    let lifecycleGeneration = 0;
+    let channelGeneration = 0;
     let channel: RealtimeChannel | null = null;
+    let rebuilding = false;
+    let removalRetryPending = false;
+    let failedAttempts = 0;
     let lastRebuildAt = 0;
-
+    let realtimeDebounceTimer: number | null = null;
+    let rebuildRetryTimer: number | null = null;
+    const pendingRemovals = new Map<RealtimeChannel, Promise<unknown>>();
+    const removeChannelOnce = (target: RealtimeChannel): Promise<unknown> => {
+      const existing = pendingRemovals.get(target);
+      if (existing) return existing;
+      const removal = Promise.resolve()
+        .then(() => supabase.removeChannel(target))
+        .finally(() => {
+          pendingRemovals.delete(target);
+        });
+      pendingRemovals.set(target, removal);
+      return removal;
+    };
+    const clearRealtimeDebounce = () => {
+      if (realtimeDebounceTimer !== null) {
+        window.clearTimeout(realtimeDebounceTimer);
+        realtimeDebounceTimer = null;
+      }
+    };
+    const clearRebuildRetry = () => {
+      if (rebuildRetryTimer !== null) {
+        window.clearTimeout(rebuildRetryTimer);
+        rebuildRetryTimer = null;
+      }
+    };
+    const scheduleChannelRefresh = (
+      expectedLifecycle: number,
+      expectedChannel: number,
+    ) => {
+      if (
+        disposed
+        || expectedLifecycle !== lifecycleGeneration
+        || expectedChannel !== channelGeneration
+      ) return;
+      clearRealtimeDebounce();
+      realtimeDebounceTimer = window.setTimeout(() => {
+        realtimeDebounceTimer = null;
+        if (
+          disposed
+          || expectedLifecycle !== lifecycleGeneration
+          || expectedChannel !== channelGeneration
+        ) return;
+        void refresh();
+      }, REALTIME_DEBOUNCE_MS);
+    };
+    let rebuildChannel: (force?: boolean) => Promise<void>;
+    const scheduleRebuildRetry = () => {
+      if (disposed) return;
+      // مؤقت واحد فقط: ادمج الأحداث المتكررة ولا تُلغِ أو تُعيد تشغيل المؤقت.
+      if (rebuildRetryTimer !== null) return;
+      failedAttempts += 1;
+      const exponentialDelay = Math.min(
+        REBUILD_BASE_DELAY_MS * 2 ** (failedAttempts - 1),
+        REBUILD_MAX_DELAY_MS,
+      );
+      const jitter = 1 + (Math.random() * 2 - 1) * REBUILD_JITTER_RATIO;
+      // لا تسمح لـ Jitter بتجاوز الحد الأقصى.
+      const delay = Math.min(
+        REBUILD_MAX_DELAY_MS,
+        Math.round(exponentialDelay * jitter),
+      );
+      const expectedLifecycle = lifecycleGeneration;
+      const expectedChannelGeneration = channelGeneration;
+      rebuildRetryTimer = window.setTimeout(() => {
+        rebuildRetryTimer = null;
+        if (
+          disposed
+          || expectedLifecycle !== lifecycleGeneration
+          || expectedChannelGeneration !== channelGeneration
+        ) return;
+        void rebuildChannel(true);
+      }, delay);
+    };
     const buildChannel = () => {
       if (disposed) return;
-      channel = supabase
-        .channel(`aani-nearby-${currentUserId}`)
+      const myChannelGeneration = ++channelGeneration;
+      const myLifecycleGeneration = lifecycleGeneration;
+      const nextChannel = supabase.channel(`aani-nearby-${currentUserId}`);
+      channel = nextChannel;
+      removalRetryPending = false;
+      const isCurrent = () =>
+        !disposed
+        && myLifecycleGeneration === lifecycleGeneration
+        && myChannelGeneration === channelGeneration
+        && channel === nextChannel;
+      nextChannel
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'user_nearby_locations' },
-          () => scheduleRefresh(),
+          () => {
+            if (!isCurrent()) return;
+            scheduleChannelRefresh(myLifecycleGeneration, myChannelGeneration);
+          },
         )
         .on(
           'postgres_changes',
           { event: 'UPDATE', schema: 'public', table: 'profiles' },
-          () => scheduleRefresh(),
+          () => {
+            if (!isCurrent()) return;
+            scheduleChannelRefresh(myLifecycleGeneration, myChannelGeneration);
+          },
         )
         .subscribe((status) => {
-          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') rebuildChannel();
+          if (!isCurrent()) return;
+          if (status === 'SUBSCRIBED') {
+            failedAttempts = 0;
+            clearRebuildRetry();
+            return;
+          }
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            // لا إعادة بناء فورية: جدول retry مؤجل مع Backoff + Jitter.
+            scheduleRebuildRetry();
+          }
         });
     };
-
-    const rebuildChannel = () => {
-      if (disposed) return;
-      const state: string = channel ? channel.state : '';
-      if (state === 'joined' || state === 'joining') return;
+    rebuildChannel = async (force = false): Promise<void> => {
+      if (disposed || rebuilding) return;
+      // إعادة المحاولة المجدولة (force) لا تُمنع بسبب حالة القناة القديمة.
+      if (channel && !removalRetryPending && !force) {
+        const state: string = channel.state;
+        if (state === 'joined' || state === 'joining') return;
+      }
       const now = Date.now();
-      if (now - lastRebuildAt < CHANNEL_REBUILD_COOLDOWN_MS) return;
+      if (
+        !force
+        && !removalRetryPending
+        && now - lastRebuildAt < CHANNEL_REBUILD_COOLDOWN_MS
+      ) return;
       lastRebuildAt = now;
-      if (channel) void supabase.removeChannel(channel);
-      channel = null;
-      buildChannel();
+      rebuilding = true;
+      // إبطال callbacks القناة القديمة قبل انتظار إزالتها.
+      channelGeneration += 1;
+      const expectedLifecycle = lifecycleGeneration;
+      try {
+        const previous = channel;
+        if (previous) {
+          let removalResult: unknown;
+          try {
+            removalResult = await removeChannelOnce(previous);
+          } catch {
+            removalResult = 'error';
+          }
+          if (
+            disposed
+            || expectedLifecycle !== lifecycleGeneration
+          ) return;
+          if (removalResult !== 'ok') {
+            // لا تنشئ قناة بديلة عند فشل الإزالة.
+            // احتفظ بمرجع القناة القديمة لإعادة محاولة إزالتها.
+            removalRetryPending = true;
+            scheduleRebuildRetry();
+            return;
+          }
+          if (channel === previous) {
+            channel = null;
+          }
+        }
+        if (
+          disposed
+          || expectedLifecycle !== lifecycleGeneration
+        ) return;
+        removalRetryPending = false;
+        // لا تصفّر failedAttempts هنا؛ الإعادة ضبط فقط عند SUBSCRIBED.
+        clearRebuildRetry();
+        // لا تُنشأ القناة البديلة إلا بعد نجاح إزالة السابقة.
+        buildChannel();
+      } finally {
+        rebuilding = false;
+      }
     };
-
     buildChannel();
-
     const offReconnect = registerRealtimeReconnect(() => {
-      rebuildChannel();
+      if (disposed) return;
+      void rebuildChannel();
       void refresh();
     });
-
-    const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
+    const visible = () =>
+      typeof document === 'undefined'
+      || document.visibilityState === 'visible';
     const interval = window.setInterval(() => {
-      if (!visible()) return;
+      if (disposed || !visible()) return;
       void refresh();
     }, REFRESH_INTERVAL_MS);
-
     return () => {
+      // إبطال جميع callbacks والمهام السابقة أولاً.
       disposed = true;
-      offReconnect();
+      lifecycleGeneration += 1;
+      channelGeneration += 1;
       window.clearInterval(interval);
-      if (debounceRef.current !== null) {
-        window.clearTimeout(debounceRef.current);
-        debounceRef.current = null;
+      clearRealtimeDebounce();
+      clearRebuildRetry();
+      offReconnect();
+      const previous = channel;
+      channel = null;
+      if (previous) {
+        void removeChannelOnce(previous).catch(() => undefined);
       }
-      if (channel) void supabase.removeChannel(channel);
     };
-  }, [open, currentUserId, refresh, scheduleRefresh]);
+  }, [open, currentUserId, refresh]);
 
   // ---------- واجهة اختيار الموقع: تحميل القائمة الحالية ----------
   useEffect(() => {
@@ -609,8 +836,17 @@ export default function NearbyUsersSheet({
    * لا تُغلق تلقائياً، والكاش والواجهة لا يتحدثان قبل نجاح الحفظ.
    */
   const resetLocation = useCallback(async () => {
+    if (!supabaseConfigured) return;
+    if (seqRef.current !== lifecycleSeqRef.current) return;
+    // قفل عالق من دورة سابقة: إلغاؤه للسماح بالعملية الجديدة.
+    if (resetOwnerRef.current !== 0 && resetOwnerRef.current !== seqRef.current) {
+      resetOwnerRef.current = 0;
+      resetGuardRef.current = false;
+    }
     if (resetGuardRef.current) return;
     resetGuardRef.current = true;
+    resetOwnerRef.current = seqRef.current;
+    const resetSeq = seqRef.current;
     setResettingLocation(true);
     setPickerError('');
 
@@ -627,6 +863,7 @@ export default function NearbyUsersSheet({
           return { error: saved.error };
         },
       });
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
 
       if (outcome.status !== 'located') {
         // فشل GPS أو الحفظ: لا تغيير في الاختيار ولا إغلاق للواجهة.
@@ -638,15 +875,19 @@ export default function NearbyUsersSheet({
 
       let savedRegion = EMPTY_REGION;
       const savedState = await getMyLocationState();
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       if (savedState.regionIds.governorateId) {
         savedRegion = await divisionNamesFor(savedState.regionIds);
+        if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       }
       let resolvedRegion = EMPTY_REGION;
       if (!savedRegion.governorate) {
         const { data: division } = await resolveAdminDivision(position.latitude, position.longitude);
+        if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
         resolvedRegion = division ?? EMPTY_REGION;
       }
 
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       // الموقع العام محافظة وحدها: القضاء أو الناحية لا يُعتمدان عاماً.
       const general = resetGeneralRegion(savedRegion, resolvedRegion);
       if (!general.governorate) {
@@ -654,6 +895,7 @@ export default function NearbyUsersSheet({
         return;
       }
 
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       applyRegion(general);
       setPhase('located');
       setPhaseError('');
@@ -668,11 +910,15 @@ export default function NearbyUsersSheet({
       setPickerOpen(false);
       void refresh();
     } catch (error) {
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       console.error('[nearby] تعذر إعادة تعيين الموقع:', error);
       setPickerError(LOCATION_GENERIC_MESSAGE);
     } finally {
-      setResettingLocation(false);
-      resetGuardRef.current = false;
+      if (resetOwnerRef.current === resetSeq) {
+        resetOwnerRef.current = 0;
+        resetGuardRef.current = false;
+        setResettingLocation(false);
+      }
     }
   }, [applyRegion, currentUserId, ensureLocationService, refresh]);
 
@@ -683,7 +929,15 @@ export default function NearbyUsersSheet({
 
   // ---------- مفتاح الظهور ----------
   const handleToggleNearbyVisible = async (next: boolean) => {
+    const currentCycle = lifecycleSeqRef.current;
+    // ملكية toggle عالقة من دورة سابقة: إلغاؤها وإعادة الواجهة.
+    if (toggleOwnerRef.current !== 0 && toggleOwnerRef.current !== currentCycle) {
+      toggleOwnerRef.current = 0;
+      setTogglingVisible(false);
+    }
+    if (toggleOwnerRef.current === currentCycle) return;
     if (togglingVisible) return;
+
     // بلا ملف محمّل لا يتوقف المعالج بصمت: رسالة فشل واضحة، ولا حفظ ولا تراجع.
     if (!currentProfile) {
       toast.error('تعذر تغيير الظهور قبل تحميل ملفك. حاول مرة أخرى.');
@@ -696,19 +950,27 @@ export default function NearbyUsersSheet({
     const previous = nearbyVisible;
     setNearbyVisible(next);
     setTogglingVisible(true);
+    toggleOwnerRef.current = currentCycle;
+    togglePreviousVisibleRef.current = previous;
+    const toggleSeq = currentCycle;
 
     const outcome = await saveNearbyVisibility(currentUserId, next);
+    // عملية قديمة: لا آثار جانبية على الدورة الجديدة.
+    if (toggleOwnerRef.current !== toggleSeq) return;
+    toggleOwnerRef.current = 0;
     setTogglingVisible(false);
 
     // لا نجاح إلا بتأكيد الخادم: الخطأ أو الصف الغائب يُعيد المفتاح لحاله.
     if (!outcome.ok) {
       setNearbyVisible(previous);
+      togglePreviousVisibleRef.current = null;
       toast.error(next ? 'تعذر تشغيل الظهور. حاول مرة أخرى.' : 'تعذر إيقاف الظهور. حاول مرة أخرى.');
       return;
     }
 
     onProfileUpdate({ ...currentProfile, is_nearby_visible: next });
     toast.success(next ? 'أصبح ملفك ظاهراً لمن حولك.' : 'تم إخفاء ملفك من قائمة الأشخاص القريبين.');
+    togglePreviousVisibleRef.current = null;
     void refresh();
   };
 

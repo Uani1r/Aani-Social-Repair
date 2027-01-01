@@ -1308,3 +1308,643 @@ test('channel cleanup batches hydration into one flush and dispose clears the ti
   harness.runTimers();
   assert.equal(harness.hydrateCalls.length, 1);
 });
+
+function createDisposeTarget(
+  removeChannel: (channel: RealtimeChannel) => Promise<unknown>,
+) {
+  const fake = createFakeChannel();
+  const timers: Array<{ id: number; cleared: boolean }> = [];
+  let timerId = 0;
+  let clearTimerCalls = 0;
+  const built = buildChannel('dispose-user', () => {}, {
+    channelFactory: () => fake.channel,
+    removeChannel,
+    hydratePostIds: async () => {},
+    hydrateSavesCount: async () => {},
+    patchCache: () => {},
+    dispatchEvent: () => {},
+    setTimer: () => {
+      const entry = { id: ++timerId, cleared: false };
+      timers.push(entry);
+      return entry.id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: handle => {
+      clearTimerCalls += 1;
+      const entry = timers.find(item => item.id === (handle as unknown as number));
+      if (entry) entry.cleared = true;
+    },
+  });
+  return { built, fake, timers, clearTimerCalls: () => clearTimerCalls };
+}
+
+test('buildChannel dispose keeps a successful removal and does not call removeChannel again', async () => {
+  const calls: RealtimeChannel[] = [];
+  const target = createDisposeTarget(async channel => {
+    calls.push(channel);
+    return 'ok';
+  });
+
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], target.built.channel);
+});
+
+test('buildChannel dispose retries removeChannel after an error result and succeeds on the next attempt', async () => {
+  const results = ['error', 'ok'];
+  let calls = 0;
+  const target = createDisposeTarget(async () => {
+    calls += 1;
+    return results.shift();
+  });
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(calls, 1);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+  // النجاح يبقى محفوظاً فلا إزالة ثالثة.
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose retries removeChannel after a timed out result', async () => {
+  const results = ['timed out', 'ok'];
+  let calls = 0;
+  const target = createDisposeTarget(async () => {
+    calls += 1;
+    return results.shift();
+  });
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose retries removeChannel after a rejected promise without unhandled rejection', async () => {
+  let calls = 0;
+  const target = createDisposeTarget(async () => {
+    calls += 1;
+    if (calls === 1) {
+      throw new Error('remove failed');
+    }
+    return 'ok';
+  });
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose shares one in-flight removal promise and retries only after it fails', async () => {
+  const resolvers: Array<(value: string) => void> = [];
+  let calls = 0;
+  const target = createDisposeTarget(channel => {
+    calls += 1;
+    assert.equal(channel, target.built.channel);
+    return new Promise<string>(resolve => {
+      resolvers.push(resolve);
+    });
+  });
+
+  const first = target.built.dispose();
+  const second = target.built.dispose();
+  assert.equal(first, second);
+  assert.equal(calls, 1);
+
+  resolvers[0]?.('error');
+  assert.equal(await first, false);
+  assert.equal(calls, 1);
+
+  const third = target.built.dispose();
+  assert.notEqual(third, first);
+  assert.equal(calls, 2);
+  resolvers[1]?.('ok');
+  assert.equal(await third, true);
+  assert.equal(calls, 2);
+});
+
+test('buildChannel dispose cleans the processor once and keeps it disposed across removal retries', async () => {
+  const results = ['error', 'ok'];
+  const target = createDisposeTarget(async () => results.shift() ?? 'error');
+
+  const callback = target.fake.listeners.get('likes');
+  assert.ok(callback);
+  callback?.({ eventType: 'INSERT', new: { post_id: 'dispose-post-1' } });
+  assert.equal(target.timers.length, 1);
+  assert.equal(target.timers[0]?.cleared, false);
+
+  assert.equal(await target.built.dispose(), false);
+  assert.equal(target.clearTimerCalls(), 1);
+  assert.equal(target.timers[0]?.cleared, true);
+
+  // المعالج disposed: أحداث جديدة بعد فشل الإزالة لا تجدول مؤقتات.
+  callback?.({ eventType: 'INSERT', new: { post_id: 'dispose-post-2' } });
+  assert.equal(target.timers.length, 1);
+
+  // إعادة المحاولة لا تعيد تشغيل المعالج ولا تجدول مؤقتات جديدة.
+  assert.equal(await target.built.dispose(), true);
+  assert.equal(target.timers.length, 1);
+  assert.equal(target.clearTimerCalls(), 1);
+});
+
+import { JSDOM } from 'jsdom';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react';
+import { useInteractionRealtime } from './realtime';
+
+function createRealtimeTestEnvironment() {
+  const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', {
+    url: 'http://localhost/',
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+    dateNow: Date.now,
+    mathRandom: Math.random,
+    isReactActEnvironment: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT,
+  };
+
+  globalThis.window = dom.window as unknown as Window & typeof globalThis;
+  globalThis.document = dom.window.document as unknown as Document;
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+  const channels: ReturnType<typeof createFakeChannel>[] = [];
+  const removed: RealtimeChannel[] = [];
+  const removeResults: Array<unknown> = [];
+  let removeCallCount = 0;
+  const timers: Array<{ id: number; fn: () => void; ms: number; cleared: boolean }> = [];
+  let timerId = 0;
+
+  const originalChannel = supabase.channel;
+  const originalRemoveChannel = supabase.removeChannel;
+  const originalIsConnected = supabase.realtime.isConnected;
+  const originalConnect = supabase.realtime.connect;
+
+  supabase.channel = ((name: string) => {
+    const fakeChannel = createFakeChannel();
+    channels.push(fakeChannel);
+    return fakeChannel.channel;
+  }) as typeof supabase.channel;
+
+  supabase.removeChannel = (async (channel: RealtimeChannel) => {
+    removed.push(channel);
+    removeCallCount += 1;
+    const next = removeResults.length > 0 ? removeResults.shift() : 'ok';
+    if (next instanceof Error) throw next;
+    if (typeof next === 'function') return await (next as () => unknown)();
+    return next;
+  }) as typeof supabase.removeChannel;
+
+  supabase.realtime.isConnected = () => true;
+  supabase.realtime.connect = () => {};
+
+  const environment = {
+    dom,
+    channels,
+    removed,
+    removeResults,
+    timers,
+    getRemoveCallCount: () => removeCallCount,
+    setNow: (value: number) => {
+      Date.now = () => value;
+    },
+    setRandom: (value: number) => {
+      Math.random = () => value;
+    },
+    installFakeTimers: () => {
+      timerId = 0;
+      timers.length = 0;
+      const fakeSetTimeout = (fn: () => void, ms?: number) => {
+        const entry = { id: ++timerId, fn, ms: ms ?? 0, cleared: false };
+        timers.push(entry);
+        return entry.id as unknown as ReturnType<typeof setTimeout>;
+      };
+      const fakeClearTimeout = (handle: unknown) => {
+        const entry = timers.find(item => item.id === (handle as number));
+        if (entry) entry.cleared = true;
+      };
+      globalThis.setTimeout = fakeSetTimeout as unknown as typeof setTimeout;
+      globalThis.clearTimeout = fakeClearTimeout as unknown as typeof clearTimeout;
+      (globalThis.window as { setTimeout?: unknown }).setTimeout = fakeSetTimeout;
+      (globalThis.window as { clearTimeout?: unknown }).clearTimeout = fakeClearTimeout;
+    },
+    restoreRealTimers: () => {
+      globalThis.setTimeout = previous.setTimeout;
+      globalThis.clearTimeout = previous.clearTimeout;
+      (globalThis.window as { setTimeout?: unknown }).setTimeout = previous.setTimeout;
+      (globalThis.window as { clearTimeout?: unknown }).clearTimeout = previous.clearTimeout;
+    },
+    runTimers: () => {
+      const pending = timers.splice(0);
+      for (const entry of pending) {
+        if (!entry.cleared) entry.fn();
+      }
+    },
+    flush: async () => {
+      for (let index = 0; index < 5; index += 1) {
+        await Promise.resolve();
+      }
+      await new Promise(resolve => setImmediate(resolve));
+    },
+    mount: async (userId: string) => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      function Component() {
+        useInteractionRealtime(userId);
+        return null;
+      }
+      await act(async () => {
+        root.render(React.createElement(Component));
+      });
+      return {
+        root,
+        container,
+        unmount: async () => {
+          await act(async () => {
+            root.unmount();
+          });
+        },
+      };
+    },
+    restore: () => {
+      supabase.channel = originalChannel;
+      supabase.removeChannel = originalRemoveChannel;
+      supabase.realtime.isConnected = originalIsConnected;
+      supabase.realtime.connect = originalConnect;
+      globalThis.window = previous.window;
+      globalThis.document = previous.document;
+      globalThis.setTimeout = previous.setTimeout;
+      globalThis.clearTimeout = previous.clearTimeout;
+      Date.now = previous.dateNow;
+      Math.random = previous.mathRandom;
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = previous.isReactActEnvironment;
+      dom.window.close?.();
+    },
+  };
+
+  return environment;
+}
+
+test('interaction realtime: backoff and jitter delays are scheduled with cooldown', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0);
+    let now = 100000;
+    env.setNow(now);
+    mounted = await env.mount('backoff-negative-user');
+    env.installFakeTimers();
+    (env.channels[0].channel as { state: string }).state = 'closed';
+    env.removeResults.push('error', 'error', 'error', 'error', 'error', 'error');
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    const expectedNegative = [5000, 5000, 5000, 6400, 12800, 25600];
+    assert.equal(env.channels.length, 1);
+    assert.equal(env.removed.length, 1);
+    assert.equal(env.timers.length, 1);
+    assert.equal(env.timers[0]?.ms, expectedNegative[0]);
+
+    for (let index = 0; index < 5; index += 1) {
+      const delay = env.timers[0]?.ms ?? 0;
+      now += delay + 1;
+      env.setNow(now);
+      env.runTimers();
+      await env.flush();
+      assert.equal(env.channels.length, 1);
+      assert.equal(env.removed.length, index + 2);
+      assert.equal(env.timers.length, 1);
+      assert.equal(env.timers[0]?.ms, expectedNegative[index + 1]);
+    }
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: positive jitter delays are scheduled with cooldown', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(1);
+    let now = 200000;
+    env.setNow(now);
+    mounted = await env.mount('backoff-positive-user');
+    env.installFakeTimers();
+    (env.channels[0].channel as { state: string }).state = 'closed';
+    env.removeResults.push('error', 'error', 'error', 'error', 'error', 'error');
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    const expectedPositive = [5000, 5000, 5000, 9600, 19200, 30000];
+    assert.equal(env.timers[0]?.ms, expectedPositive[0]);
+
+    for (let index = 0; index < 5; index += 1) {
+      const delay = env.timers[0]?.ms ?? 0;
+      now += delay + 1;
+      env.setNow(now);
+      env.runTimers();
+      await env.flush();
+      assert.equal(env.timers[0]?.ms, expectedPositive[index + 1]);
+      assert.ok(
+        (env.timers[0]?.ms ?? 0) <= 30000,
+        'final retry delay must never exceed REBUILD_MAX_DELAY_MS',
+      );
+    }
+
+    assert.equal(env.timers[0]?.ms, 30000);
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: disposeFailed retries removal even when the old channel is joined', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    let now = 300000;
+    env.setNow(now);
+    mounted = await env.mount('dispose-failed-user');
+    env.installFakeTimers();
+    (env.channels[0].channel as { state: string }).state = 'closed';
+    env.removeResults.push('error', 'ok');
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    assert.equal(env.channels.length, 1);
+    assert.equal(env.removed.length, 1);
+    assert.equal(env.timers.length, 1);
+
+    (env.channels[0].channel as { state: string }).state = 'joined';
+    const delay = env.timers[0]?.ms ?? 0;
+    now += delay + 1;
+    env.setNow(now);
+    env.runTimers();
+    await env.flush();
+
+    assert.equal(env.channels.length, 2);
+    assert.equal(env.removed.length, 2);
+    assert.equal(env.removed[0], env.channels[0].channel);
+    assert.equal(env.removed[1], env.channels[0].channel);
+    assert.equal(env.timers.length, 0);
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: repeated removal failures never create a replacement channel', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    let now = 400000;
+    env.setNow(now);
+    mounted = await env.mount('repeated-failure-user');
+    env.installFakeTimers();
+    (env.channels[0].channel as { state: string }).state = 'closed';
+    env.removeResults.push('error', 'error', 'error');
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    for (let index = 0; index < 2; index += 1) {
+      const delay = env.timers[0]?.ms ?? 0;
+      now += delay + 1;
+      env.setNow(now);
+      env.runTimers();
+      await env.flush();
+      assert.equal(env.channels.length, 1);
+    }
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: cooldown schedules a retry instead of removing immediately', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    let now = 5000000;
+    env.setNow(now);
+    mounted = await env.mount('cooldown-user');
+    env.installFakeTimers();
+    (env.channels[0].channel as { state: string }).state = 'closed';
+    env.removeResults.push('ok', 'ok');
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    assert.equal(env.channels.length, 2);
+    assert.equal(env.removed.length, 1);
+
+    (env.channels[1].channel as { state: string }).state = 'closed';
+    env.setNow(now);
+    env.channels[1].subscribeCallback?.('CHANNEL_ERROR');
+
+    assert.equal(env.channels.length, 2);
+    assert.equal(env.removed.length, 1);
+    assert.equal(env.timers.length, 1);
+    assert.equal(env.timers[0]?.ms, 5000);
+
+    now += 5001;
+    env.setNow(now);
+    env.runTimers();
+    await env.flush();
+
+    assert.equal(env.channels.length, 3);
+    assert.equal(env.removed.length, 2);
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: CHANNEL_ERROR removes the old channel before building a replacement', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    const now = 600000;
+    env.setNow(now);
+    mounted = await env.mount('channel-error-user');
+    (env.channels[0].channel as { state: string }).state = 'closed';
+
+    let resolveRemoval: (value: unknown) => void = () => {};
+    env.removeResults.push(
+      () =>
+        new Promise(resolve => {
+          resolveRemoval = resolve;
+        }),
+    );
+
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+    assert.equal(env.channels.length, 1);
+    assert.equal(env.removed.length, 1);
+
+    resolveRemoval('ok');
+    await env.flush();
+
+    assert.equal(env.channels.length, 2);
+    assert.equal(env.removed.length, 1);
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: TIMED_OUT removes the old channel before building a replacement', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    const now = 700000;
+    env.setNow(now);
+    mounted = await env.mount('timed-out-user');
+    (env.channels[0].channel as { state: string }).state = 'closed';
+
+    let resolveRemoval: (value: unknown) => void = () => {};
+    env.removeResults.push(
+      () =>
+        new Promise(resolve => {
+          resolveRemoval = resolve;
+        }),
+    );
+
+    env.channels[0].subscribeCallback?.('TIMED_OUT');
+    await env.flush();
+    assert.equal(env.channels.length, 1);
+
+    resolveRemoval('ok');
+    await env.flush();
+
+    assert.equal(env.channels.length, 2);
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: SUBSCRIBED clears a pending retry timer for the current channel', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    let now = 6000000;
+    env.setNow(now);
+    mounted = await env.mount('subscribed-user');
+    env.installFakeTimers();
+    (env.channels[0].channel as { state: string }).state = 'closed';
+    env.removeResults.push('error', 'ok');
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    const delay = env.timers[0]?.ms ?? 0;
+    now += delay + 1;
+    env.setNow(now);
+    env.runTimers();
+    await env.flush();
+
+    assert.equal(env.channels.length, 2);
+    assert.equal(env.timers.length, 0);
+
+    (env.channels[1].channel as { state: string }).state = 'closed';
+    env.setNow(now);
+    env.dom.window.dispatchEvent(new env.dom.window.Event('online'));
+    await env.flush();
+
+    assert.equal(env.timers.length, 1);
+
+    env.channels[1].subscribeCallback?.('SUBSCRIBED');
+    await env.flush();
+    assert.equal(env.timers.filter(entry => !entry.cleared).length, 0);
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: old channel callbacks do not rebuild or clear the new channel', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    let now = 7000000;
+    env.setNow(now);
+    mounted = await env.mount('old-callback-user');
+    const oldChannel = env.channels[0];
+    (oldChannel.channel as { state: string }).state = 'closed';
+    env.removeResults.push('ok');
+    oldChannel.subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    assert.equal(env.channels.length, 2);
+    const newChannel = env.channels[1];
+    const removalCountBefore = env.removed.length;
+    const channelCountBefore = env.channels.length;
+
+    (oldChannel.channel as { state: string }).state = 'closed';
+    oldChannel.subscribeCallback?.('CHANNEL_ERROR');
+    oldChannel.subscribeCallback?.('TIMED_OUT');
+    await env.flush();
+
+    assert.equal(env.channels.length, channelCountBefore);
+    assert.equal(env.removed.length, removalCountBefore);
+    assert.equal(env.timers.length, 0);
+
+    now += 5001;
+    env.setNow(now);
+    (newChannel.channel as { state: string }).state = 'closed';
+    env.removeResults.push('ok');
+    newChannel.subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+    assert.equal(env.channels.length, 3);
+  } finally {
+    if (mounted) await mounted.unmount();
+    env.restore();
+  }
+});
+
+test('interaction realtime: unmount cancels timers, removes the current channel, and ignores old callbacks', async () => {
+  const env = createRealtimeTestEnvironment();
+  let mounted: Awaited<ReturnType<typeof env.mount>> | undefined;
+  try {
+    env.setRandom(0.5);
+    let now = 1000000;
+    env.setNow(now);
+    mounted = await env.mount('unmount-user');
+    env.installFakeTimers();
+    (env.channels[0].channel as { state: string }).state = 'closed';
+    env.removeResults.push('error');
+    env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+
+    assert.equal(env.timers.length, 1);
+    const pendingTimer = env.timers[0];
+
+    await mounted.unmount();
+    await env.flush();
+
+    assert.equal(pendingTimer?.cleared, true);
+    assert.ok(env.removed.includes(env.channels[0].channel));
+    const channelCount = env.channels.length;
+    env.runTimers();
+    await env.flush();
+    assert.equal(env.channels.length, channelCount);
+
+    const oldChannel = env.channels[0];
+    (oldChannel.channel as { state: string }).state = 'closed';
+    oldChannel.subscribeCallback?.('CHANNEL_ERROR');
+    await env.flush();
+    assert.equal(env.channels.length, channelCount);
+  } finally {
+    env.restore();
+  }
+});
