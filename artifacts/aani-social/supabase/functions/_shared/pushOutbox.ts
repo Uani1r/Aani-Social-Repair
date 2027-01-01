@@ -145,6 +145,7 @@ export interface PushOutboxDeps {
   send: (device: DeviceTokenRow, message: Record<string, unknown>) => Promise<SendOutcome>;
   completeDelivery: (completion: DeliveryCompletion) => Promise<void>;
   completeOutbox: (completion: OutboxCompletion) => Promise<void>;
+  // Test-only observability hook. Production adapter intentionally uses a no-op.
   log: (entry: LogEntry) => void;
 
   /**
@@ -910,6 +911,7 @@ export function createPushOutboxHandler(
     try {
       runWorker = createWorkerRunId(options.worker);
     } catch {
+      console.error('[push-outbox] critical worker identity failure');
       return jsonResponse({ ok: false, error: 'worker_identity_failed' }, 503);
     }
 
@@ -917,6 +919,7 @@ export function createPushOutboxHandler(
       const summary = await runPushOutboxBatch(deps, runWorker, options.limit ?? 10);
       return jsonResponse({ ok: true, ...summary });
     } catch {
+      console.error('[push-outbox] critical batch execution failure');
       return jsonResponse({ ok: false, error: 'worker_failed' }, 500);
     }
   };

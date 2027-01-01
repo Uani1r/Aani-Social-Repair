@@ -229,12 +229,11 @@ async function fetchFallbackSummaries(
 
   if (!supabaseConfigured || postIds.length === 0) return summaries;
 
-  const [likes, comments, reposts, savedPosts, bookmarks, shares, rows, feedback] =
+  const [likes, comments, reposts, bookmarks, shares, rows, feedback] =
     await Promise.all([
       soft(supabase.from("likes").select("post_id,user_id").in("post_id", postIds).limit(20000)),
       soft(supabase.from("comments").select("post_id").in("post_id", postIds).limit(20000)),
       soft(supabase.from("reposts").select("post_id,user_id").in("post_id", postIds).limit(20000)),
-      soft(supabase.from("saved_posts").select("post_id,user_id").in("post_id", postIds).limit(20000)),
       soft(supabase.from("bookmarks").select("post_id,user_id").in("post_id", postIds).limit(20000)),
       soft(supabase.from("post_shares").select("post_id,user_id").in("post_id", postIds).limit(20000)),
       soft(supabase.from("posts").select("id,user_id,hide_likes,hide_comments,likes_count,comments_count,reposts_count,shares_count").in("id", postIds)),
@@ -254,10 +253,9 @@ async function fetchFallbackSummaries(
   }
 
   const likeRows = querySucceeded(likes) ? (likes.data as RawRow[]) : [];
-  const savedRows = [
-    ...(querySucceeded(savedPosts) ? (savedPosts.data as RawRow[]) : []),
-    ...(querySucceeded(bookmarks) ? (bookmarks.data as RawRow[]) : []),
-  ];
+  const savedRows = querySucceeded(bookmarks)
+    ? (bookmarks.data as RawRow[])
+    : [];
   const repostRows = querySucceeded(reposts) ? (reposts.data as RawRow[]) : [];
   const shareRows = querySucceeded(shares) ? (shares.data as RawRow[]) : [];
   const feedbackByPost = new Map<string, string>();
@@ -267,7 +265,7 @@ async function fetchFallbackSummaries(
     });
   }
 
-  // Count each user's save once if rows exist in both compatibility tables.
+  // Count each user's save once from the canonical bookmarks table.
   const savesCounts = new Map<string, number>();
   const seenSaves = new Set<string>();
   savedRows.forEach((row) => {
@@ -296,7 +294,7 @@ async function fetchFallbackSummaries(
     summary.shares = optionalNumber(row?.shares_count) ??
       (querySucceeded(shares) ? shareCounts.get(postId) ?? 0 : undefined);
 
-    if (querySucceeded(savedPosts) || querySucceeded(bookmarks)) {
+    if (querySucceeded(bookmarks)) {
       summary.saves = savesCounts.get(postId) ?? 0;
       summary.bookmarked = savedRows.some(
         (saved) => saved.post_id === postId && saved.user_id === userId,
@@ -622,42 +620,39 @@ export async function hydrateSavesCount(
   userId: string,
 ): Promise<void> {
   if (!supabaseConfigured || postIds.length === 0) return;
-
   const ids = Array.from(new Set(postIds)).filter(Boolean);
   if (ids.length === 0) return;
-
   const revisions = captureLocalInteractionRevisions(ids, userId);
-
   try {
-    const [savedResult, bookmarkResult] = await Promise.all([
-      soft(supabase.from("saved_posts").select("post_id,user_id").in("post_id", ids).limit(20000)),
-      soft(supabase.from("bookmarks").select("post_id,user_id").in("post_id", ids).limit(20000)),
-    ]);
-
-    if (savedResult.error && bookmarkResult.error) return;
-
-    const savedRows = [
-      ...(querySucceeded(savedResult) ? (savedResult.data as RawRow[]) : []),
-      ...(querySucceeded(bookmarkResult) ? (bookmarkResult.data as RawRow[]) : []),
-    ];
+    const bookmarkResult = await soft(
+      supabase
+        .from("bookmarks")
+        .select("post_id,user_id")
+        .in("post_id", ids)
+        .limit(20000),
+    );
+    if (!querySucceeded(bookmarkResult)) return;
+    const bookmarkRows = bookmarkResult.data as RawRow[];
     const savesCounts = new Map<string, number>();
     const seen = new Set<string>();
-
-    savedRows.forEach((row) => {
+    bookmarkRows.forEach((row) => {
       const id = String(row.post_id ?? "");
       const key = `${id}:${String(row.user_id ?? "")}`;
       if (!id || seen.has(key)) return;
       seen.add(key);
       savesCounts.set(id, (savesCounts.get(id) ?? 0) + 1);
     });
-
     ids.forEach((id) => {
       if (isPending(id, userId)) return;
       const currentRevisions = readLocalInteractionRevisions(id, userId);
       const snapshot = revisions.get(id);
-      const protectedSave = snapshot !== undefined && currentRevisions.save !== snapshot.save;
+      const protectedSave =
+        snapshot !== undefined &&
+        currentRevisions.save !== snapshot.save;
       patchCache(id, userId, {
-        saves: protectedSave ? readCache(id, userId)?.saves ?? 0 : savesCounts.get(id) ?? 0,
+        saves: protectedSave
+          ? readCache(id, userId)?.saves ?? 0
+          : savesCounts.get(id) ?? 0,
         hydrated: true,
       });
     });

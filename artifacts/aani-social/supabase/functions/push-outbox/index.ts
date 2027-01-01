@@ -365,9 +365,9 @@ function createSupabaseDeps(config: SupabaseConfig, send: PushOutboxDeps['send']
         },
       });
     },
-    log(entry) {
-      // معرّفات وأرقام فقط — لا رموز ولا أسرار ولا محتوى.
-      console.log(JSON.stringify({ level: 'info', ...entry }));
+    log(_entry) {
+      // Production: disable routine outbox logs.
+      // Keep the injected hook available for deterministic unit tests.
     },
   };
 }

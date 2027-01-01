@@ -65,14 +65,15 @@ export async function toggleBookmark(
   const post: Post = typeof postOrId === "string"
     ? ({ id: postOrId } as Post)
     : postOrId;
-
   const before = readInteractionState(post, userId);
-  const bookmarked = overrideState !== undefined ? !overrideState : !before.bookmarked;
-  const saves = Math.max(0, before.saves + (bookmarked ? 1 : -1));
-
+  const bookmarked =
+    overrideState !== undefined ? !overrideState : !before.bookmarked;
+  const saves = Math.max(
+    0,
+    before.saves + (bookmarked ? 1 : -1),
+  );
   markPending(post.id, userId, 1);
   patchCache(post.id, userId, { bookmarked, saves });
-
   try {
     if (!supabaseConfigured) {
       writeLocalFlag(userId, post.id, { bookmarked });
@@ -80,45 +81,39 @@ export async function toggleBookmark(
       toast.warning("تم الحفظ على هذا الجهاز فقط (قاعدة البيانات غير مهيأة)");
       return;
     }
-
-    let errorToReport: { code: string; message: string } | null = null;
-
-    if (bookmarked) {
-      const { error: bookmarkError } = await supabase.from("bookmarks").insert({ post_id: post.id, user_id: userId });
-      if (bookmarkError && isMissingRelation(bookmarkError)) {
-        const { error: savedError } = await supabase.from("saved_posts").insert({ post_id: post.id, user_id: userId });
-        errorToReport = savedError;
-      } else {
-        errorToReport = bookmarkError;
-      }
-    } else {
-      const { error: bookmarkError } = await supabase.from("bookmarks").delete().eq("post_id", post.id).eq("user_id", userId);
-      const { error: savedError } = await supabase.from("saved_posts").delete().eq("post_id", post.id).eq("user_id", userId);
-      errorToReport = [bookmarkError, savedError].find(
-        (error) => error && !isMissingRelation(error) && error.code !== "23505",
-      ) ?? null;
-    }
-
-    if (errorToReport && errorToReport.code !== "23505") {
-      if (isMissingRelation(errorToReport)) {
+    const { error } = bookmarked
+      ? await supabase
+          .from("bookmarks")
+          .insert({ post_id: post.id, user_id: userId })
+      : await supabase
+          .from("bookmarks")
+          .delete()
+          .eq("post_id", post.id)
+          .eq("user_id", userId);
+    if (error && error.code !== "23505") {
+      if (isMissingRelation(error)) {
         writeLocalFlag(userId, post.id, { bookmarked });
         markLocalInteractionCommitted(post.id, userId, ["save"]);
         toast.warning("تم حفظ المنشور على هذا الجهاز.");
         return;
       }
-
-      patchCache(post.id, userId, { bookmarked: before.bookmarked, saves: before.saves });
+      patchCache(post.id, userId, {
+        bookmarked: before.bookmarked,
+        saves: before.saves,
+      });
       toast.error("تعذر حفظ المنشور، حاول مرة أخرى");
       return;
     }
-
     writeLocalFlag(userId, post.id, { bookmarked });
     markLocalInteractionCommitted(post.id, userId, ["save"]);
-    toast.success(bookmarked ? "تم حفظ المنشور في المحفوظات" : "تمت إزالة المنشور من المحفوظات");
+    toast.success(
+      bookmarked
+        ? "تم حفظ المنشور في المحفوظات"
+        : "تمت إزالة المنشور من المحفوظات",
+    );
   } finally {
     markPending(post.id, userId, -1);
   }
-
   await hydratePostIds([post.id], userId, { force: true });
 }
 
