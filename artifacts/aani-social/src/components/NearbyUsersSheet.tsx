@@ -137,6 +137,9 @@ function NearbyVisibilitySwitch({
 const REFRESH_INTERVAL_MS = 8000;
 const REALTIME_DEBOUNCE_MS = 600;
 const CHANNEL_REBUILD_COOLDOWN_MS = 5000;
+const REBUILD_BASE_DELAY_MS = 1000;
+const REBUILD_MAX_DELAY_MS = 30000;
+const REBUILD_JITTER_RATIO = 0.2;
 
 /**
  * شاشة «الأشخاص القريبون» — RTL، خلفية سوداء، صفوف بلا بطاقات.
@@ -604,20 +607,27 @@ export default function NearbyUsersSheet({
     let rebuildChannel: (force?: boolean) => Promise<void>;
     const scheduleRebuildRetry = () => {
       if (disposed) return;
-      clearRebuildRetry();
+      // مؤقت واحد فقط: ادمج الأحداث المتكررة ولا تُلغِ أو تُعيد تشغيل المؤقت.
+      if (rebuildRetryTimer !== null) return;
       failedAttempts += 1;
       const exponentialDelay = Math.min(
-        1000 * 2 ** (failedAttempts - 1),
-        30000,
+        REBUILD_BASE_DELAY_MS * 2 ** (failedAttempts - 1),
+        REBUILD_MAX_DELAY_MS,
       );
-      const jitter = 1 + (Math.random() * 2 - 1) * 0.2;
-      const delay = Math.round(exponentialDelay * jitter);
+      const jitter = 1 + (Math.random() * 2 - 1) * REBUILD_JITTER_RATIO;
+      // لا تسمح لـ Jitter بتجاوز الحد الأقصى.
+      const delay = Math.min(
+        REBUILD_MAX_DELAY_MS,
+        Math.round(exponentialDelay * jitter),
+      );
       const expectedLifecycle = lifecycleGeneration;
+      const expectedChannelGeneration = channelGeneration;
       rebuildRetryTimer = window.setTimeout(() => {
         rebuildRetryTimer = null;
         if (
           disposed
           || expectedLifecycle !== lifecycleGeneration
+          || expectedChannelGeneration !== channelGeneration
         ) return;
         void rebuildChannel(true);
       }, delay);
@@ -659,13 +669,15 @@ export default function NearbyUsersSheet({
             return;
           }
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            void rebuildChannel();
+            // لا إعادة بناء فورية: جدول retry مؤجل مع Backoff + Jitter.
+            scheduleRebuildRetry();
           }
         });
     };
     rebuildChannel = async (force = false): Promise<void> => {
       if (disposed || rebuilding) return;
-      if (channel && !removalRetryPending) {
+      // إعادة المحاولة المجدولة (force) لا تُمنع بسبب حالة القناة القديمة.
+      if (channel && !removalRetryPending && !force) {
         const state: string = channel.state;
         if (state === 'joined' || state === 'joining') return;
       }
@@ -709,7 +721,7 @@ export default function NearbyUsersSheet({
           || expectedLifecycle !== lifecycleGeneration
         ) return;
         removalRetryPending = false;
-        failedAttempts = 0;
+        // لا تصفّر failedAttempts هنا؛ الإعادة ضبط فقط عند SUBSCRIBED.
         clearRebuildRetry();
         // لا تُنشأ القناة البديلة إلا بعد نجاح إزالة السابقة.
         buildChannel();
@@ -735,10 +747,10 @@ export default function NearbyUsersSheet({
       disposed = true;
       lifecycleGeneration += 1;
       channelGeneration += 1;
-      offReconnect();
       window.clearInterval(interval);
       clearRealtimeDebounce();
       clearRebuildRetry();
+      offReconnect();
       const previous = channel;
       channel = null;
       if (previous) {
