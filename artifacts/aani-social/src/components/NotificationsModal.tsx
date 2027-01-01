@@ -1057,12 +1057,18 @@ export default function NotificationsModal({
         // لا نبدأ مساراً احتياطياً بعد إغلاق النافذة أو تبديل الحساب.
         if (!active) return;
         try {
-          const { error: updateError } = await supabase
-            .from('notifications')
-            .update({ is_read: true })
-            .eq('user_id', currentUserId)
-            .eq('is_read', false);
-          if (updateError) throw updateError;
+          // المسار الاحتياطي يجب أن يحدّث فقط الإشعارات التي كانت
+          // موجودة عند بداية جلسة القراءة التلقائية.
+          // لا نسمح لإشعار وصل أثناء انتظار RPC بأن يصبح مقروءاً تلقائياً.
+          if (includedIds.size > 0) {
+            const { error: updateError } = await supabase
+              .from('notifications')
+              .update({ is_read: true })
+              .eq('user_id', currentUserId)
+              .in('id', Array.from(includedIds))
+              .eq('is_read', false);
+            if (updateError) throw updateError;
+          }
           marked = true;
         } catch {
           // فشل المسارين: تحرير جلسة القراءة وإعادة أحداث UPDATE المؤجلة.

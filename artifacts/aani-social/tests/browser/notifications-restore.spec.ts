@@ -796,3 +796,82 @@ test('فشل RPC والمسار الاحتياطي يعيد UPDATE المؤجل 
     .toContain(READ_CLASS);
   expect(pageErrors).toEqual([]);
 });
+
+test('المسار الاحتياطي يحدّث معرّفات اللقطة فقط ولا يعلّم INSERT اللاحق', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installReadSyncFixture(page, true, false);
+  // تأكد أن RPC بدأ وما زال معلقاً.
+  await expect.poll(async () => (
+    (await readControl(page))?.rpcCalls ?? 0
+  )).toBe(1);
+  // إشعار جديد يصل بعد التقاط includedIds.
+  await emitNotification(page, 'INSERT', {
+    id: 'n-inserted-during-fallback',
+    user_id: CURRENT_USER_ID,
+    actor_id: NOTIFICATION_ACTORS[2].id,
+    type: 'follow',
+    content: 'إشعار وصل أثناء انتظار القراءة',
+    is_read: false,
+    created_at: '2026-12-27T16:00:00.000Z',
+    content_kind: null,
+    metadata: null,
+    reference_id: null,
+    comment_id: null,
+  });
+  // نجعل RPC يفشل، ثم نسمح للمسار الاحتياطي بالنجاح.
+  await page.evaluate(() => {
+    const control = (
+      window as unknown as {
+        __aaniNotificationsReadControl?: ReadControlState;
+      }
+    ).__aaniNotificationsReadControl;
+    if (control) control.fail = true;
+    control?.release?.();
+  });
+  // انتظر تسجيل التحديث الاحتياطي فعلياً.
+  await expect.poll(async () => page.evaluate(() => (
+    (window as unknown as {
+      __aaniNotificationUpdates?: Array<{
+        ids?: string[] | null;
+        payload?: Record<string, unknown>;
+      }>;
+    }).__aaniNotificationUpdates?.length ?? 0
+  ))).toBeGreaterThan(0);
+  const updates = await page.evaluate(() => (
+    (window as unknown as {
+      __aaniNotificationUpdates?: Array<{
+        ids?: string[] | null;
+        payload?: Record<string, unknown>;
+      }>;
+    }).__aaniNotificationUpdates ?? []
+  ));
+  const fallbackUpdate = updates[updates.length - 1];
+  expect(fallbackUpdate.payload).toEqual({ is_read: true });
+  expect(
+    [...(fallbackUpdate.ids ?? [])].sort(),
+    'المسار الاحتياطي يجب أن يحدّث معرّفات اللقطة القديمة فقط',
+  ).toEqual(['n-base-1', 'n-base-2']);
+  expect(
+    fallbackUpdate.ids,
+    'إشعار وصل بعد بداية القراءة يجب ألا يدخل في تحديث المسار الاحتياطي',
+  ).not.toContain('n-inserted-during-fallback');
+  // أغلق وأعد فتح النافذة للتحقق من حالة الكاش.
+  await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  // الإشعار الجديد يجب أن يبقى غير مقروء بعد إعادة الفتح.
+  await expect.poll(async () => notificationCards(page).count()).toBe(3);
+  // صف INSERT اللحظي لا يحمل اسم الفاعل (مثل اختبار القراءة التلقائية أعلاه).
+  const newNotificationLabel = FOLLOW_ACTION;
+  expect(
+    await cardClassByText(page, newNotificationLabel),
+    'الإشعار الجديد يجب أن يبقى غير مقروء',
+  ).toContain(UNREAD_CLASS);
+  const oldNotificationLabel = `${NOTIFICATION_ACTORS[0].display_name} أعجب بمنشورك`;
+  expect(
+    await cardClassByText(page, oldNotificationLabel),
+    'الإشعار الموجود عند بداية القراءة يجب أن يصبح مقروءاً في الكاش',
+  ).toContain(READ_CLASS);
+  expect(pageErrors).toEqual([]);
+});

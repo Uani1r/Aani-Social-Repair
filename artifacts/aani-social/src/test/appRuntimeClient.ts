@@ -693,6 +693,7 @@ function suggestionsShellNotificationsBuilder(
   let updateCalled = false;
   let updatePayload: AnyRecord | null = null;
   let updateId: string | null = null;
+  let updateIds: string[] | null = null;
 
   const applySort = () => {
     if (orders.length === 0) {
@@ -728,7 +729,11 @@ function suggestionsShellNotificationsBuilder(
           __aaniFailNotificationReadFallback?: boolean;
         };
         if (!Array.isArray(holder.__aaniNotificationUpdates)) holder.__aaniNotificationUpdates = [];
-        holder.__aaniNotificationUpdates.push({ id: updateId, payload: updatePayload });
+        holder.__aaniNotificationUpdates.push({
+          id: updateId,
+          ids: updateIds,
+          payload: updatePayload,
+        });
         if (
           holder.__aaniFailNotificationReadFallback
           && updatePayload?.is_read === true
@@ -776,7 +781,12 @@ function suggestionsShellNotificationsBuilder(
     return builder;
   };
   builder.in = (column: string, values: unknown) => {
-    const allowed = new Set((Array.isArray(values) ? values : []).map(String));
+    const normalizedValues = Array.isArray(values) ? values.map(String) : [];
+    // تسجيل قائمة المعرّفات الفعلية التي يحدّدها تحديث القراءة الاحتياطي.
+    if (updateCalled && column === 'id') {
+      updateIds = normalizedValues;
+    }
+    const allowed = new Set(normalizedValues);
     syncFilter(filtered.filter(row => allowed.has(String(row?.[column]))));
     return builder;
   };
