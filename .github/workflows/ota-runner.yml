@@ -1,0 +1,63 @@
+name: OTA setup runner
+
+on:
+  push:
+    branches: [chore/ota-runner]
+
+permissions:
+  contents: write
+
+jobs:
+  ota:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: feat/capgo-ota-updates
+          fetch-depth: 0
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Add Capgo updater
+        run: pnpm --filter @workspace/aani-social add @capgo/capacitor-updater@^8
+
+      - name: Build
+        run: pnpm --filter @workspace/aani-social build
+
+      - name: Typecheck
+        run: pnpm --filter @workspace/aani-social typecheck
+
+      - name: Capacitor sync
+        working-directory: artifacts/aani-social
+        run: |
+          set -euo pipefail
+          pnpm exec cap sync
+
+      - name: Show changes
+        run: |
+          set -euo pipefail
+          git status --porcelain
+          git diff --stat
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: install Capgo updater and sync native projects"
+          git push origin HEAD:feat/capgo-ota-updates
