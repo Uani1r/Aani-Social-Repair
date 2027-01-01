@@ -181,6 +181,7 @@ export interface BuildChannelDeps {
   dispatchEvent?: (event: Event) => void;
   setTimer?: (handler: () => void, timeout: number) => TimerHandle;
   clearTimer?: (handle: TimerHandle) => void;
+  onSubscribed?: () => void;
 }
 
 export function buildChannel(
@@ -224,6 +225,10 @@ export function buildChannel(
   );
 
   channel.subscribe((status) => {
+    if (status === "SUBSCRIBED") {
+      deps.onSubscribed?.();
+      return;
+    }
     // نتجاهل الخطأ صامتاً (بلا نافذة خطأ) ونعيد بناء القناة تلقائياً.
     if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
       onBroken();
@@ -278,7 +283,73 @@ export function useInteractionRealtime(
     let rebuilding = false;
     let rebuildQueued = false;
     let lastRebuildAt = 0;
+    let channelGeneration = 0;
+    let failedAttempts = 0;
+    let retryTimer: TimerHandle | null = null;
     let current: ReturnType<typeof buildChannel> | null = null;
+    const REBUILD_BASE_DELAY_MS = 1000;
+    const REBUILD_MAX_DELAY_MS = 30000;
+    const REBUILD_JITTER_RATIO = 0.2;
+
+    const clearRetryTimer = (): void => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const scheduleRetry = (delayMs: number): void => {
+      if (disposed) return;
+      // مؤقت إعادة محاولة واحد فقط: ألغِ المؤقت السابق قبل إنشاء جديد.
+      clearRetryTimer();
+      const scheduledGeneration = channelGeneration;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (disposed || scheduledGeneration !== channelGeneration) return;
+        void rebuildChannel();
+      }, Math.max(1, Math.round(delayMs)));
+    };
+
+    const scheduleRebuildRetry = (): void => {
+      if (disposed) return;
+      failedAttempts += 1;
+      const exponentialDelay = Math.min(
+        REBUILD_BASE_DELAY_MS * 2 ** (failedAttempts - 1),
+        REBUILD_MAX_DELAY_MS,
+      );
+      const jitter = 1 + (Math.random() * 2 - 1) * REBUILD_JITTER_RATIO;
+      const backoffDelay = Math.round(exponentialDelay * jitter);
+      const cooldownRemaining = Math.max(
+        0,
+        REBUILD_COOLDOWN_MS - (Date.now() - lastRebuildAt),
+      );
+      // لا نسمح بتجاوز cooldown 5000ms even when backoff is shorter.
+      scheduleRetry(Math.max(backoffDelay, cooldownRemaining));
+    };
+
+    const buildNewChannel = (): void => {
+      if (disposed) return;
+      const myGeneration = channelGeneration;
+      let built: ReturnType<typeof buildChannel> | null = null;
+      built = buildChannel(
+        userId,
+        () => {
+          // تجاهل callbacks القديمة التي لا تطابق القناة الحالية.
+          if (disposed || myGeneration !== channelGeneration) return;
+          void rebuildChannel();
+        },
+        {
+          onSubscribed: () => {
+            // نجاح اشتراك القناة الحالية فقط يلغي المؤقت ويعيد ضبط backoff.
+            if (disposed || myGeneration !== channelGeneration) return;
+            failedAttempts = 0;
+            clearRetryTimer();
+          },
+        },
+      );
+      current = built;
+    };
+
     const rebuildChannel = async (): Promise<void> => {
       if (disposed) return;
       // لا نسمح ببدء عملية إعادة بناء متزامنة.
@@ -287,52 +358,79 @@ export function useInteractionRealtime(
         return;
       }
       const active = current;
-      if (!active) {
-        rebuildQueued = true;
-        return;
-      }
-      // لا نعيد بناء قناة ما زالت متصلة أو في طور الاتصال.
-      const channelState: string = active.channel.state;
-      if (channelState === "joined" || channelState === "joining") {
-        return;
+      if (active) {
+        // لا نعيد بناء قناة ما زالت متصلة أو في طور الاتصال.
+        const channelState: string = active.channel.state;
+        if (channelState === "joined" || channelState === "joining") {
+          return;
+        }
       }
       const now = Date.now();
-      if (now - lastRebuildAt < REBUILD_COOLDOWN_MS) {
+      const cooldownRemaining = REBUILD_COOLDOWN_MS - (now - lastRebuildAt);
+      if (cooldownRemaining > 0) {
+        // cooldown: مؤقت واحد فقط، دون محاولة فورية.
+        if (retryTimer === null) {
+          scheduleRetry(cooldownRemaining);
+        }
         return;
       }
       rebuilding = true;
-      lastRebuildAt = now;
+      lastRebuildAt = Date.now();
+      // أبطل callbacks القناة القديمة قبل انتظار الإزالة.
+      channelGeneration += 1;
+      const myGeneration = channelGeneration;
+      let removalFailed = false;
+      let buildFailed = false;
       try {
-        // ننتظر إزالة القناة القديمة قبل إنشاء القناة الجديدة.
-        const removalSucceeded = await active.dispose();
-        // إذا فشلت الإزالة لا ننشئ قناة بديلة، ولا نعيد المحاولة فوراً.
-        if (!removalSucceeded) {
+        if (active) {
+          let removalSucceeded = false;
+          try {
+            removalSucceeded = await active.dispose();
+          } catch {
+            removalSucceeded = false;
+          }
+          if (disposed || myGeneration !== channelGeneration) return;
+          // إذا فشلت الإزالة لا ننشئ قناة بديلة، ولا نعتبر القناة القديمة أزيلت.
+          if (!removalSucceeded) {
+            removalFailed = true;
+            rebuildQueued = false;
+            scheduleRebuildRetry();
+            return;
+          }
+          // perhaps switched account during removal.
+          if (disposed || myGeneration !== channelGeneration) return;
+          if (current === active) {
+            current = null;
+          }
+        }
+        if (disposed || myGeneration !== channelGeneration) return;
+        // إنشاء القناة البديلة بعد نجاح الإزالة فقط.
+        try {
+          buildNewChannel();
+        } catch {
+          buildFailed = true;
           rebuildQueued = false;
+          scheduleRebuildRetry();
           return;
         }
-        // ربما غادر المستخدم المكون أثناء انتظار إزالة القناة.
-        if (disposed || current !== active) {
-          return;
-        }
-        current = buildChannel(userId, () => {
-          void rebuildChannel();
-        });
       } finally {
         rebuilding = false;
-        // إذا وصلت إشارة إعادة بناء أثناء العملية،
-        // نعيد تقييم الحالة بعد انتهاء العملية الحالية.
-        if (rebuildQueued && !disposed) {
+        // الطلب المحفوظ لا يؤدي إلى إعادة محاولة فورية بعد فشل.
+        if (
+          rebuildQueued &&
+          !disposed &&
+          !removalFailed &&
+          !buildFailed
+        ) {
           rebuildQueued = false;
           void rebuildChannel();
         }
       }
     };
-    // تعريف rebuildChannel أصبح قبل إنشاء القناة الأولية،
-    // فلا توجد إحالة إلى متغير لم يدخل نطاق التهيئة بعد.
-    current = buildChannel(userId, () => {
-      void rebuildChannel();
-    });
-    // معالجة أي طلب إعادة بناء وصل أثناء إنشاء القناة الأولية.
+
+    // إنشاء القناة الأولية.
+    channelGeneration += 1;
+    buildNewChannel();
     if (rebuildQueued) {
       rebuildQueued = false;
       void rebuildChannel();
@@ -343,11 +441,13 @@ export function useInteractionRealtime(
     return () => {
       disposed = true;
       rebuildQueued = false;
+      channelGeneration += 1;
+      clearRetryTimer();
       offReconnect();
       const active = current;
       current = null;
       if (active) {
-        void active.dispose();
+        void active.dispose().catch(() => undefined);
       }
     };
   }, [userId]);
