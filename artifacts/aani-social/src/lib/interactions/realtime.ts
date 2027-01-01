@@ -287,6 +287,8 @@ export function useInteractionRealtime(
     let failedAttempts = 0;
     let retryTimer: TimerHandle | null = null;
     let current: ReturnType<typeof buildChannel> | null = null;
+    // يشير إلى أن القناة الحالية فشلت إزالتها ويجب إعادة محاولة dispose عليها.
+    let disposeFailed = false;
     const REBUILD_BASE_DELAY_MS = 1000;
     const REBUILD_MAX_DELAY_MS = 30000;
     const REBUILD_JITTER_RATIO = 0.2;
@@ -329,6 +331,7 @@ export function useInteractionRealtime(
 
     const buildNewChannel = (): void => {
       if (disposed) return;
+      disposeFailed = false;
       const myGeneration = channelGeneration;
       let built: ReturnType<typeof buildChannel> | null = null;
       built = buildChannel(
@@ -359,9 +362,13 @@ export function useInteractionRealtime(
       }
       const active = current;
       if (active) {
-        // لا نعيد بناء قناة ما زالت متصلة أو في طور الاتصال.
+        // لا نعيد بناء قناة ما زالت متصلة أو في طور الاتصال،
+        // إلا إذا فشلت إزالتها (disposeFailed) فعندها must retry dispose.
         const channelState: string = active.channel.state;
-        if (channelState === "joined" || channelState === "joining") {
+        if (
+          !disposeFailed &&
+          (channelState === "joined" || channelState === "joining")
+        ) {
           return;
         }
       }
@@ -393,6 +400,8 @@ export function useInteractionRealtime(
           // إذا فشلت الإزالة لا ننشئ قناة بديلة، ولا نعتبر القناة القديمة أزيلت.
           if (!removalSucceeded) {
             removalFailed = true;
+            // القناة الحالية ما زالت بحاجة إلى إعادة محاولة إزالة.
+            disposeFailed = true;
             rebuildQueued = false;
             scheduleRebuildRetry();
             return;
@@ -402,6 +411,8 @@ export function useInteractionRealtime(
           if (current === active) {
             current = null;
           }
+          // الإزالة نجحت: امسح حالة فشل الإزالة قبل بناء القناة البديلة.
+          disposeFailed = false;
         }
         if (disposed || myGeneration !== channelGeneration) return;
         // إنشاء القناة البديلة بعد نجاح الإزالة فقط.
@@ -441,6 +452,7 @@ export function useInteractionRealtime(
     return () => {
       disposed = true;
       rebuildQueued = false;
+      disposeFailed = false;
       channelGeneration += 1;
       clearRetryTimer();
       offReconnect();
