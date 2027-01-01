@@ -174,6 +174,7 @@ export default function NearbyUsersSheet({
   const locateOwnerRef = useRef(0);
   const resetOwnerRef = useRef(0);
   const toggleOwnerRef = useRef(0);
+  const togglePreviousVisibleRef = useRef<boolean | null>(null);
   const seqRef = useRef(0);
   const autoLocateTriedRef = useRef(Boolean(restoredSession));
   const skipInitialOpenRef = useRef(Boolean(restoredSession));
@@ -440,8 +441,13 @@ export default function NearbyUsersSheet({
     if (resetOwnerRef.current !== cycle) {
       resetOwnerRef.current = 0;
       resetGuardRef.current = false;
+      setResettingLocation(false);
     }
     if (toggleOwnerRef.current !== cycle) {
+      if (togglePreviousVisibleRef.current !== null) {
+        setNearbyVisible(togglePreviousVisibleRef.current);
+        togglePreviousVisibleRef.current = null;
+      }
       toggleOwnerRef.current = 0;
       setTogglingVisible(false);
     }
@@ -455,9 +461,14 @@ export default function NearbyUsersSheet({
       if (resetOwnerRef.current === cycle) {
         resetOwnerRef.current = 0;
         resetGuardRef.current = false;
+        setResettingLocation(false);
       }
       if (toggleOwnerRef.current === cycle) {
         toggleOwnerRef.current = 0;
+        if (togglePreviousVisibleRef.current !== null) {
+          setNearbyVisible(togglePreviousVisibleRef.current);
+        }
+        togglePreviousVisibleRef.current = null;
         setTogglingVisible(false);
       }
     };
@@ -928,6 +939,7 @@ export default function NearbyUsersSheet({
     setNearbyVisible(next);
     setTogglingVisible(true);
     toggleOwnerRef.current = currentCycle;
+    togglePreviousVisibleRef.current = previous;
     const toggleSeq = currentCycle;
 
     const outcome = await saveNearbyVisibility(currentUserId, next);
@@ -939,12 +951,14 @@ export default function NearbyUsersSheet({
     // لا نجاح إلا بتأكيد الخادم: الخطأ أو الصف الغائب يُعيد المفتاح لحاله.
     if (!outcome.ok) {
       setNearbyVisible(previous);
+      togglePreviousVisibleRef.current = null;
       toast.error(next ? 'تعذر تشغيل الظهور. حاول مرة أخرى.' : 'تعذر إيقاف الظهور. حاول مرة أخرى.');
       return;
     }
 
     onProfileUpdate({ ...currentProfile, is_nearby_visible: next });
     toast.success(next ? 'أصبح ملفك ظاهراً لمن حولك.' : 'تم إخفاء ملفك من قائمة الأشخاص القريبين.');
+    togglePreviousVisibleRef.current = null;
     void refresh();
   };
 
