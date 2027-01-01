@@ -942,6 +942,7 @@ export default function ProfilePage({
   // دورة التحديث الموحّدة مع usePosts عند السحب للتحديث — بلا إعادة تهيئة الصفحة
   // ولا مساس ببيانات التحرير أو التفضيلات.
   const profileLoaderRef = useRef<(() => Promise<void>) | null>(null);
+  const profileLoadRequestRef = useRef(0);
   // السحب للتحديث من أعلى الملف: يعيد جلب بيانات الملف ومنشوراته معاً، ومؤشر Ani
   // الموحّد في Shell يظهر أثناء التحديث الفعلي وحده ويختفي بانتهاء كل الجلب.
   const pullRefreshHandlers = usePullRefresh({
@@ -1536,6 +1537,10 @@ export default function ProfilePage({
     // الحقول المشروطة غير قابلة للتعديل.
     setConditionalFieldsStatus('loading');
     const loadProfileData = async () => {
+      const requestId = profileLoadRequestRef.current + 1;
+      profileLoadRequestRef.current = requestId;
+      const isCurrentRequest = () =>
+        active && requestId === profileLoadRequestRef.current;
       const cachedProfileRead = currentUserId
         ? readPublicProfileCache(currentUserId, activeUserId)
         : null;
@@ -1662,7 +1667,7 @@ export default function ProfilePage({
         // keep previous counts (don't overwrite with 0)
       }
 
-      if (!active) return;
+      if (!isCurrentRequest()) return;
       if (collectionsError) {
         console.error('[profile highlights] تعذر تحميل المجموعات:', collectionsError);
         toast.error(`تعذر تحميل مجموعات القصص: ${collectionsError.message}`);
@@ -1692,7 +1697,7 @@ export default function ProfilePage({
           // فلا يتعطّل تحميل الملف إن غابت أعمدة الترحيل.
           fetchProfileRoseBadge(activeUserId),
         ]);
-        if (!active) return;
+        if (!isCurrentRequest()) return;
         setConditionalFieldsStatus(conditionalFieldsResult.ok ? 'ready' : 'error');
         // عند فشل القراءة: تبقى القيم السابقة الصحيحة للحساب نفسه، ولا تُستبدل
         // بقيم غير معروفة ولا تُعالج كفراغ. لا صف سابق ⇒ لا كتابة فوق الصف.
