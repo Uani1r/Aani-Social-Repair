@@ -222,51 +222,152 @@ export function useStoriesData({
     if (!userId || !supabaseConfigured) return undefined;
 
     let disposed = false;
+    // رقم جيل دورة حياة هذا التأثير: يزداد عند التنظيف أو تبديل الحساب
+    // فتُهمل أي callbacks أو مهام تابعة لجيل سابق.
+    let lifecycleGeneration = 0;
+    // رقم جيل القناة الحالية: يزداد عند كل إنشاء قناة.
+    let channelGeneration = 0;
     let channel: RealtimeChannel | null = null;
     let debounceTimer: number | null = null;
-    let lastRebuildAt = 0;
+    let rebuildTimer: number | null = null;
+    let rebuilding = false;
+    let removalRetryPending = false;
+    let failedAttempts = 0;
     const REALTIME_DEBOUNCE_MS = 250;
-    const CHANNEL_REBUILD_COOLDOWN_MS = 5000;
+    const REBUILD_BASE_DELAY_MS = 1000;
+    const REBUILD_MAX_DELAY_MS = 30000;
+    const REBUILD_JITTER_RATIO = 0.2;
+    // إزالة واحدة لكل قناة حتى لا يُرسل طلب إزالة مكرر أثناء انتظاره.
+    const pendingRemovals = new Map<RealtimeChannel, Promise<unknown>>();
+
+    const removeChannelOnce = (target: RealtimeChannel): Promise<unknown> => {
+      const existing = pendingRemovals.get(target);
+      if (existing) return existing;
+      const removal = Promise.resolve()
+        .then(() => supabase.removeChannel(target))
+        .finally(() => {
+          pendingRemovals.delete(target);
+        });
+      pendingRemovals.set(target, removal);
+      return removal;
+    };
+
+    const clearRebuildTimer = () => {
+      if (rebuildTimer !== null) {
+        window.clearTimeout(rebuildTimer);
+        rebuildTimer = null;
+      }
+    };
 
     const scheduleStoriesFetch = () => {
       if (disposed) return;
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      const generation = lifecycleGeneration;
       debounceTimer = window.setTimeout(() => {
         debounceTimer = null;
-        if (!disposed) void fetchStoriesRef.current();
+        if (disposed || generation !== lifecycleGeneration) return;
+        void fetchStoriesRef.current();
       }, REALTIME_DEBOUNCE_MS);
     };
 
-    const rebuildChannel = () => {
+    const scheduleRebuildRetry = () => {
       if (disposed) return;
-      const state: string = channel ? channel.state : '';
-      if (state === 'joined' || state === 'joining') return;
-      const now = Date.now();
-      if (now - lastRebuildAt < CHANNEL_REBUILD_COOLDOWN_MS) return;
-      lastRebuildAt = now;
-      if (channel) void supabase.removeChannel(channel);
-      channel = null;
-      buildChannel();
+      // مؤقت إعادة بناء واحد فقط: ألغِ المؤقت السابق قبل إنشاء جديد.
+      clearRebuildTimer();
+      failedAttempts += 1;
+      const exponentialDelay = Math.min(
+        REBUILD_BASE_DELAY_MS * 2 ** (failedAttempts - 1),
+        REBUILD_MAX_DELAY_MS,
+      );
+      const jitter = 1 + (Math.random() * 2 - 1) * REBUILD_JITTER_RATIO;
+      const delay = Math.round(exponentialDelay * jitter);
+      const generation = lifecycleGeneration;
+      rebuildTimer = window.setTimeout(() => {
+        rebuildTimer = null;
+        if (disposed || generation !== lifecycleGeneration) return;
+        void rebuildChannel();
+      }, delay);
     };
 
     const buildChannel = () => {
       if (disposed) return;
-      channel = supabase
-        .channel(`aani-stories-${userId}`)
+      const myChannelGeneration = ++channelGeneration;
+      const myLifecycleGeneration = lifecycleGeneration;
+      const nextChannel = supabase.channel(`aani-stories-${userId}`);
+      channel = nextChannel;
+      removalRetryPending = false;
+      const isCurrent = () =>
+        !disposed
+        && myLifecycleGeneration === lifecycleGeneration
+        && myChannelGeneration === channelGeneration
+        && channel === nextChannel;
+      nextChannel
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'stories' },
-          () => scheduleStoriesFetch(),
+          () => {
+            if (!isCurrent()) return;
+            scheduleStoriesFetch();
+          },
         )
         .subscribe((status) => {
-          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') rebuildChannel();
+          if (!isCurrent()) return;
+          if (status === 'SUBSCRIBED') {
+            // نجاح الاشتراك يعيد عداد المحاولات الفاشلة إلى الصفر.
+            failedAttempts = 0;
+            clearRebuildTimer();
+            return;
+          }
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            void rebuildChannel();
+          }
         });
+    };
+
+    const rebuildChannel = async (): Promise<void> => {
+      if (disposed || rebuilding) return;
+      // لا نعيد بناء قناة ما زالت متصلة أو في طور الاتصال، إلا إذا كان
+      // انتظار إزالة فاشلة سابقة جارياً فيجب إعادة المحاولة.
+      if (channel && !removalRetryPending) {
+        const state: string = channel.state;
+        if (state === 'joined' || state === 'joining') return;
+      }
+      rebuilding = true;
+      const generationAtStart = lifecycleGeneration;
+      try {
+        const previous = channel;
+        if (previous) {
+          let removalResult: unknown;
+          try {
+            // يجب انتظار انتهاء إزالة القناة القديمة قبل إنشاء بديل لها.
+            removalResult = await removeChannelOnce(previous);
+          } catch {
+            removalResult = 'error';
+          }
+          // ربما غادر المكون أو تبدّل الحساب أثناء انتظار الإزالة.
+          if (disposed || generationAtStart !== lifecycleGeneration) return;
+          if (removalResult !== 'ok') {
+            // لا قناة بديلة عند فشل الإزالة؛ نبقي مرجع القناة القديمة
+            // لمحاولة إزالتها لاحقاً وفق Backoff.
+            removalRetryPending = true;
+            scheduleRebuildRetry();
+            return;
+          }
+          if (channel === previous) channel = null;
+        }
+        // ربما غادر المكون أو تبدّل الحساب أثناء انتظار الإزالة.
+        if (disposed || generationAtStart !== lifecycleGeneration) return;
+        buildChannel();
+      } finally {
+        rebuilding = false;
+      }
     };
 
     buildChannel();
 
     const offReconnect = registerRealtimeReconnect(() => {
-      rebuildChannel();
+      if (disposed) return;
+      void rebuildChannel();
       scheduleStoriesFetch();
     });
     const onVisibilityChange = () => {
@@ -281,17 +382,32 @@ export function useStoriesData({
     window.addEventListener('online', onOnline);
 
     return () => {
+      // 1) أبطل الجيل أولاً حتى لا يستطيع أي callback أو مهمة قديمة التصرف.
       disposed = true;
-      offReconnect();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-      }
-      window.removeEventListener('online', onOnline);
+      lifecycleGeneration += 1;
+      channelGeneration += 1;
+      // 2) ألغِ جميع المؤقتات.
+      clearRebuildTimer();
       if (debounceTimer !== null) {
         window.clearTimeout(debounceTimer);
         debounceTimer = null;
       }
-      if (channel) void supabase.removeChannel(channel);
+      // 3) أزل المستمعين وألغِ اشتراك reconnect.
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      window.removeEventListener('online', onOnline);
+      offReconnect();
+      // 4) اطلب إزالة القناة الحالية بأمان دون إنشاء بديل بعد التنظيف.
+      const activeChannel = channel;
+      channel = null;
+      if (activeChannel) {
+        try {
+          void removeChannelOnce(activeChannel).catch(() => undefined);
+        } catch {
+          // فشل الإزالة لا يجب أن يسبب خطأ غير معالج.
+        }
+      }
     };
   }, [userId]);
   useEffect(() => {
