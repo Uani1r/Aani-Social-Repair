@@ -535,7 +535,7 @@ insert into public.stories (id, user_id, media_url, media_type, caption, expires
 values
   ('c2000000-0000-4000-8000-000000000001', 'a0000000-0000-0000-0000-000000000005',
    'https://cdn.example/story-target.jpg', 'image', 'SQLPROOF story target', now() + interval '1 day'),
-  ('c2000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002',
+  ('c2000000-0000-4000-8000-000000000002', 'a0000000-0000-0000-0000-000000000002',
    'https://cdn.example/story-keep.jpg', 'image', 'SQLPROOF story keep', now() + interval '1 day')
 on conflict (id) do nothing;
 
