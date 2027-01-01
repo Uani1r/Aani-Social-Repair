@@ -333,6 +333,9 @@ export function useStoriesData({
         if (state === 'joined' || state === 'joining') return;
       }
       rebuilding = true;
+      // أبطل جيل القناة القديمة فوراً وقبل انتظار الإزالة، حتى تفشل جميع
+      // callbacks القناة القديمة في isCurrent() أثناء الانتظار.
+      channelGeneration += 1;
       const generationAtStart = lifecycleGeneration;
       try {
         const previous = channel;
