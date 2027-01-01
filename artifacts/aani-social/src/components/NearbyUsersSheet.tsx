@@ -168,8 +168,10 @@ export default function NearbyUsersSheet({
   const [, navigate] = useLocation();
 
   const requestSeqRef = useRef(0);
+  const lifecycleSeqRef = useRef(0);
   const locateGuardRef = useRef(false);
   const resetGuardRef = useRef(false);
+  const seqRef = useRef(0);
   const autoLocateTriedRef = useRef(Boolean(restoredSession));
   const skipInitialOpenRef = useRef(Boolean(restoredSession));
   const regionRef = useRef<NearbyRegion>(restoredSession?.region ?? EMPTY_REGION);
@@ -273,6 +275,7 @@ export default function NearbyUsersSheet({
 
   // ---------- جلب القائمة ----------
   const refresh = useCallback(async () => {
+    if (seqRef.current !== lifecycleSeqRef.current) return;
     if (!supabaseConfigured) {
       setPeopleState({ status: 'error', people: [], errorText: 'إعدادات الاتصال بقاعدة البيانات غير مكتملة.' });
       return;
@@ -321,13 +324,17 @@ export default function NearbyUsersSheet({
 
   const locate = useCallback(async () => {
     if (locateGuardRef.current || !supabaseConfigured) return;
+    if (seqRef.current !== lifecycleSeqRef.current) {
+      return;
+    }
     locateGuardRef.current = true;
+    const locateSeq = seqRef.current;
     setPhaseError('');
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setPhase('unsupported');
       setPhaseError(UNSUPPORTED_MESSAGE);
-      locateGuardRef.current = false;
+      if (seqRef.current === locateSeq) locateGuardRef.current = false;
       return;
     }
 
@@ -348,6 +355,7 @@ export default function NearbyUsersSheet({
           return { error: saved.error };
         },
       });
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
 
       if (outcome.status !== 'located') {
         setPhase(outcome.status);
@@ -360,14 +368,18 @@ export default function NearbyUsersSheet({
       // التقسيم: من الصف المحفوظ على الخادم، وإلا من دالة التحديد.
       let nextRegion = EMPTY_REGION;
       const savedState = await getMyLocationState();
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       if (savedState.regionIds.governorateId) {
         nextRegion = await divisionNamesFor(savedState.regionIds);
+        if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       }
       if (!nextRegion.governorate) {
         const { data: division } = await resolveAdminDivision(position.latitude, position.longitude);
+        if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
         nextRegion = division ?? EMPTY_REGION;
       }
 
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       // الموقع العام محافظة وحدها: «المثنى» تعني جميع مناطق المثنى.
       const general = governorateOnlyRegion(nextRegion);
       applyRegion(general);
@@ -385,11 +397,12 @@ export default function NearbyUsersSheet({
 
       void refresh();
     } catch (error) {
+      if (seqRef.current !== lifecycleSeqRef.current || locateSeq !== lifecycleSeqRef.current) return;
       console.error('[nearby] تعذر تحديد الموقع:', error);
       setPhase('failed');
       setPhaseError(LOCATION_GENERIC_MESSAGE);
     } finally {
-      locateGuardRef.current = false;
+      if (seqRef.current === locateSeq) locateGuardRef.current = false;
     }
   }, [applyRegion, currentUserId, ensureLocationService, refresh]);
 
@@ -406,6 +419,7 @@ export default function NearbyUsersSheet({
     if (autoLocateTriedRef.current) return undefined;
     autoLocateTriedRef.current = true;
 
+    seqRef.current = lifecycleSeqRef.current;
     let active = true;
 
     const init = async () => {
@@ -434,6 +448,7 @@ export default function NearbyUsersSheet({
         },
       });
       if (!active) return;
+      if (seqRef.current !== lifecycleSeqRef.current) return;
 
       if (plan.action === 'service-disabled') {
         setPhase('service-disabled');
@@ -456,6 +471,8 @@ export default function NearbyUsersSheet({
 
     return () => {
       active = false;
+      requestSeqRef.current += 1;
+      lifecycleSeqRef.current += 1;
     };
   }, [open, currentUserId, applyRegion, refresh, locate]);
 
@@ -650,6 +667,7 @@ export default function NearbyUsersSheet({
       disposed = true;
       // إبطال طلبات refresh التي بدأت في دورة الحياة المنتهية.
       requestSeqRef.current += 1;
+      lifecycleSeqRef.current += 1;
       lifecycleGeneration += 1;
       channelGeneration += 1;
       offReconnect();
@@ -742,7 +760,11 @@ export default function NearbyUsersSheet({
    */
   const resetLocation = useCallback(async () => {
     if (resetGuardRef.current) return;
+    if (seqRef.current !== lifecycleSeqRef.current) {
+      return;
+    }
     resetGuardRef.current = true;
+    const resetSeq = seqRef.current;
     setResettingLocation(true);
     setPickerError('');
 
@@ -759,6 +781,7 @@ export default function NearbyUsersSheet({
           return { error: saved.error };
         },
       });
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
 
       if (outcome.status !== 'located') {
         // فشل GPS أو الحفظ: لا تغيير في الاختيار ولا إغلاق للواجهة.
@@ -770,15 +793,19 @@ export default function NearbyUsersSheet({
 
       let savedRegion = EMPTY_REGION;
       const savedState = await getMyLocationState();
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       if (savedState.regionIds.governorateId) {
         savedRegion = await divisionNamesFor(savedState.regionIds);
+        if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       }
       let resolvedRegion = EMPTY_REGION;
       if (!savedRegion.governorate) {
         const { data: division } = await resolveAdminDivision(position.latitude, position.longitude);
+        if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
         resolvedRegion = division ?? EMPTY_REGION;
       }
 
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       // الموقع العام محافظة وحدها: القضاء أو الناحية لا يُعتمدان عاماً.
       const general = resetGeneralRegion(savedRegion, resolvedRegion);
       if (!general.governorate) {
@@ -786,6 +813,7 @@ export default function NearbyUsersSheet({
         return;
       }
 
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       applyRegion(general);
       setPhase('located');
       setPhaseError('');
@@ -800,11 +828,14 @@ export default function NearbyUsersSheet({
       setPickerOpen(false);
       void refresh();
     } catch (error) {
+      if (seqRef.current !== lifecycleSeqRef.current || resetSeq !== lifecycleSeqRef.current) return;
       console.error('[nearby] تعذر إعادة تعيين الموقع:', error);
       setPickerError(LOCATION_GENERIC_MESSAGE);
     } finally {
-      setResettingLocation(false);
-      resetGuardRef.current = false;
+      if (seqRef.current === resetSeq) {
+        setResettingLocation(false);
+        resetGuardRef.current = false;
+      }
     }
   }, [applyRegion, currentUserId, ensureLocationService, refresh]);
 
@@ -816,6 +847,7 @@ export default function NearbyUsersSheet({
   // ---------- مفتاح الظهور ----------
   const handleToggleNearbyVisible = async (next: boolean) => {
     if (togglingVisible) return;
+    const toggleSeq = lifecycleSeqRef.current;
     // بلا ملف محمّل لا يتوقف المعالج بصمت: رسالة فشل واضحة، ولا حفظ ولا تراجع.
     if (!currentProfile) {
       toast.error('تعذر تغيير الظهور قبل تحميل ملفك. حاول مرة أخرى.');
@@ -830,6 +862,7 @@ export default function NearbyUsersSheet({
     setTogglingVisible(true);
 
     const outcome = await saveNearbyVisibility(currentUserId, next);
+    if (lifecycleSeqRef.current !== toggleSeq) return;
     setTogglingVisible(false);
 
     // لا نجاح إلا بتأكيد الخادم: الخطأ أو الصف الغائب يُعيد المفتاح لحاله.
