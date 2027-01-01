@@ -208,6 +208,9 @@ importers:
       '@capacitor/push-notifications':
         specifier: ^8.1.4
         version: 8.1.4(@capacitor/core@8.6.3)
+      '@capgo/capacitor-updater':
+        specifier: ^8.54.13
+        version: 8.54.13(@capacitor/core@8.6.3)
       '@mediabunny/aac-encoder':
         specifier: 1.65.2
         version: 1.65.2(mediabunny@1.65.2)
@@ -832,6 +835,11 @@ packages:
     resolution: {integrity: sha512-IX4xB+CW2TFnXLuPvhp6bqUc2sX7PEi3ePEu4A5lIyRaLU1p+XkU4qXE4oVy+CZVLoZidqyR7XixKmjNP/Cpyg==}
     peerDependencies:
       '@capacitor/core': '>=8.0.0'
+
+  '@capgo/capacitor-updater@8.54.13':
+    resolution: {integrity: sha512-pFCgaK7J+7Ly0m+naOd4f9AJci1+TG8AkZQlde7UJGAb8hCkmCjGucJop3LnQlM/pNG9IoPHuBOXe3/DJ5j82Q==}
+    peerDependencies:
+      '@capacitor/core': ^8.0.0
 
   '@commander-js/extra-typings@15.0.0':
     resolution: {integrity: sha512-yeJlba62xqmkgELUsn7356MEnzLLu/fw2x4lofFqGnXh6YysRdEs2BaLeLtg1+KU0AXvMeqQvTTp+3hBEBK+EA==}
@@ -3861,6 +3869,10 @@ snapshots:
       '@capacitor/core': 8.6.3
 
   '@capacitor/push-notifications@8.1.4(@capacitor/core@8.6.3)':
+    dependencies:
+      '@capacitor/core': 8.6.3
+
+  '@capgo/capacitor-updater@8.54.13(@capacitor/core@8.6.3)':
     dependencies:
       '@capacitor/core': 8.6.3
 

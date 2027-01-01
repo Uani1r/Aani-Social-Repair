@@ -1,5 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from 'next-themes';
+import { Capacitor } from '@capacitor/core';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
 import App from './App';
 import { ErrorBoundary } from '@/components/error-boundary';
@@ -8,6 +10,14 @@ import { applyFontSettings, readLocalFontPreference, readLocalFontSize } from '@
 import { installSystemBarsThemeSync } from '@/lib/systemBarsSync';
 
 import './index.css';
+
+// إشعار جاهزية التطبيق لـCapgo مرة واحدة عند بدء التشغيل على النسخ الأصلية فقط،
+// قبل أي تهيئة شبكية أو عملية غير متزامنة (خارج React، فلا يتكرر مع StrictMode).
+if (Capacitor.isNativePlatform()) {
+  void CapacitorUpdater.notifyAppReady().catch((error) => {
+    console.error('[Capgo] notifyAppReady failed:', error);
+  });
+}
 
 // الخط وحجم النص المحفوظان محلياً يُطبّقان قبل الرسم الأول (وقبل الجلسة والحساب)،
 // فلا تظهر الواجهة بخط افتراضي ثم تتبدّل: الافتراضي Geeza Pro في :root
