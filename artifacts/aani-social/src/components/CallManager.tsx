@@ -971,7 +971,15 @@ export default function CallManager({
     const target = preferredCallId
       ? sessions.find(session => session.call_id === preferredCallId)
       : sessions[0];
-    if (!target) return false;
+    if (!target) {
+      // لا جلسة نشطة على الخادم: إن كانت هناك مكالمة مقبولة/جارية معروضة فقد
+      // أُغلقت عليه (مثلاً بإخفاء أحد الطرفين)، فتُغلق الواجهة وتُنظَّف الموارد.
+      const activeCall = callRef.current;
+      if (activeCall && !activeCall.terminalStatus && (activeCall.phase === 'active' || activeCall.accepted)) {
+        showTerminalStatus(activeCall.callId, 'ended', false);
+      }
+      return false;
+    }
 
     if (target.recipient_id === currentUserId) {
       if (isIncomingCallUsable(target, currentUserId, Date.now())) {
@@ -1011,7 +1019,7 @@ export default function CallManager({
       return true;
     }
     return false;
-  }, [currentUserId, fetchCallPeerProfile, presentIncomingSession, resetAudioOutput, setActiveCall]);
+  }, [currentUserId, fetchCallPeerProfile, presentIncomingSession, resetAudioOutput, setActiveCall, showTerminalStatus]);
 
   /**
    * تطبيق صف جلسة قادم من Realtime (أو من قراءة الخادم): عرض الوارد، وإكمال
@@ -1060,6 +1068,37 @@ export default function CallManager({
       finishCall(session.ended_reason || 'ended', false);
     }
   }, [currentUserId, finishCall, presentIncomingSession, showTerminalStatus]);
+
+  /**
+   * تحديث Realtime لجلسة مكالمة: صف جديد يُطبَّق كما هو. أما غياب الصف عن
+   * هذا المستخدم (DELETE، أو UPDATE أخرج الصف من سياسة القراءة لأن أحد
+   * الطرفين أُخفي إدارياً) فيُغلق المكالمة الجارية ولا تُترك واجهة اتصال
+   * بلا جلسة على الخادم.
+   */
+  const applySessionEvent = useCallback((payload: unknown) => {
+    const change = payload && typeof payload === 'object'
+      ? payload as { eventType?: unknown; new?: unknown; old?: unknown }
+      : null;
+    if (!change) return;
+    const hasEventShape = typeof change.eventType === 'string' || 'new' in change || 'old' in change;
+    if (!hasEventShape) {
+      applySessionRow(change);
+      return;
+    }
+    const nextRow = change.new && typeof change.new === 'object' ? change.new : null;
+    if (nextRow && Object.keys(nextRow as Record<string, unknown>).length > 0) {
+      applySessionRow(nextRow);
+      return;
+    }
+    const removed = parseCallSession(change.old);
+    const activeCall = callRef.current;
+    if (!removed || !activeCall || activeCall.callId !== removed.call_id || activeCall.terminalStatus) return;
+    if (activeCall.phase === 'active' || activeCall.accepted) {
+      showTerminalStatus(activeCall.callId, 'ended', false);
+    } else {
+      finishCall('ended', false);
+    }
+  }, [applySessionRow, finishCall, showTerminalStatus]);
 
   const receiveSignal = useCallback(async (payload: unknown) => {
     if (!isCallSignal(payload) || payload.to !== currentUserId || payload.from === currentUserId) return;
@@ -1217,7 +1256,7 @@ export default function CallManager({
   }, [applyRemoteIceCandidate, applyStoredRemoteCandidates, currentUserId, fetchCallPeerProfile, finishCall, flushEarlyCandidates, sendSignal, setActiveCall, showTerminalStatus, startRingtone]);
 
   receiveSignalRef.current = payload => { void receiveSignal(payload); };
-  applySessionRowRef.current = rawRow => { applySessionRow(rawRow); };
+  applySessionRowRef.current = payload => { applySessionEvent(payload); };
 
   useEffect(() => {
     inboxReadyRef.current = false;
@@ -1280,13 +1319,13 @@ export default function CallManager({
         schema: 'public',
         table: 'call_sessions',
         filter: `recipient_id=eq.${currentUserId}`,
-      }, payload => { applySessionRowRef.current((payload as { new?: unknown }).new); })
+      }, payload => { applySessionRowRef.current(payload); })
       .on('postgres_changes', {
-        event: 'UPDATE',
+        event: '*',
         schema: 'public',
         table: 'call_sessions',
         filter: `caller_id=eq.${currentUserId}`,
-      }, payload => { applySessionRowRef.current((payload as { new?: unknown }).new); })
+      }, payload => { applySessionRowRef.current(payload); })
       .subscribe();
     return () => {
       void supabase.removeChannel(channel);

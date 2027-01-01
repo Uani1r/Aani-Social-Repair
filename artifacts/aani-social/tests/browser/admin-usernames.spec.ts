@@ -130,13 +130,47 @@ test.describe('قسم اليوزرات 390×844', () => {
     // زر المنح يظهر للأسماء المميزة غير الممنوحة فقط.
     await expect(page.locator('[data-testid="usernames-grant-b"]')).toBeVisible();
 
-    // الحجز اليدوي: حالة «محجوز» بلا زر منح ولا نافذة منح.
+    // الحجز اليدوي غير الممنوح له زر «منح» نفسه، وبلا شارة «ممنوح» بعد.
     const mhmdRow = manualRows.first();
-    await expect(mhmdRow.locator('[data-testid="usernames-row-reserved"]')).toHaveText('محجوز');
     await expect(mhmdRow.locator('[data-testid="usernames-row-granted"]')).toHaveCount(0);
     await expect(mhmdRow.locator('[data-testid="usernames-row-owner"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="usernames-grant-mhmd"]')).toBeVisible();
+  });
+
+  test('منح الحجز اليدوي: نافذة المنح نفسها ثم إعادة القراءة من الخادم والعدّادات لا تتغير', async ({ page }) => {
+    await openUsernames(page);
+
+    // الحجز اليدوي غير الممنوح: زر «منح» يفتح نافذة المنح الحالية (واحدة فقط).
+    await page.locator('[data-testid="usernames-grant-mhmd"]').click();
+    await expect(page.locator('[data-testid="console-modal"]')).toBeVisible();
+    await expect(page.locator('[data-testid="console-modal"]')).toContainText('منح اليوزر @mhmd');
+
+    await page.locator(SEARCH_INPUT).fill('target');
+    await page.locator(SEARCH_SUBMIT).click();
+    await page.locator('[data-testid="usernames-owner-target_two"]').click();
+    await expect(page.locator(CONFIRM_SUMMARY)).toContainText('@mhmd');
+    await expect(page.locator(CONFIRM_SUMMARY)).toContainText('@target_two');
+
+    const before = (await rpcCalls(page, 'aani_admin_grant_premium_username')).length;
+    const loadsBefore = (await rpcCalls(page, 'aani_admin_premium_usernames')).length;
+    await page.locator(CONFIRM_GRANT).click();
+    await expect(page.locator(SECTION_MESSAGE)).toContainText('تم منح اليوزر @mhmd للحساب @target_two.');
+    await expect(page.locator('[data-testid="console-modal"]')).toHaveCount(0);
+
+    // طلب منح واحد فقط، والقائمة أُعيدت قراءتها من الخادم.
+    expect((await rpcCalls(page, 'aani_admin_grant_premium_username')).length).toBe(before + 1);
+    await expect.poll(async () => (await rpcCalls(page, 'aani_admin_premium_usernames')).length)
+      .toBe(loadsBefore + 1);
+
+    // الحجز الممنوح يبقى في القائمة مع المالك وبلا زر منح، والعدّادات كما هي.
+    const mhmdRow = page.locator(`${ROWS}[data-kind="manual_reserved"]`).first();
+    await expect(mhmdRow.locator(USERNAMES)).toHaveText('@mhmd');
+    await expect(mhmdRow.locator('[data-testid="usernames-row-granted"]')).toHaveText('اليوزر ممنوح');
+    await expect(mhmdRow.locator('[data-testid="usernames-row-owner"]')).toContainText('@target_two');
     await expect(page.locator('[data-testid="usernames-grant-mhmd"]')).toHaveCount(0);
-    await expect(mhmdRow.locator('button')).toHaveCount(0);
+    await expect(page.locator(TOTAL)).toHaveText(arabicNumber(37));
+    await expect(page.locator(GRANTED)).toHaveText(arabicNumber(1));
+    await expect(page.locator(AVAILABLE)).toHaveText(arabicNumber(35));
   });
 
   test('زر المنح أقصى اليمين واليوزر إلى يساره، بلا قلب لكتابة اليوزر', async ({ page }) => {
@@ -255,9 +289,8 @@ test.describe('قسم اليوزرات 390×844', () => {
 
     const newRow = page.locator(`${ROWS}[data-kind="manual_reserved"]`).last();
     await expect(newRow.locator(USERNAMES)).toHaveText('@manualone');
-    await expect(newRow.locator('[data-testid="usernames-row-reserved"]')).toHaveText('محجوز');
-    await expect(newRow.locator('button')).toHaveCount(0);
-    await expect(page.locator('[data-testid="usernames-grant-manualone"]')).toHaveCount(0);
+    await expect(newRow.locator('[data-testid="usernames-row-granted"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="usernames-grant-manualone"]')).toBeVisible();
 
     // حجز ثانٍ متتابع بلا حد.
     await page.locator(RESERVE_INPUT).fill('manualtwo');

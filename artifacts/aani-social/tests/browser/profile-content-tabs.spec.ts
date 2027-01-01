@@ -239,19 +239,23 @@ test('التبويبات الخمس: ترتيب RTL وتساوي العرض وا
     expect(Math.abs(rect.width - total / 5)).toBeLessThan(1.5);
   }
 
-  // الأيقونات: الأربع الأصلية دون تغيير (26px، stroke 1.5، مساراتها الحالية)
-  // والجديدة بمساريها الحرفيين وviewBox وwidth/height=24 وstrokeWidth=1.8.
+  // الأيقونات: الخمس كلها بالمقاس نفسه (26px) وبسماكة الخط نفسها (1.5)
+  // وبنفس المسارات الحرفية لكل تبويب.
   const icons = await buttons.evaluateAll(nodes => nodes.map((node) => {
     const svg = node.querySelector('svg');
     if (!svg) throw new Error('tab icon is missing');
     const box = svg.getBoundingClientRect();
+    const glyph = svg.getBBox();
     return {
       viewBox: svg.getAttribute('viewBox'),
       widthAttr: svg.getAttribute('width'),
       heightAttr: svg.getAttribute('height'),
+      className: svg.getAttribute('class'),
       strokeWidthAttr: svg.getAttribute('stroke-width'),
       boxWidth: box.width,
       boxHeight: box.height,
+      glyphWidth: glyph.width,
+      glyphHeight: glyph.height,
       children: Array.from(svg.children).map((child) => ({
         tag: child.tagName.toLowerCase(),
         d: child.getAttribute('d'),
@@ -265,15 +269,29 @@ test('التبويبات الخمس: ترتيب RTL وتساوي العرض وا
     };
   }));
 
-  for (const index of [0, 2, 3, 4]) {
+  for (const index of [0, 1, 2, 3, 4]) {
     expect(icons[index].viewBox).toBe('0 0 24 24');
     expect(icons[index].widthAttr).toBeNull();
     expect(icons[index].heightAttr).toBeNull();
+    expect(icons[index].strokeWidthAttr).toBeNull();
+    expect(icons[index].className).toContain('h-[26px]');
+    expect(icons[index].className).toContain('w-[26px]');
     expect(icons[index].boxWidth).toBeCloseTo(26, 0);
     expect(icons[index].boxHeight).toBeCloseTo(26, 0);
     for (const child of icons[index].children) {
       expect(child.strokeWidth).toBe('1.5');
     }
+  }
+
+  // الحجم المرئي الفعلي لمسارات الأيقونة (getBBox بوحدات viewBox) متناسق مع
+  // الأيقونات المجاورة: لا أيقونة أصغر بصرياً بحجة اختلاف width/height وحده.
+  const glyphRatio = (index: number) => Math.max(
+    icons[index].glyphWidth / 24,
+    icons[index].glyphHeight / 24,
+  );
+  for (const index of [0, 2, 3, 4]) {
+    expect(Math.abs(glyphRatio(1) - glyphRatio(index))).toBeLessThanOrEqual(0.12);
+    expect(glyphRatio(1)).toBeGreaterThanOrEqual(0.6);
   }
   // المنشورات: أربع مستطيلات.
   expect(icons[0].children.map(child => child.tag)).toEqual(['rect', 'rect', 'rect', 'rect']);
@@ -295,13 +313,9 @@ test('التبويبات الخمس: ترتيب RTL وتساوي العرض وا
   expect(icons[4].children[0].d).toBe('M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z');
   expect(icons[4].children[1]).toMatchObject({ x: '2', y: '2', width: '20', height: '20', rx: '5' });
 
-  // المنشورات الكتابية: الأيقونة الجديدة حرفياً.
-  expect(icons[1].viewBox).toBe('0 0 24 24');
-  expect(icons[1].widthAttr).toBe('24');
-  expect(icons[1].heightAttr).toBe('24');
-  expect(icons[1].strokeWidthAttr).toBe('1.8');
-  expect(icons[1].boxWidth).toBeCloseTo(24, 0);
-  expect(icons[1].boxHeight).toBeCloseTo(24, 0);
+  // المنشورات الكتابية: الأيقونة نفسها بمساريها الحرفيين، بمقاس 26×26.
+  expect(icons[1].boxWidth).toBeCloseTo(26, 0);
+  expect(icons[1].boxHeight).toBeCloseTo(26, 0);
   expect(icons[1].children.map(child => child.tag)).toEqual(['path', 'path']);
   expect(icons[1].children.map(child => child.d)).toEqual([
     'M12 4H7.5A3.5 3.5 0 0 0 4 7.5v9A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5V12',

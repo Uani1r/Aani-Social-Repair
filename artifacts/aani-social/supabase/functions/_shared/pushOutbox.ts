@@ -59,6 +59,10 @@ export type SendOutcome = {
 export type DeliveryCompletion = {
   id: string;
   /**
+   * هوية تشغيل العامل الفريدة التي حجزت المهمة: شرط ملكية القفل في القاعدة.
+   */
+  worker: string;
+  /**
    * sent: نجح الإرسال. skipped: رمز غير صالح/جهاز غائب. failed: فشل نهائي.
    * pending: فشل مؤقت — يعود للمحاولة القادمة، والأجهزة التي نجحت لا تُعاد.
    */
@@ -90,11 +94,42 @@ export type ActorProfile = {
   avatarUrl: string;
 };
 
+/**
+ * طلب بوابة التفويض الخادمية لصف تسليم واحد: معرّفات فقط. المستلم والمتصل
+ * والمكالمة تقرؤها القاعدة من سجلاتها، فلا يُرسل العامل أي دليل مستقل.
+ */
+export type DispatchAuthorizationRequest = {
+  outboxId: string;
+  deliveryId: string;
+  worker: string;
+};
+
+/**
+ * نتيجة البوابة: allowed=true وحدها تسمح بالإرسال. reason سبب آمن قصير
+ * (بلا بيانات حساب) للتسجيل.
+ */
+export type DispatchAuthorization = {
+  allowed: boolean;
+  reason?: string;
+};
+
+/**
+ * أسباب رفض داخلية من جهة العامل (لا تُرسل إلى قاعدة البيانات).
+ */
+export const DISPATCH_AUTH_FAILED = 'dispatch_authorization_failed';
+export const DISPATCH_AUTH_INVALID = 'dispatch_invalid_response';
+
 export interface PushOutboxDeps {
   claim: (worker: string, limit: number) => Promise<OutboxTask[]>;
   ensureDeliveries: (outboxId: string) => Promise<DeliveryRow[]>;
   listPendingDeliveries: (outboxId: string) => Promise<DeliveryRow[]>;
   loadDevices: (deviceIds: string[]) => Promise<DeviceTokenRow[]>;
+  /**
+   * بوابة التفويض الخادمية (إلزامية): تُستدعى لكل صف تسليم على حدة بعد قراءة
+   * قائمة pending وقبل الإرسال. ردّ غير مسموح، أو خطأ، أو رد غير مفهوم = رفض
+   * إرسال (لا fallback يسمح بالإرسال عند غياب البوابة أو فشلها).
+   */
+  authorizeDispatch: (request: DispatchAuthorizationRequest) => Promise<DispatchAuthorization>;
   /**
    * يحمّل هوية صاحب الحدث بصلاحيات الخادم وحدها (service role)، اختيارياً:
    * غيابه أو فشله يعني نسخة عامة بلا اسم، لا إفشال المهمة.
@@ -550,6 +585,28 @@ function clampLimit(limit: number): number {
 }
 
 /**
+ * بوابة التفويض لكل صف تسليم: أي خطأ أو ردّ غير مفهوم أو غير مسموح = رفض.
+ * لا fallback: بلا ردّ allowed=true صريح لا يُستدعى الإرسال.
+ */
+async function authorizeDelivery(
+  deps: PushOutboxDeps,
+  worker: string,
+  outboxId: string,
+  deliveryId: string,
+): Promise<{ allowed: boolean; reason: string }> {
+  try {
+    const result = await deps.authorizeDispatch({ outboxId, deliveryId, worker });
+    if (result && typeof result === 'object' && result.allowed === true) {
+      return { allowed: true, reason: '' };
+    }
+    const reason = result && typeof result === 'object' ? safeText(result.reason) : '';
+    return { allowed: false, reason: reason || DISPATCH_AUTH_FAILED };
+  } catch {
+    return { allowed: false, reason: DISPATCH_AUTH_FAILED };
+  }
+}
+
+/**
  * معالجة دفعة واحدة: حجز، ضمان صفوف التسليم لكل جهاز نشط، إرسال لما لم ينجح
  * بعد فقط، ثم إنهاء المهمة والدفعة.
  */
@@ -618,6 +675,7 @@ export async function runPushOutboxBatch(
     let sentForTask = 0;
     let skippedForTask = 0;
     let failedForTask = 0;
+    let deniedForTask = 0;
     let retryable = false;
     let terminalError: string | null = null;
     let providerMessageId: string | undefined;
@@ -625,8 +683,30 @@ export async function runPushOutboxBatch(
     for (const delivery of pending) {
       const device = deviceById.get(delivery.device_token_id);
       if (!device) {
-        await deps.completeDelivery({ id: delivery.id, status: 'skipped', error: 'device_missing' });
+        await deps.completeDelivery({
+          id: delivery.id,
+          worker: workerName,
+          status: 'skipped',
+          error: 'device_missing',
+        });
         skippedForTask += 1;
+        continue;
+      }
+
+      // بوابة التفويض الخادمية: المرجع النهائي لكل إرسال. قائمة pending قد تكون
+      // قديمة (إخفاء الحساب أو إلغاء المهمة بعد قراءتها)، فلا تكفي وحدها.
+      const authorization = await authorizeDelivery(deps, workerName, task.id, delivery.id);
+      if (!authorization.allowed) {
+        // رفض: لا إرسال لهذا الجهاز، ولا إعادة محاولة للصف في هذه الدورة،
+        // ولا completeDelivery/completeOutbox قد يعيدان حالة قررها الخادم.
+        deniedForTask += 1;
+        deps.log({
+          event: 'dispatch_denied',
+          task_id: task.id,
+          delivery_id: delivery.id,
+          event_type: safeText(task.event_type),
+          reason: authorization.reason,
+        });
         continue;
       }
 
@@ -657,6 +737,7 @@ export async function runPushOutboxBatch(
         terminalError = terminalError || 'payload_too_large';
         await deps.completeDelivery({
           id: delivery.id,
+          worker: workerName,
           status: 'failed',
           error: 'payload_too_large',
         });
@@ -675,6 +756,7 @@ export async function runPushOutboxBatch(
         providerMessageId = providerMessageId || outcome.providerMessageId;
         await deps.completeDelivery({
           id: delivery.id,
+          worker: workerName,
           status: 'sent',
           providerMessageId: outcome.providerMessageId,
         });
@@ -685,6 +767,7 @@ export async function runPushOutboxBatch(
         skippedForTask += 1;
         await deps.completeDelivery({
           id: delivery.id,
+          worker: workerName,
           status: 'skipped',
           error: 'invalid_token',
           revokeToken: true,
@@ -698,6 +781,7 @@ export async function runPushOutboxBatch(
       // الأجهزة التي نجحت (sent) لا تدخل في قائمة pending ولا تُعاد.
       await deps.completeDelivery({
         id: delivery.id,
+        worker: workerName,
         status: outcome.retryable ? 'pending' : 'failed',
         error: outcome.error || 'send_failed',
       });
@@ -706,6 +790,28 @@ export async function runPushOutboxBatch(
     summary.sent += sentForTask;
     summary.skipped += skippedForTask;
     summary.failed += failedForTask;
+
+    // رفض التفويض: تُترك المهمة وفق الحالة التي قررتها قاعدة البيانات. لا
+    // completeOutbox هنا، فلا يُنهى أو يُعاد إحياء مهمة ألغاها الإخفاء، ولا
+    // تُعلَن مهمة ناجحة بلا دليل إرسال. المهمة الصالحة يُعيد حجزها العامل
+    // التالي بعد انتهاء نافذة القفل.
+    if (deniedForTask > 0) {
+      deps.log({
+        event: 'outbox_task',
+        task_id: task.id,
+        event_type: safeText(task.event_type),
+        devices: deliveries.length,
+        pending: pending.length,
+        sent: sentForTask,
+        skipped: skippedForTask,
+        failed: failedForTask,
+        denied: deniedForTask,
+        rescheduled: 0,
+        reason: 'dispatch_denied',
+        task_age_ms: taskAgeMs(task),
+      });
+      continue;
+    }
 
     // صف تسليم واحد على الأقل مضمون هنا: sent فقط عندما لا يوجد فشل،
     // والدليل هو صف تسليم منتهٍ (sent أو skipped) لا مجرد غياب الفشل.
@@ -752,6 +858,7 @@ export function constantTimeEquals(left: string, right: string): boolean {
 
 export type PushOutboxHandlerOptions = {
   secret: string;
+  /** بادئة تعريفية فقط (PUSH_WORKER_NAME)؛ لكل طلب تُلحق بها هوية UUID فريدة. */
   worker: string;
   limit?: number;
 };
@@ -762,7 +869,28 @@ const jsonResponse = (body: Record<string, unknown>, status = 200): Response =>
     headers: { 'content-type': 'application/json; charset=utf-8' },
   });
 
-/** معالج HTTP: POST + سرّ العامل، ثم دفعة واحدة. لا كشف للأسرار. */
+const WORKER_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * هوية تشغيل العامل: البادئة التعريفية ثم UUID فريد لكل طلب HTTP مقبول، مثل
+ * `push-outbox-edge:8f14e45f-...`. تشغيلان متزامنان بالبادئة نفسها يظهران في
+ * القاعدة بهويتين مختلفتين، فملكية القفل تخصّ التشغيل لا اسم البادئة.
+ * يفشل (يرمي) إذا تعذّر إنشاء معرّف فريد صالح، فلا يُحجز أي عمل بهوية ناقصة.
+ */
+export function createWorkerRunId(
+  prefix: string,
+  generate: () => string = () => crypto.randomUUID(),
+): string {
+  const base = safeText(prefix);
+  if (!base) throw new Error('push-outbox: worker prefix is required');
+  const unique = safeText(generate());
+  if (!WORKER_UUID_PATTERN.test(unique)) {
+    throw new Error('push-outbox: worker run identity is invalid');
+  }
+  return `${base}:${unique}`;
+}
+
+/** معالج HTTP: POST + سرّ العامل، ثم دفعة كهوية تشغيل فريدة. لا كشف للأسرار. */
 export function createPushOutboxHandler(
   deps: PushOutboxDeps,
   options: PushOutboxHandlerOptions,
@@ -776,8 +904,17 @@ export function createPushOutboxHandler(
       return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
     }
 
+    // الهوية الفريدة تُنشأ بعد التحقق من السر وقبل أي حجز: تعذّر إنشائها يوقف
+    // الطلب بلا claim ولا تفويض ولا إرسال.
+    let runWorker: string;
     try {
-      const summary = await runPushOutboxBatch(deps, options.worker, options.limit ?? 10);
+      runWorker = createWorkerRunId(options.worker);
+    } catch {
+      return jsonResponse({ ok: false, error: 'worker_identity_failed' }, 503);
+    }
+
+    try {
+      const summary = await runPushOutboxBatch(deps, runWorker, options.limit ?? 10);
       return jsonResponse({ ok: true, ...summary });
     } catch {
       return jsonResponse({ ok: false, error: 'worker_failed' }, 500);

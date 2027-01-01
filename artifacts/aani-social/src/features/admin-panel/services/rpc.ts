@@ -854,13 +854,24 @@ export interface AdminPremiumUsernameRow {
   ownerUsername: string | null;
 }
 
-/** صف حجز إداري يدوي من username_registry (لا يُمنح ولا يملك مالكاً). */
-export interface AdminManualReservedUsernameRow {
-  kind: 'manual_reserved';
-  username: string;
-  granted: false;
-  ownerUsername: null;
-}
+/**
+ * صف حجز إداري يدوي من username_registry: حالتان صريحتان لا ثالث لهما —
+ * غير ممنوح (granted=false وownerUsername=null) أو ممنوح لمالكه
+ * (granted=true وownerUsername اسم المالك، نص غير فارغ).
+ */
+export type AdminManualReservedUsernameRow =
+  | {
+    kind: 'manual_reserved';
+    username: string;
+    granted: false;
+    ownerUsername: null;
+  }
+  | {
+    kind: 'manual_reserved';
+    username: string;
+    granted: true;
+    ownerUsername: string;
+  };
 
 /** صف واحد في قائمة اليوزرات: اسم مميز أو حجز يدوي. */
 export type AdminUsernameRow = AdminPremiumUsernameRow | AdminManualReservedUsernameRow;
@@ -900,6 +911,10 @@ function readCount(value: unknown): number | null {
 /**
  * محلّل قائمة اليوزرات (premium ثم manual_reserved)؛ يتحقق من الحقول لكل نوع
  * ومن تطابق العدّادات والترتيب، وأي صف أو استجابة غير صالحة → null (fail-closed).
+ *
+ * الحجز اليدوي حالان صريحتان: غير ممنوح (granted=false وownerUsername=null)
+ * أو ممنوح لمالكه (granted=true وownerUsername نص غير فارغ). لا تُقبل صفوف
+ * مكررة ولا ترتيب غير صحيح ولا نوع مجهول ولا حقول متناقضة.
  */
 export function parseAdminPremiumUsernames(data: unknown): AdminPremiumUsernames | null {
   if (!isRecord(data) || data.ok !== true) return null;
@@ -911,6 +926,7 @@ export function parseAdminPremiumUsernames(data: unknown): AdminPremiumUsernames
   if (data.rows.length !== total) return null;
 
   const rows: AdminUsernameRow[] = [];
+  const seenUsernames = new Set<string>();
   let premiumCount = 0;
   let premiumGranted = 0;
   let manualCount = 0;
@@ -919,6 +935,11 @@ export function parseAdminPremiumUsernames(data: unknown): AdminPremiumUsernames
   for (const entry of data.rows) {
     if (!isRecord(entry)) return null;
     if (typeof entry.username !== 'string' || entry.username === '') return null;
+    // الصيغة نفسها التي يفرضها قيد username_registry_username_format.
+    if (!/^[a-z0-9_.]{1,32}$/.test(entry.username)) return null;
+    // لا تُقبل صفوف مكررة للاسم نفسه في القائمة.
+    if (seenUsernames.has(entry.username)) return null;
+    seenUsernames.add(entry.username);
     if (typeof entry.granted !== 'boolean') return null;
     if (entry.kind === 'premium') {
       // الصفوف المميزة أولاً وبلا رجوع إليها بعد بدء الحجوزات اليدوية.
@@ -940,9 +961,22 @@ export function parseAdminPremiumUsernames(data: unknown): AdminPremiumUsernames
     }
     if (entry.kind === 'manual_reserved') {
       manualSeen = true;
-      // الحجز اليدوي لا يُمنح ولا يملك مالكاً.
-      if (entry.granted !== false) return null;
-      if (entry.ownerUsername !== null) return null;
+      const owner = entry.ownerUsername;
+      if (entry.granted) {
+        // الممنوح: مالك صريح نص غير فارغ، وبلا نوع آخر.
+        if (typeof owner !== 'string' || owner === '') return null;
+        if (!/^[a-z0-9_.]{1,32}$/.test(owner)) return null;
+        manualCount += 1;
+        rows.push({
+          kind: 'manual_reserved',
+          username: entry.username,
+          granted: true,
+          ownerUsername: owner,
+        });
+        continue;
+      }
+      // غير الممنوح: المالك null حصراً.
+      if (owner !== null) return null;
       manualCount += 1;
       rows.push({
         kind: 'manual_reserved',
