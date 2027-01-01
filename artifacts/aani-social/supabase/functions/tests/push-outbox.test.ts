@@ -2188,3 +2188,67 @@ Deno.test("تعذّر إنشاء هوية العامل الفريدة يوقف �
   assertEqual(fake.state.sendCalls.length, 0, "nothing is sent");
   assertEqual(fake.state.tasks[0].status, "pending", "the task stays untouched for a later run");
 });
+
+Deno.test("critical handler failures log fixed messages without sensitive details", async () => {
+  const secret = "worker-secret";
+  const sensitive = "secret-token-value";
+  const originalConsoleError = console.error;
+  const calls: unknown[][] = [];
+  console.error = (...args: unknown[]) => {
+    calls.push(args);
+  };
+
+  try {
+    const identityFake = callFake();
+    identityFake.enqueue("outbox-identity", "notification", { notification_id: "notification-1", type: "like" });
+    const identityHandler = createPushOutboxHandler(identityFake.deps, {
+      secret,
+      worker: "",
+      limit: 10,
+    });
+    const identityResponse = await identityHandler(
+      new Request("https://edge.test/push-outbox", {
+        method: "POST",
+        headers: { "x-push-worker-secret": secret },
+      }),
+    );
+    assertEqual(identityResponse.status, 503, "identity failure stays closed");
+
+    const batchFake = callFake();
+    batchFake.deps.claim = async () => {
+      throw new Error(sensitive);
+    };
+    const batchHandler = createPushOutboxHandler(batchFake.deps, {
+      secret,
+      worker: "worker-1",
+      limit: 10,
+    });
+    const batchResponse = await batchHandler(
+      new Request("https://edge.test/push-outbox", {
+        method: "POST",
+        headers: { "x-push-worker-secret": secret },
+      }),
+    );
+    assertEqual(batchResponse.status, 500, "batch failure returns a generic error");
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  const messages = calls.map((call) => String(call[0]));
+  assert(
+    messages.includes("[push-outbox] critical worker identity failure"),
+    "identity failure is logged with the fixed message",
+  );
+  assert(
+    messages.includes("[push-outbox] critical batch execution failure"),
+    "batch failure is logged with the fixed message",
+  );
+  assert(
+    calls.every((call) => call.length === 1),
+    "critical logs do not include error objects or extra details",
+  );
+  assert(
+    !JSON.stringify(calls).includes(sensitive),
+    "critical logs do not expose thrown error details",
+  );
+});

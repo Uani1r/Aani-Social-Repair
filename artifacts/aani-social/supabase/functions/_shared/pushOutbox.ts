@@ -911,6 +911,7 @@ export function createPushOutboxHandler(
     try {
       runWorker = createWorkerRunId(options.worker);
     } catch {
+      console.error('[push-outbox] critical worker identity failure');
       return jsonResponse({ ok: false, error: 'worker_identity_failed' }, 503);
     }
 
@@ -918,6 +919,7 @@ export function createPushOutboxHandler(
       const summary = await runPushOutboxBatch(deps, runWorker, options.limit ?? 10);
       return jsonResponse({ ok: true, ...summary });
     } catch {
+      console.error('[push-outbox] critical batch execution failure');
       return jsonResponse({ ok: false, error: 'worker_failed' }, 500);
     }
   };

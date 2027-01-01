@@ -265,7 +265,7 @@ async function fetchFallbackSummaries(
     });
   }
 
-  // Count each user's save once if rows exist in both compatibility tables.
+  // Count each user's save once from the canonical bookmarks table.
   const savesCounts = new Map<string, number>();
   const seenSaves = new Set<string>();
   savedRows.forEach((row) => {
