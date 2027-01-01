@@ -7,10 +7,17 @@
  *     قبل النقطة)، ثم سكون هادئ وتكرار — بالهندسة نفسها وAaniWordmark وحده.
  *   - لا خلفية سوداء ولا دائرة ولا إطار: طبقة بصرية ثابتة (pointer-events: none)
  *     لا تدفع المحتوى ولا تعترض اللمس ولا تفتح شريطاً مخفياً.
- *   - في الرئيسية (anchor="logo") يُقاس موضعه من شعار Ani نفسه في الهيدر
- *     (.unified-wordmark-logo) بقياس getBoundingClientRect().bottom، فيظهر
- *     مباشرة أسفله بمسافة بصرية صغيرة وفي محوره الأفقي — لا أسفل شريط القصص
- *     ولا في منطقة Skeleton/المنشورات.
+ *   - في الرئيسية (anchor="logo") يُقاس موضعه من شعار Ani الأصلي في الهيدر
+ *     (.unified-top-header .unified-wordmark-logo) وحده بقياس
+ *     getBoundingClientRect().bottom، فيظهر مباشرة أسفله بمسافة 6px وفي محوره
+ *     الأفقي — لا يعتمد على أي شعار آخر داخل المحتوى ولا على بطاقة منشور أو
+ *     Skeleton. وإذا تعذّر قياس الشعار عاد إلى موضع CSS الثابت أعلى الشاشة مع
+ *     احترام safe-area-inset-top.
+ *   - المؤشر position: fixed، وقياس getBoundingClientRect() بإحداثيات نافذة
+ *     العرض يطابق نظام تموضع fixed نفسه: لا سلف يحوّل نظام الإحداثيات (لا
+ *     transform ولا filter ولا perspective على .app-frame أو #root)، ويُطبَّق
+ *     القياس في useLayoutEffect قبل الرسم الأول فلا يظهر المؤشر في موضع خاطئ
+ *     في WebKit أو Chromium. ويُعاد القياس عند تغيّر visualViewport أيضاً.
  *   - في البحث والريلز (anchor="header") يبقى الموضع كما كان: أسفل صف الهيدر
  *     (.unified-top-header).
  *   - بلا هيدر (الملف الشخصي، أو الهيدر المخفي): قرب أعلى الشاشة مع احترام
@@ -18,7 +25,7 @@
  *   - مع prefers-reduced-motion: الشعار كاملاً فوراً بلا تكرار (قاعدة الحركة
  *     الواحدة في index.css تغطي .aani-welcome-* نفسها).
  */
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
 
 import AaniWordmark from '@/components/AaniWordmark';
 import { AANI_WELCOME_TIMELINE } from '@/components/branding/aaniWelcomeTimeline';
@@ -32,9 +39,10 @@ export const AANI_REFRESH_CYCLE_MS = DRAW_MS + AANI_REFRESH_REST_MS;
 /** المسافة البصرية بين نهاية الشعار/صف الهيدر والشعار المتحرك. */
 export const AANI_REFRESH_ANCHOR_GAP_PX = 6;
 
-/** شعار Ani في الهيدر (الرئيسية: يُقاس منه موضع المؤشر). */
+/** شعار Ani في الهيدر (الرئيسية: يُقاس منه موضع المؤشر — لا شعار من المحتوى). */
 const HEADER_LOGO_SELECTOR = '.unified-top-header .unified-wordmark-logo';
-const ANY_LOGO_SELECTOR = '.unified-wordmark-logo';
+/** مرجع ثانٍ مطابق لشعار الهيدر نفسه فقط؛ لا يبحث في بطاقات المنشورات أو Skeleton. */
+const ANY_LOGO_SELECTOR = HEADER_LOGO_SELECTOR;
 const HEADER_ROW_SELECTOR = '.unified-top-header';
 
 /** مصدر القياس عند ظهور الهيدر: شعار Ani (الرئيسية) أو صف الهيدر (البحث والريلز). */
@@ -85,6 +93,9 @@ function measureBelowContent(anchor: AaniRefreshAnchor): IndicatorPlacement | nu
     if (logoBottom !== null) {
       return { top: logoBottom + AANI_REFRESH_ANCHOR_GAP_PX, anchor: 'logo' };
     }
+    // تعذّر قياس شعار الهيدر: لا نلجأ إلى أي عنصر محتوى؛ يبقى موضع CSS
+    // الاحتياطي الثابت أعلى الشاشة (مع احترام safe-area) هو الموضع.
+    return null;
   }
   const headerBottom = visibleBottomOf(HEADER_ROW_SELECTOR);
   if (headerBottom !== null) {
@@ -112,9 +123,11 @@ export default function AaniRefreshIndicator({
     return () => window.clearInterval(timer);
   }, [active]);
 
-  // الموضع يُقاس فعلياً من العنصر الظاهر (شعار Ani/صف الهيدر)، ويُعاد قياسه مع
-  // تغيّر حجم الشاشة أو موضع الهيدر بلا حلقة قياس مستمرة وبلا تغيير التخطيط.
-  useEffect(() => {
+  // الموضع يُقاس فعلياً من العنصر الظاهر (شعار Ani/صف الهيدر)، في useLayoutEffect
+  // ليُطبَّق قبل الرسم الأول (بلا وميض في موضع CSS البديل يختلف بين المتصفحات)،
+  // ويُعاد قياسه مع تغيّر حجم الشاشة أو موضع الهيدر أو visualViewport بلا حلقة
+  // قياس مستمرة وبلا تغيير التخطيط.
+  useLayoutEffect(() => {
     if (!active || !belowHeader) {
       setPlacement(null);
       return undefined;
@@ -140,9 +153,14 @@ export default function AaniRefreshIndicator({
     measure();
     window.addEventListener('resize', schedule);
     window.addEventListener('scroll', schedule, { passive: true });
+    const visualViewport = window.visualViewport ?? null;
+    visualViewport?.addEventListener('resize', schedule);
+    visualViewport?.addEventListener('scroll', schedule);
     return () => {
       window.removeEventListener('resize', schedule);
       window.removeEventListener('scroll', schedule);
+      visualViewport?.removeEventListener('resize', schedule);
+      visualViewport?.removeEventListener('scroll', schedule);
       if (frame) window.cancelAnimationFrame(frame);
     };
   }, [active, belowHeader, anchorMode]);
@@ -151,6 +169,7 @@ export default function AaniRefreshIndicator({
 
   // الموضع المقيس يتقدّم على قاعدة CSS؛ وبلا قياس يبقى الموضع الافتراضي (فوق).
   const anchor = placement?.anchor ?? (belowHeader ? anchorMode : 'top');
+  const logoFallbackToTop = belowHeader && anchorMode === 'logo' && placement === null;
   const style: CSSProperties | undefined = placement ? { top: `${placement.top}px` } : undefined;
 
   return (
@@ -158,6 +177,7 @@ export default function AaniRefreshIndicator({
       className={`aani-refresh-indicator${belowHeader ? ' is-below-header' : ''}`}
       style={style}
       data-aani-refresh-anchor={anchor}
+      data-aani-refresh-fallback={logoFallbackToTop ? 'top' : undefined}
       role="status"
       aria-live="polite"
       aria-label="جارٍ تحديث المحتوى"

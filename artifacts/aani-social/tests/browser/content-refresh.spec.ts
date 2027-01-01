@@ -32,6 +32,7 @@ import { waitForWelcomeToPass } from './welcomeWait';
 // ============================================================================
 
 const BOTTOM_NAV = 'nav.mobile-nav';
+const PAGE_SCROLLER = '#root';
 const TOP_BAR = '.unified-top-bar';
 const TOP_HEADER = '.unified-top-header';
 const INDICATOR = '.aani-refresh-indicator';
@@ -453,6 +454,43 @@ function rectsOverlap(a: MeasuredBox, b: MeasuredBox): boolean {
     && a.right > b.left + 0.5
     && a.top < b.bottom - 0.5
     && a.bottom > b.top + 0.5;
+}
+
+/** تمرير حاوية الرئيسية الفعلية (#root) إلى موضع محدّد — لا window.scrollTo. */
+async function scrollRootTo(page: Page, top: number): Promise<void> {
+  await page.evaluate(({ selector, value }) => {
+    const root = document.querySelector<HTMLElement>(selector);
+    if (!(root instanceof HTMLElement)) throw new Error('#root is not mounted');
+    root.scrollTo({ left: 0, top: value, behavior: 'auto' });
+    if (Math.abs(root.scrollTop - value) > 1) root.scrollTop = value;
+  }, { selector: PAGE_SCROLLER, value: top });
+}
+
+/** موضع التمرير الفعلي لحاوية الرئيسية #root. */
+async function readRootScrollTop(page: Page): Promise<number> {
+  return page.evaluate((selector) => {
+    const root = document.querySelector<HTMLElement>(selector);
+    return root ? root.scrollTop : -1;
+  }, PAGE_SCROLLER);
+}
+
+/** هل العنصر ظاهر بالكامل داخل نافذة العرض (أعلاه وأسفله داخل الشاشة)؟ */
+async function readFullyVisible(page: Page, selector: string) {
+  return page.evaluate((target) => {
+    const element = document.querySelector<HTMLElement>(target);
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    return {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+      width: rect.width,
+      height: rect.height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    };
+  }, selector);
 }
 
 /** قياس موضع المؤشر فعلياً: شعار Ani في الهيدر وصف الهيدر وشريط القصص والأزرار
@@ -1855,6 +1893,162 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(await refreshEvents(page), 'اللمس على رابط لا يبدأ تحديثاً').toBe(eventsAfterLoad);
     await expect(page.locator(INDICATOR)).toHaveCount(0);
     await releaseRefresh(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('الرئيسية: النقر المزدوج على الأيقونة يعيد #root إلى أعلى الصفحة فوراً قبل انتهاء التحديث ويظهر الهيدر والقصص كاملين', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 20 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    // تمرير #root الفعلي إلى موضع عميق يُخرج الهيدر وشريط القصص من الشاشة.
+    await scrollRootTo(page, 900);
+    await expect.poll(() => readRootScrollTop(page), { timeout: 5_000 }).toBeGreaterThan(600);
+    // الرجوع بضعة بكسلات يُظهر الشريط السفلي ليبقى قابلاً للنقر، والهيدر ما زال مخفياً.
+    await scrollRootTo(page, 850);
+    await expectBottomNavVisible(page);
+    await expect.poll(
+      () => page.locator(TOP_BAR).evaluate(bar => bar.getBoundingClientRect().bottom),
+      { timeout: 5_000 },
+    ).toBeLessThanOrEqual(0);
+    await expect.poll(
+      () => page.locator(STORY_STRIP).evaluate(strip => strip.getBoundingClientRect().bottom),
+      { timeout: 5_000 },
+    ).toBeLessThanOrEqual(0);
+
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
+    // فوراً وقبل تحرير طلب التحديث المعلّق: #root عادت إلى أعلى حاويتها الفعلية.
+    expect(await readRootScrollTop(page), '#root عند أعلى الصفحة فور النقر المزدوج').toBe(0);
+    await expect.poll(async () => refreshEvents(page), { timeout: 5_000 }).toBe(1);
+    await expectIndicatorVisible(page);
+
+    // الهيدر وشريط القصص ظاهران بالكامل أثناء التحديث.
+    const topBar = await readFullyVisible(page, TOP_BAR);
+    expect(topBar, 'الشريط العلوي مرسوم').not.toBeNull();
+    expect(topBar!.height, 'للشريط العلوي ارتفاع').toBeGreaterThan(0);
+    expect(topBar!.top, 'الشريط العلوي ظاهر بالكامل من الأعلى').toBeGreaterThanOrEqual(-0.5);
+    expect(topBar!.bottom, 'الشريط العلوي ظاهر بالكامل من الأسفل').toBeLessThanOrEqual(topBar!.viewportHeight + 0.5);
+    const stories = await readFullyVisible(page, STORY_STRIP);
+    expect(stories, 'شريط القصص مرسوم').not.toBeNull();
+    expect(stories!.height, 'لشريط القصص ارتفاع').toBeGreaterThan(0);
+    expect(stories!.top, 'شريط القصص ظاهر بالكامل من الأعلى').toBeGreaterThanOrEqual(-0.5);
+    expect(stories!.bottom, 'شريط القصص ظاهر بالكامل من الأسفل').toBeLessThanOrEqual(stories!.viewportHeight + 0.5);
+
+    // المؤشر أسفل شعار الهيدر، وليس فوق أول منشور أو بطاقته.
+    await expect.poll(async () => (await readIndicatorPosition(page))?.anchor ?? null, { timeout: 5_000 }).toBe('logo');
+    const position = await readIndicatorPosition(page);
+    expect(position, 'المؤشر وشعار الهيدر مرسومان').not.toBeNull();
+    expect(position!.logo, 'شعار الهيدر مرسوم').not.toBeNull();
+    const logoGap = position!.box.top - position!.logo!.bottom;
+    expect(logoGap, 'المؤشر أسفل شعار الهيدر بمسافة 6px').toBeGreaterThanOrEqual(4);
+    expect(logoGap, 'المؤشر أسفل شعار الهيدر بمسافة 6px').toBeLessThanOrEqual(8);
+    const firstPost = await readFullyVisible(page, '.post-card');
+    expect(firstPost, 'أول منشور مرسوم').not.toBeNull();
+    expect(position!.box.top, 'المؤشر أسفل الشعار وليس فوق أول منشور').toBeLessThan(firstPost!.top);
+    const firstPostBox: MeasuredBox = {
+      top: firstPost!.top,
+      bottom: firstPost!.bottom,
+      left: firstPost!.left,
+      right: firstPost!.right,
+      width: firstPost!.width,
+      height: firstPost!.height,
+      cx: firstPost!.left + firstPost!.width / 2,
+      cy: firstPost!.top + firstPost!.height / 2,
+    };
+    expect(rectsOverlap(position!.box, firstPostBox), 'المؤشر لا يتداخل مع بطاقة المنشور').toBe(false);
+
+    expect(await refreshEvents(page), 'طلب تحديث واحد فقط').toBe(1);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(await readRootScrollTop(page), '#root تبقى في أعلاها بعد انتهاء التحديث').toBe(0);
+    await expect(page.locator(TOP_BAR)).toBeVisible();
+    await expect(page.locator(STORY_STRIP)).toBeVisible();
+
+    // لا يُستعاد موضع التمرير القديم بعد التحديث.
+    await page.waitForTimeout(600);
+    expect(await readRootScrollTop(page), 'لا استعادة لموضع التمرير القديم').toBe(0);
+    expect(await refreshEvents(page), 'لا طلب تحديث ثانٍ').toBe(1);
+    const feedStorage = await page.evaluate(
+      key => window.sessionStorage.getItem(key),
+      `aani:feed-scroll:${ACCOUNT_A_ID}`,
+    );
+    expect(Number(feedStorage ?? 0), 'موضع تمرير الرئيسية المحفوظ صُفّر').toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('موضع مؤشر التحديث أثناء إعادة التحميل: 6px أسفل شعار الهيدر ولا يتداخل مع بطاقة المنشور', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+
+    // شعار دخيل داخل بطاقة منشور: المؤشر يجب ألا يقيسه ولا يعتمد عليه.
+    await page.evaluate(() => {
+      const post = document.querySelector<HTMLElement>('.post-card');
+      if (!post) throw new Error('missing post card');
+      const decoy = document.createElement('div');
+      decoy.className = 'unified-wordmark-logo refresh-decoy-logo';
+      decoy.style.cssText = 'display:block;width:140px;height:32px;margin-top:64px;';
+      post.appendChild(decoy);
+    });
+
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
+    await expectIndicatorVisible(page);
+    await expect.poll(async () => (await readIndicatorPosition(page))?.anchor ?? null, { timeout: 5_000 }).toBe('logo');
+    const position = await readIndicatorPosition(page);
+    expect(position, 'المؤشر وشعار الهيدر مرسومان').not.toBeNull();
+    expect(position!.logo, 'شعار الهيدر مرسوم').not.toBeNull();
+    const logoGap = position!.box.top - position!.logo!.bottom;
+    expect(Math.abs(logoGap - 6), 'مسافة 6px أسفل شعار الهيدر').toBeLessThanOrEqual(1.5);
+    expect(Math.abs(position!.box.cx - position!.logo!.cx), 'على محور شعار الهيدر').toBeLessThanOrEqual(3);
+
+    // لا يتداخل مع بطاقة المنشور، ولا يأخذ موضع الشعار الدخيل داخلها.
+    const firstPost = await readFullyVisible(page, '.post-card');
+    expect(firstPost, 'بطاقة المنشور مرسومة').not.toBeNull();
+    const firstPostBox: MeasuredBox = {
+      top: firstPost!.top,
+      bottom: firstPost!.bottom,
+      left: firstPost!.left,
+      right: firstPost!.right,
+      width: firstPost!.width,
+      height: firstPost!.height,
+      cx: firstPost!.left + firstPost!.width / 2,
+      cy: firstPost!.top + firstPost!.height / 2,
+    };
+    expect(rectsOverlap(position!.box, firstPostBox), 'المؤشر لا يتداخل مع بطاقة المنشور').toBe(false);
+    const decoy = await page.locator('.refresh-decoy-logo').evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    });
+    expect(position!.box.bottom, 'المؤشر فوق الشعار الدخيل').toBeLessThan(decoy.top);
+    expect(Math.abs(position!.box.top - decoy.top), 'المؤشر ليس عند شعار المحتوى').toBeGreaterThan(20);
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+
+    // تعذّر قياس شعار الهيدر (مخفي): موضع CSS الاحتياطي أعلى الشاشة مع safe-area، لا شعار المحتوى.
+    await page.evaluate(() => {
+      const logo = document.querySelector<HTMLElement>('.unified-top-header .unified-wordmark-logo');
+      if (logo) logo.style.display = 'none';
+    });
+    await holdRefresh(page);
+    await page.locator(`${BOTTOM_NAV} a[href="/feed"]`).dblclick();
+    await expectIndicatorVisible(page);
+    await expect(page.locator(INDICATOR)).toHaveAttribute('data-aani-refresh-fallback', 'top');
+    await expect.poll(async () => (await readIndicatorPosition(page))?.box.top ?? null, { timeout: 5_000 }).toBeLessThan(40);
+    const fallback = await readIndicatorPosition(page);
+    expect(fallback, 'المؤشر في الموضع الاحتياطي').not.toBeNull();
+    expect(fallback!.box.top, 'الاحتياطي أعلى الشاشة مع safe-area (12px)').toBeGreaterThanOrEqual(10);
+    expect(fallback!.box.top, 'الاحتياطي أعلى الشاشة مع safe-area (12px)').toBeLessThanOrEqual(14);
+    expect(fallback!.box.top, 'الاحتياطي لا يعتمد على شعار داخل المحتوى').toBeLessThan(decoy.top);
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
     expect(errors).toEqual([]);
   });
 
