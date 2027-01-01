@@ -79,13 +79,24 @@ export default function QiPurchasesScreen({
     let active = true;
     void (async () => {
       try {
-        const { data } = await supabase.auth.getUser();
-        if (active) setResolvedUserId(data.user?.id || '');
+        const { data, error } = await supabase.auth.getClaims();
+        if (error) throw error;
+        const claimsUserId =
+          typeof data?.claims?.sub === 'string'
+            ? data.claims.sub
+            : '';
+        if (active) {
+          setResolvedUserId(claimsUserId);
+        }
       } catch {
-        if (active) setResolvedUserId('');
+        if (active) {
+          setResolvedUserId('');
+        }
       }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [userId]);
 
   // حفظ تبويب العرض فقط (لا خطوات دفع ولا مفاتيح idempotency).
