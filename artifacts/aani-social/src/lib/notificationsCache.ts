@@ -30,6 +30,9 @@ type CacheEntry = {
 
 const cacheByUser = new Map<string, CacheEntry>();
 const readGenerationByUser = new Map<string, number>();
+// أقفال القراءة مستقلة عن وجود CacheEntry:
+// قد تنجح القراءة التلقائية لجلسة مستعادة لا تملك مدخلاً في الكاش بعد.
+const readLockedIdsByUser = new Map<string, Set<string>>();
 
 /** رقم جيل القراءة التلقائية الحالي للحساب (يتغير عند كل نجاح للقراءة التلقائية). */
 export function getNotificationsReadGeneration(userId: string): number {
@@ -77,11 +80,17 @@ export function writeNotificationsCache<T extends CacheableNotification>(
 ): void {
   if (!userId) return;
   const existing = cacheByUser.get(userId);
-  const lockedIds = new Set<string>(existing?.readLockedIds ?? []);
-  for (const id of options.releaseReadLockIds ?? []) lockedIds.delete(id);
-  // الحماية الفعلية لكل عنصر مقفول: أي كتابة عادية للكاش تحافظ على
-  // is_read=true للمعرّفات المقفولة، بغض النظر عن وقت بدء الجلب أو رقم الجيل.
-  // لا يُحرَّر القفل إلا بتراجع فردي صريح عبر releaseReadLockIds/الدالة أدناه.
+  const lockedIds = new Set<string>(
+    readLockedIdsByUser.get(userId) ?? existing?.readLockedIds ?? [],
+  );
+  for (const id of options.releaseReadLockIds ?? []) {
+    lockedIds.delete(id);
+  }
+  if (lockedIds.size > 0) {
+    readLockedIdsByUser.set(userId, lockedIds);
+  } else {
+    readLockedIdsByUser.delete(userId);
+  }
   const items = snapshot.items.map(item => {
     if (item.is_read !== true && lockedIds.has(item.id)) {
       return { ...item, is_read: true };
@@ -95,8 +104,8 @@ export function writeNotificationsCache<T extends CacheableNotification>(
     hasMore: snapshot.hasMore,
     updatedAt: now,
     stale: false,
-    readGeneration: existing?.readGeneration ?? getNotificationsReadGeneration(userId),
-    readLockedIds: lockedIds,
+    readGeneration: getNotificationsReadGeneration(userId),
+    readLockedIds: new Set(lockedIds),
   });
 }
 
@@ -128,13 +137,25 @@ export function markNotificationsCacheRead(userId: string, ids: Iterable<string>
   readGenerationByUser.set(userId, nextGeneration);
   const includedIds = new Set(ids);
   const entry = cacheByUser.get(userId);
+  // الأقفال تُحفظ حتى إذا لم يكن CacheEntry موجوداً.
+  const lockedIds = new Set<string>(
+    readLockedIdsByUser.get(userId) ?? entry?.readLockedIds ?? [],
+  );
+  for (const id of includedIds) {
+    if (id) lockedIds.add(id);
+  }
+  if (lockedIds.size > 0) {
+    readLockedIdsByUser.set(userId, lockedIds);
+  } else {
+    readLockedIdsByUser.delete(userId);
+  }
   if (entry) {
-    const lockedIds = new Set(entry.readLockedIds);
-    for (const id of includedIds) lockedIds.add(id);
     entry.items = entry.items.map(item => (
-      includedIds.has(item.id) ? { ...item, is_read: true } : item
+      includedIds.has(item.id)
+        ? { ...item, is_read: true }
+        : item
     ));
-    entry.readLockedIds = lockedIds;
+    entry.readLockedIds = new Set(lockedIds);
     entry.readGeneration = nextGeneration;
   }
   return nextGeneration;
@@ -143,6 +164,13 @@ export function markNotificationsCacheRead(userId: string, ids: Iterable<string>
 /** تحرير قفل القراءة لعنصر واحد بعد تراجع القراءة الفردية الفاشلة. */
 export function releaseNotificationsCacheReadLock(userId: string, id: string): void {
   if (!userId || !id) return;
+  const lockedIds = readLockedIdsByUser.get(userId);
+  lockedIds?.delete(id);
+  if (lockedIds && lockedIds.size > 0) {
+    readLockedIdsByUser.set(userId, lockedIds);
+  } else {
+    readLockedIdsByUser.delete(userId);
+  }
   cacheByUser.get(userId)?.readLockedIds.delete(id);
 }
 
@@ -151,10 +179,12 @@ export function clearNotificationsCache(userId?: string): void {
   if (typeof userId === 'string') {
     cacheByUser.delete(userId);
     readGenerationByUser.delete(userId);
+    readLockedIdsByUser.delete(userId);
     return;
   }
   cacheByUser.clear();
   readGenerationByUser.clear();
+  readLockedIdsByUser.clear();
 }
 
 function sortByNewest<T extends CacheableNotification>(items: T[]): T[] {

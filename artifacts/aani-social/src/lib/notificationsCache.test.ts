@@ -42,6 +42,46 @@ test('الكاش مفصول حسب المستخدم: كاش حساب لا يظه
   clearNotificationsCache();
 });
 
+test('أقفال القراءة التلقائية تبقى عند غياب CacheEntry وتُطبّق عند إنشاء الكاش لاحقاً', () => {
+  clearNotificationsCache();
+  // نجاح القراءة قبل إنشاء CacheEntry.
+  markNotificationsCacheRead('u1', ['a', 'b']);
+  assert.equal(readNotificationsCache('u1', 1000), null);
+  // يصل جلب لاحق ببيانات الخادم القديمة.
+  writeNotificationsCache('u1', {
+    items: [
+      row('a', '2026-01-03T00:00:00Z', false),
+      row('b', '2026-01-02T00:00:00Z', false),
+      row('c', '2026-01-01T00:00:00Z', false),
+    ],
+    offset: 3,
+    hasMore: true,
+  }, 1000);
+  const cached = readNotificationsCache<Row>('u1', 1000)!;
+  const byId = new Map(cached.items.map(item => [item.id, item]));
+  assert.equal(byId.get('a')!.is_read, true);
+  assert.equal(byId.get('b')!.is_read, true);
+  assert.equal(byId.get('c')!.is_read, false);
+  // التحرير الفردي لا يحرر قفل العنصر الآخر.
+  releaseNotificationsCacheReadLock('u1', 'a');
+  writeNotificationsCache('u1', {
+    items: [
+      row('a', '2026-01-03T00:00:00Z', false),
+      row('b', '2026-01-02T00:00:00Z', false),
+      row('c', '2026-01-01T00:00:00Z', false),
+    ],
+    offset: 3,
+    hasMore: true,
+  }, 2000);
+  const afterRelease = new Map(
+    readNotificationsCache<Row>('u1', 2000)!.items.map(item => [item.id, item]),
+  );
+  assert.equal(afterRelease.get('a')!.is_read, false);
+  assert.equal(afterRelease.get('b')!.is_read, true);
+  assert.equal(afterRelease.get('c')!.is_read, false);
+  clearNotificationsCache();
+});
+
 test('الاستعادة الفورية: النسخة الحديثة تُقرأ fresh بلا انتظار ولا طلب', () => {
   clearNotificationsCache();
   writeNotificationsCache('u1', {
@@ -376,34 +416,41 @@ test('النافذة: اللقطة قبل await، أقفال بالأقفال، 
   const source = readFileSync(new URL('../components/NotificationsModal.tsx', import.meta.url), 'utf8');
   // لا متغير عام يمنع تحديث كل الإشعارات.
   assert.doesNotMatch(source, /autoMarkedRef/, 'ما زال هناك متغير عام للقراءة التلقائية');
-  assert.match(source, /const autoReadSessionRef = useRef<\{ userId: string; ids: Set<string> \} \| null>\(null\);/);
+  assert.match(source, /const autoReadSessionRef = useRef<\{\s*userId: string;\s*ids: Set<string>;\s*status: 'pending' \| 'succeeded';\s*\} \| null>\(null\);/);
   assert.match(source, /const isSessionAutoRead = \(id: string\): boolean => \{/);
-  assert.match(source, /setAutoReadReady\(false\);\s*autoReadSessionRef\.current = null;/, 'مجموعة الجلسة تُلغى عند الإغلاق أو تبديل الحساب');
+  assert.match(source, /setAutoReadReadyUserId\(null\);\s*autoReadSessionRef\.current = null;\s*pendingAutoReadUpdatesRef\.current\.clear\(\);/, 'مجموعة الجلسة تُلغى عند الإغلاق أو تبديل الحساب');
   // اللقطة تُؤخذ قبل أول await وأن RPC يُستدعى بعدها.
   const autoReadStart = source.indexOf("supabase.rpc('mark_all_notifications_as_read')");
-  const snapshotIndex = source.lastIndexOf('autoReadSessionRef.current = { userId: currentUserId, ids: includedIds };', autoReadStart);
+  const snapshotIndex = source.lastIndexOf('autoReadSessionRef.current = readSession;', autoReadStart);
   assert.ok(snapshotIndex > -1, 'لقطة معرفات الجلسة غير موجودة');
   const between = source.slice(snapshotIndex, autoReadStart);
   assert.doesNotMatch(between, /await\s+supabase/, 'اللقطة يجب أن تؤخذ قبل أول await');
   const autoReadEffect = source.slice(snapshotIndex, source.indexOf('جلب صفحة اقتراحات واحدة', autoReadStart));
   assert.match(autoReadEffect, /markNotificationsCacheRead\(currentUserId, Array\.from\(includedIds\)\);/);
   assert.match(autoReadEffect, /marked = true;\s*\} catch \{/, 'نجاح المسار الاحتياطي يعامل مثل نجاح RPC');
-  assert.doesNotMatch(autoReadEffect, /replaceItems\(|itemsRef\.current\s*=|setItems\(/, 'القراءة التلقائية لا تغير العرض الحالي');
+  assert.match(autoReadEffect, /pendingAutoReadUpdatesRef\.current\.clear\(\);/, 'تحديثات UPDATE المؤجلة تُفرَّغ عند بدء الجلسة أو نجاحها أو فشلها');
+  assert.match(autoReadEffect, /autoReadSessionRef\.current = null;/, 'فشل المسارين يحرر جلسة القراءة');
+  assert.match(autoReadEffect, /readSession\.status = 'succeeded';/, 'النجاح يثبت حالة الجلسة ناجحة');
+  assert.doesNotMatch(
+    autoReadEffect.slice(0, autoReadEffect.indexOf('// فشل المسارين')),
+    /replaceItems\(|itemsRef\.current\s*=|setItems\(/,
+    'القراءة التلقائية لا تغير العرض الحالي في مسار النجاح',
+  );
   // رفع الحظر: إبطال الكاش ثم زيادة blockRefreshToken بلا جلب مباشر.
   const blockStart = source.indexOf('subscribeBlockChanged');
-  const blockEnd = source.indexOf('setAutoReadReady(false)', blockStart);
+  const blockEnd = source.indexOf('setAutoReadReadyUserId(null)', blockStart);
   const blockListener = source.slice(blockStart, blockEnd);
   assert.match(blockListener, /invalidateNotificationsCache\(currentUserId\);[\s\S]*setBlockRefreshToken\(token => token \+ 1\);/);
   assert.doesNotMatch(blockListener, /fetchPage\(/, 'مستمع الحظر لا يستدعي fetchPage مباشرة');
   // القراءة التلقائية تنتظر جاهزية أول عرض.
-  assert.match(source, /if \(!isOpen \|\| !supabaseConfigured \|\| !currentUserId \|\| !autoReadReady\) return undefined;/);
-  assert.match(source, /\}, \[isOpen, currentUserId, autoReadReady\]\);/);
+  assert.match(source, /autoReadReadyUserId !== currentUserId/);
+  assert.match(source, /\}, \[isOpen, currentUserId, autoReadReadyUserId\]\);/);
   // الجاهزية تُفعَّل بعد نجاح جلب الصفحة الأولى وليس في finally.
   const fetchStart = source.indexOf('fetchPage = async');
   const fetchEnd = source.indexOf('const loadMore = () =>', fetchStart);
   const fetchBody = source.slice(fetchStart, fetchEnd);
-  assert.doesNotMatch(fetchBody, /finally\s*\{[\s\S]*setAutoReadReady\(true\)/, 'جاهزية القراءة التلقائية ما زالت في finally');
-  assert.match(fetchBody, /if \(replace && offset === 0\) setAutoReadReady\(true\);/);
+  assert.doesNotMatch(fetchBody, /finally\s*\{[\s\S]*setAutoReadReadyUserId\(currentUserId\)/, 'جاهزية القراءة التلقائية ما زالت في finally');
+  assert.match(fetchBody, /if \(offset === 0\) setAutoReadReadyUserId\(currentUserId\);/);
   // فصل نسخة العرض عن نسخة الكاش: العرض يحفظ حالة الجلسة للمشمولين فقط،
   // والكاش يُبنى من بيانات الخادم والصفحات المحفوظة.
   assert.match(fetchBody, /if \(isSessionAutoRead\(item\.id\) && existingReadById\.has\(item\.id\)\)/);
@@ -414,7 +461,8 @@ test('النافذة: اللقطة قبل await، أقفال بالأقفال، 
   // أحداث UPDATE: المشمول بالجلسة يبقى بلا تغيير في العرض، وغير المشمول يصل للعرض والكاش.
   const updateStart = source.indexOf("event: 'UPDATE',\n        schema: 'public',\n        table: 'notifications'");
   const updateBody = source.slice(updateStart, updateStart + 1400);
-  assert.match(updateBody, /if \(isSessionAutoRead\(updated\.id\)\) return;/);
+  assert.match(updateBody, /readSession\.status === 'pending'/);
+  assert.match(updateBody, /pendingAutoReadUpdatesRef\.current\.set\(updated\.id, updated\.is_read\);/);
   assert.match(updateBody, /applyNotificationReadUpdate\(itemsRef\.current, updated\.id, updated\.is_read\)/);
   // القراءة الفردية: جيل عند البداية وحارس عند الفشل.
   const singleStart = source.indexOf('const markNotificationRead = async');

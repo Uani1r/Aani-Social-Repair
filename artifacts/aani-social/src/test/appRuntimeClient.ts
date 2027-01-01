@@ -725,9 +725,22 @@ function suggestionsShellNotificationsBuilder(
         const holder = window as unknown as {
           __aaniNotificationUpdates?: Array<Record<string, unknown>>;
           __aaniFailNotificationUpdateId?: string;
+          __aaniFailNotificationReadFallback?: boolean;
         };
         if (!Array.isArray(holder.__aaniNotificationUpdates)) holder.__aaniNotificationUpdates = [];
         holder.__aaniNotificationUpdates.push({ id: updateId, payload: updatePayload });
+        if (
+          holder.__aaniFailNotificationReadFallback
+          && updatePayload?.is_read === true
+        ) {
+          return {
+            data: null,
+            error: {
+              message: 'test notification read fallback failed',
+              code: 'P0001',
+            },
+          };
+        }
         if (holder.__aaniFailNotificationUpdateId && updateId === holder.__aaniFailNotificationUpdateId) {
           return { data: null, error: { message: 'test notification update failed', code: 'P0001' } };
         }

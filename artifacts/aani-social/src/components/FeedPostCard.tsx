@@ -96,10 +96,11 @@ function normalizeFeedPostComments(value: unknown): FeedPostComment[] {
   });
 }
 
-export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenComments, pendingState, onRetryPending, onDismissPending, isMainFeed = false, feedVideoPosts, initialVideoIndex = 0 }: {
+export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenComments, pendingState, onRetryPending, onDismissPending, isMainFeed = false, eagerFirstImage = false, feedVideoPosts, initialVideoIndex = 0 }: {
   post: Post;
   currentUserId: string;
   isMainFeed?: boolean;
+  eagerFirstImage?: boolean;
   feedVideoPosts?: Post[];
   initialVideoIndex?: number;
   onRefresh: () => void;
@@ -625,7 +626,7 @@ export default function FeedPostCard({ post, currentUserId, onRefresh, onOpenCom
                   <PostImagePreview
                     src={url}
                     alt=""
-                    loading={i === 0 ? 'eager' : 'lazy'}
+                    loading={eagerFirstImage && i === 0 ? 'eager' : 'lazy'}
                     className={isMainFeedImage ? 'post-image' : 'block h-full w-full select-none object-cover'}
                   />
                 )}

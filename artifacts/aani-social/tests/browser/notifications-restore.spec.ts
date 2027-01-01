@@ -572,11 +572,24 @@ function readSyncFixture() {
   };
 }
 
-async function installReadSyncFixture(page: Page, withReadControl = true): Promise<void> {
-  await page.addInitScript(({ fixture, control }) => {
+async function installReadSyncFixture(
+  page: Page,
+  withReadControl = true,
+  failReadFallback = false,
+): Promise<void> {
+  await page.addInitScript(({ fixture, control, failReadFallback: failFallback }) => {
     (window as unknown as { __aaniSuggestionsShellFixture?: unknown }).__aaniSuggestionsShellFixture = fixture;
     if (control) (window as unknown as { __aaniNotificationsReadControl?: unknown }).__aaniNotificationsReadControl = control;
-  }, { fixture: readSyncFixture(), control: withReadControl ? { defer: true, rpcCalls: 0 } : null });
+    if (failFallback) {
+      (window as unknown as {
+        __aaniFailNotificationReadFallback?: boolean;
+      }).__aaniFailNotificationReadFallback = true;
+    }
+  }, {
+    fixture: readSyncFixture(),
+    control: withReadControl ? { defer: true, rpcCalls: 0 } : null,
+    failReadFallback,
+  });
   await openShell(page);
   await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -743,4 +756,43 @@ test('تحديث إعدادات الإشعارات يعيد تصيير Shell ب�
   });
   await page.waitForTimeout(100);
   expect(await topics(), 'تغيير إعدادات الإشعارات لا ينشئ قناة Shell جديدة').toEqual([`aani-notifications-${CURRENT_USER_ID}`]);
+});
+
+test('فشل RPC والمسار الاحتياطي يعيد UPDATE المؤجل ولا يعلق جلسة القراءة', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installReadSyncFixture(page, true, true);
+  // انتظر بدء RPC القراءة التلقائية.
+  await expect.poll(async () => (await readControl(page))?.rpcCalls ?? 0).toBe(1);
+  const firstLabel = `${NOTIFICATION_ACTORS[0].display_name} أعجب بمنشورك`;
+  const secondLabel = `${NOTIFICATION_ACTORS[1].display_name} أعجب بمنشورك`;
+  // يصل UPDATE أثناء انتظار RPC؛ يجب تأجيله حتى نعرف نتيجة العملية.
+  await emitNotification(page, 'UPDATE', {
+    id: 'n-base-1',
+    is_read: true,
+  });
+  expect(
+    await cardClassByText(page, firstLabel),
+    'UPDATE المؤجل لا يخفي نقطة التمييز قبل معرفة نتيجة القراءة',
+  ).toContain(UNREAD_CLASS);
+  // يفشل RPC، ويفشل التحديث الاحتياطي أيضاً.
+  await page.evaluate(() => {
+    const control = (
+      window as unknown as {
+        __aaniNotificationsReadControl?: ReadControlState;
+      }
+    ).__aaniNotificationsReadControl;
+    if (control) control.fail = true;
+    control?.release?.();
+  });
+  // يجب إعادة تطبيق UPDATE الذي وصل أثناء الانتظار.
+  await expect.poll(async () => cardClassByText(page, firstLabel))
+    .toContain(READ_CLASS);
+  // يجب أن تكون الجلسة تحررت؛ UPDATE لاحق لا يُهمل.
+  await emitNotification(page, 'UPDATE', {
+    id: 'n-base-2',
+    is_read: true,
+  });
+  await expect.poll(async () => cardClassByText(page, secondLabel))
+    .toContain(READ_CLASS);
+  expect(pageErrors).toEqual([]);
 });

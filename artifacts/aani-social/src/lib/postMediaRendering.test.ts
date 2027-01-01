@@ -155,7 +155,14 @@ test('الصور خارج مجال العرض تُحمَّل كسولاً وال
   assert.match(preview, /loading=\{loading\}/);
   // بطاقة الخلاصة: أول صورة (الصورة الأولية) eager وبقية الشرائح lazy.
   const feedCard = read('components/FeedPostCard.tsx');
-  assert.match(feedCard, /loading=\{i === 0 \? 'eager' : 'lazy'\}/);
+  assert.match(feedCard, /eagerFirstImage = false/);
+  assert.match(feedCard, /loading=\{eagerFirstImage && i === 0 \? 'eager' : 'lazy'\}/);
+  const feedPage = read('pages/FeedPage.tsx');
+  assert.match(feedPage, /eagerFirstImage=\{index === 0\}/);
+  // لا يقتصر التأخير على تنزيل الصورة؛ يجب تأخير طلب التوقيع أيضاً.
+  assert.match(preview, /new IntersectionObserver/);
+  assert.match(preview, /rootMargin: '400px 0px'/);
+  assert.match(preview, /if \(loading === 'eager'\)/);
   // الريل النشط: صورته لا تنتظر التحميل الكسول.
   const reel = read('components/ReelSlide.tsx');
   assert.doesNotMatch(reel, /loading="lazy"/);

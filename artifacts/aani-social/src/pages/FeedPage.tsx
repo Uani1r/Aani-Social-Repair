@@ -212,6 +212,7 @@ export default function FeedPage({
               post={post}
               currentUserId={userId}
               isMainFeed
+              eagerFirstImage={index === 0}
               feedVideoPosts={post.type === 'reel' ? feedVideoPosts : undefined}
               initialVideoIndex={feedVideoIndexById.get(post.id) ?? 0}
               onRefresh={() => void refresh()}

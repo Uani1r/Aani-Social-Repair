@@ -29,23 +29,58 @@ export default function PostImagePreview({ src, alt, className, loading = 'lazy'
   // المشاركات). عند تفعيل التوقيع الإلزامي لا يُعرض رابط مخزّن ميت بدل الصورة:
   // الرابط الموقّع وحده، والفشل يُعلن نفسه بمساحة محايدة وضغطة إعادة محاولة.
   const [nonce, setNonce] = useState(0);
+  const mediaHostRef = useRef<HTMLSpanElement | null>(null);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => resolveMediaUrlSync(src));
   const [settled, setSettled] = useState<boolean>(() => resolveMediaUrlSync(src) !== null);
   useEffect(() => {
     let active = true;
+    let observer: IntersectionObserver | null = null;
     const immediate = resolveMediaUrlSync(src);
     setResolvedSrc(immediate);
     setSettled(immediate !== null);
-    void resolveMediaUrl(src).then(url => {
+    // الرابط المخزن الصالح لا يحتاج طلب توقيع جديد.
+    if (immediate) {
+      return () => {
+        active = false;
+      };
+    }
+    const startResolution = () => {
       if (!active) return;
-      // null يعني فشل التوقيع: يُثبَّت فشلاً صريحاً، ولا يُستبدل برابط مخزّن.
-      setResolvedSrc(url);
-      setSettled(true);
+      void resolveMediaUrl(src).then(url => {
+        if (!active) return;
+        // لا نعرض رابطاً مخزناً ميتاً عند فشل التوقيع.
+        setResolvedSrc(url);
+        setSettled(true);
+      });
+    };
+    // الصورة الأساسية الظاهرة فقط تبدأ التوقيع فوراً.
+    if (loading === 'eager') {
+      startResolution();
+      return () => {
+        active = false;
+      };
+    }
+    const host = mediaHostRef.current;
+    // احتياط للمتصفحات التي لا تدعم IntersectionObserver.
+    if (!host || typeof IntersectionObserver === 'undefined') {
+      startResolution();
+      return () => {
+        active = false;
+      };
+    }
+    observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer?.disconnect();
+      startResolution();
+    }, {
+      rootMargin: '400px 0px',
     });
+    observer.observe(host);
     return () => {
       active = false;
+      observer?.disconnect();
     };
-  }, [src, nonce]);
+  }, [src, nonce, loading]);
   const [isOpen, setIsOpen] = useState(false);
   const [scale, setScale] = useState(1);
   const holdTimerRef = useRef<number | null>(null);
@@ -90,31 +125,35 @@ export default function PostImagePreview({ src, alt, className, loading = 'lazy'
   if (!resolvedSrc) {
     if (!settled) {
       return (
-        <span
-          data-aani-media-state="pending"
-          aria-busy="true"
-          className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
-        >
-          <span className="text-xs text-zinc-500">{MEDIA_LOADING_LABEL}</span>
+        <span ref={mediaHostRef} className="relative block w-full">
+          <span
+            data-aani-media-state="pending"
+            aria-busy="true"
+            className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
+          >
+            <span className="text-xs text-zinc-500">{MEDIA_LOADING_LABEL}</span>
+          </span>
         </span>
       );
     }
     return (
-      <button
-        type="button"
-        data-aani-media-state="failed"
-        aria-label={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
-        title={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
-        className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
-        // مسح تهدئة الفشل (30 ثانية) قبل الطلب: بدونه تُرَدّ إعادة المحاولة
-        // من الذاكرة بلا محاولة فعلية، فيبقى الزر بلا أثر ظاهر.
-        onClick={() => {
-          forgetMediaFailure(src);
-          setNonce(value => value + 1);
-        }}
-      >
-        <span className="text-xs text-zinc-400">{MEDIA_FAILED_LABEL}</span>
-      </button>
+      <span ref={mediaHostRef} className="relative block w-full">
+        <button
+          type="button"
+          data-aani-media-state="failed"
+          aria-label={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
+          title={`${MEDIA_FAILED_LABEL}. ${MEDIA_RETRY_HINT}`}
+          className={`flex min-h-16 w-full items-center justify-center bg-zinc-900 ${className || ''}`}
+          // مسح تهدئة الفشل (30 ثانية) قبل الطلب: بدونه تُرَدّ إعادة المحاولة
+          // من الذاكرة بلا محاولة فعلية، فيبقى الزر بلا أثر ظاهر.
+          onClick={() => {
+            forgetMediaFailure(src);
+            setNonce(value => value + 1);
+          }}
+        >
+          <span className="text-xs text-zinc-400">{MEDIA_FAILED_LABEL}</span>
+        </button>
+      </span>
     );
   }
 
@@ -178,7 +217,7 @@ export default function PostImagePreview({ src, alt, className, loading = 'lazy'
   };
 
   return (
-    <>
+    <span ref={mediaHostRef} className="relative block w-full">
       <img
         src={resolvedSrc ?? undefined}
         alt={alt}
@@ -239,6 +278,6 @@ export default function PostImagePreview({ src, alt, className, loading = 'lazy'
         </div>,
         document.body,
       )}
-    </>
+    </span>
   );
 }
