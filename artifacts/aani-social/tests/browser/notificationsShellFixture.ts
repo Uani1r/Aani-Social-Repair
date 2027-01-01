@@ -368,7 +368,11 @@ export async function loadAllSuggestions(page: Page): Promise<void> {
 export async function openSuggestionProfileForRestore(page: Page, index: number): Promise<string> {
   const card = suggestionCardsOf(page).nth(index);
   const cardText = await card.innerText();
-  await card.locator('button[aria-label^="فتح ملف"]').click();
+  // النقر قرب زاوية منطقة الصورة لتجنب عنصر UsernamePopover
+  // الذي يغطي نقطة النقر الوسطى، مع استمرار النقر على زر فتح الملف الحقيقي.
+  await card.locator('button[aria-label^="فتح ملف"]').click({
+    position: { x: 12, y: 12 },
+  });
   await expect(page.getByTestId('profile-route')).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('profile-path')).toContainText('/profile/b0000000-');

@@ -11,6 +11,7 @@
  * aani_get_user_suggestions call in memory. No network, no Supabase project,
  * no real RPC and no secret.
  */
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Router as WouterRouter, Route, Switch, useLocation } from 'wouter';
 
@@ -81,11 +82,29 @@ function HarnessNotificationsModal(props: NotificationsModalProps) {
   return <NotificationsModal {...props} includeLegacyMessageCallNotifications />;
 }
 
-createRoot(document.getElementById('root')!).render(
-  <WouterRouter>
+function HarnessShell() {
+  const [profile, setProfile] = useState<Profile>(CURRENT_PROFILE);
+  // اختبار سلوكي لقناة Shell: تغيير إعدادات الإشعارات يعيد تصيير Shell بلا
+  // إنشاء قناة إشعارات جديدة (المستمع يقرأ أحدث قيمة من مرجع).
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ messagesEnabled?: boolean }>).detail;
+      if (!detail || typeof detail.messagesEnabled !== 'boolean') return;
+      setProfile((previous: Profile) => ({
+        ...previous,
+        notification_settings: {
+          ...(previous.notification_settings ?? {}),
+          messages: detail.messagesEnabled,
+        } as Profile['notification_settings'],
+      }));
+    };
+    window.addEventListener('aani:test-notification-settings', onChange);
+    return () => window.removeEventListener('aani:test-notification-settings', onChange);
+  }, []);
+  return (
     <Shell
       userId={CURRENT_USER_ID}
-      profile={CURRENT_PROFILE}
+      profile={profile}
       onProfileUpdate={() => undefined}
       onSignOut={() => undefined}
       onOpenComments={() => undefined}
@@ -101,5 +120,11 @@ createRoot(document.getElementById('root')!).render(
         <Route path="/"><FeedRoute /></Route>
       </Switch>
     </Shell>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(
+  <WouterRouter>
+    <HarnessShell />
   </WouterRouter>,
 );

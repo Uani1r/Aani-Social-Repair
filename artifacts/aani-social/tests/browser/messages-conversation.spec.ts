@@ -949,6 +949,57 @@ test.describe('رسائل: لوحة التشخيص تتحدث حياً', () => {
     );
     expect(entriesCount).toEqual(0);
   });
+  test('إعادة تصيير MessagesPage لا تنشئ قنوات Realtime مكررة والحدث يصل لأحدث handler', async ({ page }) => {
+    await page.goto('/messages-auth-test.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => {
+      const el = document.getElementById('messages-auth-harness');
+      return Boolean(el && el.children.length > 0);
+    }, undefined, { timeout: 20_000 });
+    await page.locator('#enter-conversation-alice').click();
+    await expect(page).toHaveURL('/messages/alice');
+    await page.waitForTimeout(600);
+
+    const channelTopics = () => page.evaluate(() => (
+      (window as unknown as { __aaniChannelLog?: Array<{ topic: string }> }).__aaniChannelLog ?? []
+    ).map(entry => entry.topic));
+    const before = await channelTopics();
+    const inboxBefore = before.filter(topic => topic.startsWith('messages-inbox-')).length;
+    const threadBefore = before.filter(topic => topic.startsWith('realtime-msgs-')).length;
+    expect(inboxBefore).toBeGreaterThan(0);
+    expect(threadBefore).toBeGreaterThan(0);
+
+    // إعادة تصيير حقيقية: كتابة في حقل الإرسال تم تغيير حالة React.
+    const composer = page.locator('form.messages-composer textarea, textarea').first();
+    if (await composer.count()) {
+      await composer.fill('نص يعيد التصيير');
+      await composer.fill('');
+    }
+    await page.waitForTimeout(300);
+    const after = await channelTopics();
+    expect(after.filter(topic => topic.startsWith('messages-inbox-')).length, 'قناة القائمة لا تتكرر بإعادة التصيير').toBe(inboxBefore);
+    expect(after.filter(topic => topic.startsWith('realtime-msgs-')).length, 'قناة الخيط لا تتكرر بإعادة التصيير').toBe(threadBefore);
+
+    // حدث Realtime يصل إلى أحدث handler فيجدول مزامنة REST (استعلام messages).
+    const queryCount = () => page.evaluate(() => (
+      (window as unknown as { __aaniRuntimeQueries?: Record<string, number> }).__aaniRuntimeQueries?.messages ?? 0
+    ));
+    const queriesBefore = await queryCount();
+    await page.evaluate((userId) => {
+      (window as unknown as {
+        __aaniTestAuthControl?: { emitPostgresChange?: (table: string, data: unknown) => void };
+      }).__aaniTestAuthControl?.emitPostgresChange?.('messages', {
+        eventType: 'INSERT',
+        new: {
+          id: 'm-realtime-latest-handler',
+          sender_id: 'alice',
+          recipient_id: userId,
+          content: 'حدث لحظي',
+          created_at: new Date().toISOString(),
+        },
+      });
+    }, 'a0000000-0000-4000-8000-00000000000a');
+    await expect.poll(queryCount, { timeout: 5_000 }).toBeGreaterThan(queriesBefore);
+  });
 });
 
 /*

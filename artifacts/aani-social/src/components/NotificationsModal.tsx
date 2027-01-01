@@ -32,6 +32,17 @@ import {
   shouldHandleRealtimeNotification,
 } from '@/lib/notificationVisibility';
 import type { NotificationItem } from '@/lib/appShared';
+import {
+  applyNotificationReadUpdate,
+  createNotificationRealtimeBatcher,
+  getNotificationsReadGeneration,
+  invalidateNotificationsCache,
+  markNotificationsCacheRead,
+  mergeNotificationInsert,
+  readNotificationsCache,
+  releaseNotificationsCacheReadLock,
+  writeNotificationsCache,
+} from '@/lib/notificationsCache';
 import { displayName, formatDate, type Profile, type ProfileNotificationSettings } from '@/lib/types';
 import { ADMIN_BROADCAST_TITLE, ADMIN_BROADCAST_TYPE } from '@/modules/admin-broadcast/adminBroadcast';
 
@@ -478,6 +489,13 @@ export default function NotificationsModal({
   });
   const [path, setLocation] = useLocation();
   const [items, setItems] = useState<NotificationEntry[]>([]);
+  // مرجع أحدث عناصر معروضة: تُبنى عليه تحديثات الكاش والـRealtime بلا إغلاق قديم.
+  const itemsRef = useRef<NotificationEntry[]>([]);
+  itemsRef.current = items;
+  const replaceItems = useCallback((next: NotificationEntry[]) => {
+    itemsRef.current = next;
+    setItems(next);
+  }, []);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
@@ -488,7 +506,25 @@ export default function NotificationsModal({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<(() => void) | null>(null);
   const cleanupAttemptedUsersRef = useRef(new Set<string>());
-  const autoMarkedRef = useRef(false);
+  // مجموعة معرفات القراءة التلقائية لجلسة الفتحة الحالية والحساب الحالي وحدها:
+  // تُلتقط قبل أول await لـRPC وتبقى حتى إغلاق النافذة أو تبديل الحساب.
+  // تُستخدم لحفظ نقاط التمييز في العرض وعدم تحويل INSERT جديد إلى مقروء.
+  const autoReadSessionRef = useRef<{
+    userId: string;
+    ids: Set<string>;
+    status: 'pending' | 'succeeded';
+  } | null>(null);
+  // تحديثات Realtime التي تصل أثناء تنفيذ القراءة التلقائية.
+  // تُعاد معالجتها إذا فشل RPC والتحديث الاحتياطي معاً.
+  const pendingAutoReadUpdatesRef = useRef(new Map<string, boolean>());
+  const isSessionAutoRead = (id: string): boolean => {
+    const session = autoReadSessionRef.current;
+    return session !== null && session.userId === currentUserId && session.ids.has(id);
+  };
+  // إشارة جاهزية الصفحة الأولى/الكاش/الجلسة المستعادة لهذه الفتحة والحساب الحالي:
+  // لا تُنفَّذ القراءة التلقائية قبل أن تعرف الجلسة أي إشعارات تعرضها، ولا تتكرر
+  // عند تغيّر blockRefreshToken أو إعادة التصيير.
+  const [autoReadReadyUserId, setAutoReadReadyUserId] = useState<string | null>(null);
 
   // اقتراحات المستخدمين: حالة وصفحات مستقلة تماماً عن الإشعارات.
   const [suggestions, setSuggestions] = useState<UserSuggestion[]>([]);
@@ -517,12 +553,28 @@ export default function NotificationsModal({
     if (detail.actorId && detail.actorId !== currentUserId) return;
     suggestionsSessionByUser.delete(currentUserId);
     if (detail.blocked) {
-      setItems(current => current.filter(item => item.actor_id !== detail.targetId));
+      const merged = itemsRef.current.filter(item => item.actor_id !== detail.targetId);
+      replaceItems(merged);
+      writeNotificationsCache<NotificationEntry>(currentUserId, {
+        items: merged,
+        offset: notificationOffsetRef.current,
+        hasMore: notificationHasMoreRef.current,
+      });
       setSuggestions(current => current.filter(row => row.id !== detail.targetId));
     } else {
+      // رفع الحظر: الكاش يبقى للعرض الفوري لكنه يصبح قديماً، فيُعاد جلب الصفحة
+      // الأولى بهدوء بعد زيادة blockRefreshToken.
+      invalidateNotificationsCache(currentUserId);
       setBlockRefreshToken(token => token + 1);
     }
-  }), [currentUserId]);
+  }), [currentUserId, replaceItems]);
+
+  // إشارة جاهزية القراءة التلقائية ومجموعة معرفاتها خاصة بفتح النافذة والحساب الحالي وحدهما.
+  useEffect(() => {
+    setAutoReadReadyUserId(null);
+    autoReadSessionRef.current = null;
+    pendingAutoReadUpdatesRef.current.clear();
+  }, [isOpen, currentUserId]);
 
   // استعادة جلسة الإشعارات عند الرجوع من وجهة داخلية فُتحت من إشعار.
   const notificationOffsetRef = useRef(0);
@@ -577,7 +629,7 @@ export default function NotificationsModal({
     notificationsSessionByUser.delete(currentUserId);
 
     setActiveFilter(saved.activeFilter);
-    setItems(saved.items);
+    replaceItems(saved.items);
 
     notificationOffsetRef.current = saved.offset;
     notificationHasMoreRef.current = saved.hasMore;
@@ -591,7 +643,7 @@ export default function NotificationsModal({
     restoreNotificationsRef.current = true;
 
     return true;
-  }, [currentUserId]);
+  }, [currentUserId, replaceItems]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -601,24 +653,45 @@ export default function NotificationsModal({
     restoreNotificationsRef.current = false;
     if (!supabaseConfigured) {
       setError('إعدادات Supabase غير مكتملة.');
-      setItems([]);
+      replaceItems([]);
       setLoading(false);
       setHasMore(false);
       return undefined;
     }
 
     let active = true;
-    let nextOffset = restoring ? notificationOffsetRef.current : 0;
-    let canLoadMore = restoring ? notificationHasMoreRef.current : true;
+    // كاش الذاكرة لهذا الحساب وحده: تُعرض نسخته فوراً بلا تحميل فارغ.
+    const cached = readNotificationsCache<NotificationEntry>(currentUserId);
+    let nextOffset = restoring
+      ? notificationOffsetRef.current
+      : cached
+        ? cached.offset
+        : 0;
+    let canLoadMore = restoring
+      ? notificationHasMoreRef.current
+      : cached
+        ? cached.hasMore
+        : true;
     let pageRequestInProgress = false;
     let realtimeRefreshPending = false;
     if (restoring) {
+      setAutoReadReadyUserId(currentUserId);
+      setLoading(false);
+      setLoadingMore(false);
+      setError('');
+      setReadError('');
+    } else if (cached) {
+      setAutoReadReadyUserId(currentUserId);
+      replaceItems(cached.items);
+      notificationOffsetRef.current = cached.offset;
+      notificationHasMoreRef.current = cached.hasMore;
+      setHasMore(cached.hasMore);
       setLoading(false);
       setLoadingMore(false);
       setError('');
       setReadError('');
     } else {
-      setItems([]);
+      replaceItems([]);
       setLoading(true);
       setLoadingMore(false);
       setHasMore(true);
@@ -628,12 +701,14 @@ export default function NotificationsModal({
       notificationHasMoreRef.current = true;
     }
 
-    let fetchPage: (offset: number, replace: boolean) => Promise<void>;
-    fetchPage = async (offset: number, replace: boolean) => {
+    let fetchPage: (offset: number, replace: boolean, quiet?: boolean) => Promise<void>;
+    fetchPage = async (offset: number, replace: boolean, quiet = false) => {
       if (!active || pageRequestInProgress || (!replace && offset !== 0 && !canLoadMore)) return;
+      // رقم جيل القراءة التلقائية وقت بدء الطلب (للتتبع؛ الحماية الفعلية بأقفال الكاش).
+      const readGenerationAtStart = getNotificationsReadGeneration(currentUserId);
       pageRequestInProgress = true;
-      if (replace) setLoading(true);
-      else setLoadingMore(true);
+      if (replace && !quiet) setLoading(true);
+      else if (!replace) setLoadingMore(true);
       setError('');
 
       try {
@@ -662,7 +737,7 @@ export default function NotificationsModal({
         if (!active) return;
         if (queryError) {
           setError(queryError.message);
-          if (replace) setItems([]);
+          if (replace) replaceItems([]);
           return;
         }
 
@@ -741,24 +816,64 @@ export default function NotificationsModal({
         }
 
         if (!active) return;
-        setItems(current => {
-          const existingIds = new Set(current.map(item => item.id));
-          const merged = replace
-            ? rows
-            : [...current, ...rows.filter(item => !existingIds.has(item.id))];
-          return merged.sort((left, right) => (
-            (Date.parse(right.created_at) || 0) - (Date.parse(left.created_at) || 0)
-            || right.id.localeCompare(left.id)
-          ));
+        const currentItems = itemsRef.current;
+        const existingIds = new Set(currentItems.map(item => item.id));
+        // نسخة العرض: تحافظ على حالة القراءة القديمة فقط للمعرّفات المشمولة
+        // بالقراءة التلقائية في الجلسة الحالية (تبقى نقاط التمييز حتى الإغلاق).
+        // الإشعارات الجديدة غير المشمولة تتبع is_read الذي أعاده الخادم.
+        const existingReadById = new Map(currentItems.map(item => [item.id, item.is_read]));
+        const displayedRows = rows.map(item => {
+          if (isSessionAutoRead(item.id) && existingReadById.has(item.id)) {
+            const existingRead = existingReadById.get(item.id);
+            return existingRead !== undefined && existingRead !== item.is_read
+              ? { ...item, is_read: existingRead }
+              : item;
+          }
+          return item;
         });
-        nextOffset = replace
-          ? offset + (data || []).length
-          : Math.max(nextOffset, offset + (data || []).length);
+        const rowIds = new Set(displayedRows.map(item => item.id));
+        // تحديث الصفحة الأولى لا يُسقط الصفحات المحمّلة سابقاً ولا ترتيبها:
+        // تُضاف العناصر المحفوظة غير الموجودة في نتيجة الخادم ثم يُعاد الترتيب.
+        const displayedMerged = replace
+          ? [...displayedRows, ...currentItems.filter(item => !rowIds.has(item.id))]
+          : [...currentItems, ...displayedRows.filter(item => !existingIds.has(item.id))];
+        displayedMerged.sort((left, right) => (
+          (Date.parse(right.created_at) || 0) - (Date.parse(left.created_at) || 0)
+          || right.id.localeCompare(left.id)
+        ));
+        replaceItems(displayedMerged);
+        nextOffset = Math.max(nextOffset, offset + (data || []).length);
         canLoadMore = (data || []).length === PAGE_SIZE;
         // مؤشرات الترقيم تُحدَّث بعد كل جلب ناجح كي تستمر «المزيد» من المكان الصحيح.
         notificationOffsetRef.current = nextOffset;
         notificationHasMoreRef.current = canLoadMore;
         setHasMore(canLoadMore);
+        // نسخة الكاش مفصولة عن نسخة العرض: تُبنى من بيانات الخادم والصفحات
+        // المحفوظة، ثم تفرض writeNotificationsCache أقفال القراءة التلقائية
+        // (فتبقى is_read=true للمقفول، وتأخذ الجديدة قيمة الخادم).
+        const savedCache = readNotificationsCache<NotificationEntry>(currentUserId);
+        const cacheById = new Map<string, NotificationEntry>();
+        const cacheSeed = replace
+          ? [...(savedCache?.items ?? []), ...currentItems]
+          : currentItems;
+        for (const item of cacheSeed) cacheById.set(item.id, item);
+        for (const item of rows) {
+          const previous = cacheById.get(item.id);
+          cacheById.set(item.id, previous ? { ...previous, ...item } : item);
+        }
+        const cacheMerged = Array.from(cacheById.values());
+        cacheMerged.sort((left, right) => (
+          (Date.parse(right.created_at) || 0) - (Date.parse(left.created_at) || 0)
+          || right.id.localeCompare(left.id)
+        ));
+        writeNotificationsCache<NotificationEntry>(currentUserId, {
+          items: cacheMerged,
+          offset: nextOffset,
+          hasMore: canLoadMore,
+        }, Date.now(), { readGenerationAtStart });
+        // أي جلب ناجح للصفحة الأولى يثبت جاهزية الحساب،
+        // حتى لو بدأ الطلب من Realtime قبل انتهاء التنظيف الأولي.
+        if (offset === 0) setAutoReadReadyUserId(currentUserId);
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'تعذر تحميل الإشعارات.');
       } finally {
@@ -777,7 +892,7 @@ export default function NotificationsModal({
     const loadMore = () => { void fetchPage(nextOffset, nextOffset === 0); };
     loadMoreRef.current = loadMore;
 
-    const loadInitialPage = async () => {
+    const loadInitialPage = async (quiet: boolean, skipFetch = false) => {
       if (!cleanupAttemptedUsersRef.current.has(currentUserId)) {
         cleanupAttemptedUsersRef.current.add(currentUserId);
         try {
@@ -787,11 +902,26 @@ export default function NotificationsModal({
           console.warn('[notifications] تعذر حذف الإشعارات القديمة:', cleanupError);
         }
       }
-      if (!active) return;
-      await fetchPage(0, true);
+      if (!active || skipFetch) return;
+      await fetchPage(0, true, quiet);
     };
 
-    if (!restoring) void loadInitialPage();
+    // تجميع أحداث INSERT المتقاربة في تحديث واحد: لا طلب صفحة أولى لكل حدث،
+    // ومعالجة الطلب المتداخل عبر pageRequestInProgress/realtimeRefreshPending تبقى كما هي.
+    const realtimeBatcher = createNotificationRealtimeBatcher(() => {
+      if (!active) return;
+      if (pageRequestInProgress) realtimeRefreshPending = true;
+      else void fetchPage(0, false);
+    });
+
+    if (restoring) {
+      // استعادة الجلسة المحفوظة كما هي بلا جلب صفحة أولى.
+    } else if (cached) {
+      // نسخة حديثة: عرض فوري بلا طلب. نسخة قديمة: عرض فوري ثم تحديث هادئ واحد.
+      void loadInitialPage(!cached.fresh, cached.fresh);
+    } else {
+      void loadInitialPage(false);
+    }
     const channel = supabase.channel(`aani-notifications-modal-${currentUserId}`)
       .on('postgres_changes', {
         event: 'INSERT',
@@ -800,10 +930,30 @@ export default function NotificationsModal({
         filter: `user_id=eq.${currentUserId}`,
       }, payload => {
         // إشعارات الرسائل/المكالمات القديمة لا تدخل القائمة ولا تُعيد الجلب.
-        const insertedType = (payload.new as { type?: unknown } | null)?.type;
+        const inserted = payload.new as Partial<NotificationEntry> | null;
+        const insertedType = inserted?.type;
         if (!shouldHandleRealtimeNotification(insertedType)) return;
-        if (pageRequestInProgress) realtimeRefreshPending = true;
-        else void fetchPage(0, false);
+        // طلبات المتابعة لها قسمها المستقل ولا تدخل قائمة الإشعارات (كما في الاستعلام).
+        if (insertedType === 'follow_request') return;
+        // تحديث الكاش والحالة المعروضة فوراً بلا انتظار الجلب.
+        if (inserted && typeof inserted.id === 'string' && typeof inserted.created_at === 'string') {
+          const entry: NotificationEntry = {
+            ...(inserted as NotificationEntry),
+            content: typeof inserted.content === 'string' ? inserted.content : '',
+            type: typeof inserted.type === 'string' ? inserted.type : '',
+            is_read: inserted.is_read === true,
+            created_at: inserted.created_at,
+          };
+          const merged = mergeNotificationInsert(itemsRef.current, entry);
+          replaceItems(merged);
+          writeNotificationsCache<NotificationEntry>(currentUserId, {
+            items: merged,
+            offset: notificationOffsetRef.current,
+            hasMore: notificationHasMoreRef.current,
+          });
+        }
+        // دفعة واحدة لكل الأحداث المتقاربة (لا طلب صفحة أولى لكل حدث).
+        realtimeBatcher.schedule();
       })
       .on('postgres_changes', {
         event: 'UPDATE',
@@ -813,14 +963,34 @@ export default function NotificationsModal({
       }, payload => {
         const updated = payload.new as { id?: unknown; is_read?: unknown };
         if (typeof updated.id !== 'string' || typeof updated.is_read !== 'boolean') return;
-        // أثناء جلسة القراءة التلقائية: لا تُمحَ نقاط التمييز من أحداث القاعدة
-        // — تختفي عند الإغلاق وإعادة الفتح كما هو مطلوب
-        if (autoMarkedRef.current) return;
-        setItems(current => current.map(item => item.id === updated.id ? { ...item, is_read: updated.is_read as boolean } : item));
+        // أثناء انتظار RPC نؤجل UPDATE للعناصر المشمولة.
+        // عند النجاح تبقى نقاط التمييز في العرض حتى الإغلاق.
+        // عند فشل المسارين نعيد تطبيق هذه التحديثات بدلاً من فقدانها.
+        const readSession = autoReadSessionRef.current;
+        if (
+          readSession
+          && readSession.userId === currentUserId
+          && readSession.ids.has(updated.id)
+        ) {
+          if (readSession.status === 'pending') {
+            pendingAutoReadUpdatesRef.current.set(updated.id, updated.is_read);
+          }
+          return;
+        }
+        // إشعار جديد غير مشمول (أو لم تنجح قراءته التلقائية): يصل تحديث الخادم
+        // إلى العرض والكاش كما هو.
+        const merged = applyNotificationReadUpdate(itemsRef.current, updated.id, updated.is_read);
+        replaceItems(merged);
+        writeNotificationsCache<NotificationEntry>(currentUserId, {
+          items: merged,
+          offset: notificationOffsetRef.current,
+          hasMore: notificationHasMoreRef.current,
+        });
       })
       .subscribe();
     return () => {
       active = false;
+      realtimeBatcher.cancel();
       if (loadMoreRef.current === loadMore) loadMoreRef.current = null;
       void supabase.removeChannel(channel);
     };
@@ -849,36 +1019,93 @@ export default function NotificationsModal({
     return () => window.removeEventListener('keydown', handleEscape);
   }, [isOpen, onClose]);
 
-  // القراءة التلقائية: عند فتح الشاشة تُعلَّم كل الإشعارات كمقروءة في القاعدة
-  // عبر RPC (mark_all_notifications_as_read) — فتتصفر شارة الجرس الخارجية،
-  // بينما تبقى نقاط التمييز ظاهرة في هذه الجلسة وتختفي عند الإغلاق وإعادة الفتح.
+  // القراءة التلقائية: تُنفذ بعد جاهزية بيانات الحساب الحالي فقط.
+  // تبقى نقاط التمييز في العرض خلال الجلسة، ويصبح الكاش مقروءاً عند النجاح.
   useEffect(() => {
-    if (!isOpen || !supabaseConfigured || !currentUserId) return undefined;
+    if (
+      !isOpen
+      || !supabaseConfigured
+      || !currentUserId
+      || autoReadReadyUserId !== currentUserId
+    ) {
+      return undefined;
+    }
     let active = true;
-    autoMarkedRef.current = false;
+    const currentCache = readNotificationsCache<NotificationEntry>(currentUserId);
+    const includedIds = new Set<string>([
+      ...itemsRef.current.map(item => item.id),
+      ...(currentCache?.items.map(item => item.id) ?? []),
+    ]);
+    const readSession: {
+      userId: string;
+      ids: Set<string>;
+      status: 'pending' | 'succeeded';
+    } = {
+      userId: currentUserId,
+      ids: includedIds,
+      status: 'pending',
+    };
+    autoReadSessionRef.current = readSession;
+    pendingAutoReadUpdatesRef.current.clear();
     void (async () => {
+      let marked = false;
       try {
         const { error: rpcError } = await supabase.rpc('mark_all_notifications_as_read');
         if (rpcError) throw rpcError;
-        if (active) autoMarkedRef.current = true;
+        marked = true;
       } catch {
-        // احتياط إن لم يُطبَّق ترحيل الدالة: تحديث مباشر بنطاق المستخدم
+        // لا نبدأ مساراً احتياطياً بعد إغلاق النافذة أو تبديل الحساب.
+        if (!active) return;
         try {
-          const { error: updateError } = await supabase
-            .from('notifications')
-            .update({ is_read: true })
-            .eq('user_id', currentUserId)
-            .eq('is_read', false);
-          if (updateError) throw updateError;
-          if (active) autoMarkedRef.current = true;
+          // المسار الاحتياطي يجب أن يحدّث فقط الإشعارات التي كانت
+          // موجودة عند بداية جلسة القراءة التلقائية.
+          // لا نسمح لإشعار وصل أثناء انتظار RPC بأن يصبح مقروءاً تلقائياً.
+          if (includedIds.size > 0) {
+            const { error: updateError } = await supabase
+              .from('notifications')
+              .update({ is_read: true })
+              .eq('user_id', currentUserId)
+              .in('id', Array.from(includedIds))
+              .eq('is_read', false);
+            if (updateError) throw updateError;
+          }
+          marked = true;
         } catch {
-          return; // فشل صامت: النقاط تبقى حتى إغلاق الشاشة
+          // فشل المسارين: تحرير جلسة القراءة وإعادة أحداث UPDATE المؤجلة.
+          if (active && autoReadSessionRef.current === readSession) {
+            autoReadSessionRef.current = null;
+            const deferredUpdates = Array.from(
+              pendingAutoReadUpdatesRef.current.entries(),
+            );
+            pendingAutoReadUpdatesRef.current.clear();
+            if (deferredUpdates.length > 0) {
+              let merged = itemsRef.current;
+              for (const [id, isRead] of deferredUpdates) {
+                merged = applyNotificationReadUpdate(merged, id, isRead);
+              }
+              replaceItems(merged);
+              writeNotificationsCache<NotificationEntry>(currentUserId, {
+                items: merged,
+                offset: notificationOffsetRef.current,
+                hasMore: notificationHasMoreRef.current,
+              });
+            }
+            setReadError('تعذر تحديث حالة قراءة الإشعارات.');
+          }
+          return;
         }
       }
-      if (active) setReadError('');
+      if (!active || !marked || autoReadSessionRef.current !== readSession) return;
+      // النجاح: لا نغير العرض الحالي؛ نثبت حالة الجلسة ناجحة ونحدّث الكاش.
+      readSession.status = 'succeeded';
+      pendingAutoReadUpdatesRef.current.clear();
+      markNotificationsCacheRead(currentUserId, Array.from(includedIds));
+      setReadError('');
     })();
-    return () => { active = false; autoMarkedRef.current = false; };
-  }, [isOpen, currentUserId]);
+    return () => {
+      active = false;
+    };
+  }, [isOpen, currentUserId, autoReadReadyUserId]);
 
   /**
    * جلب صفحة اقتراحات واحدة. مستقل عن الإشعارات: لا يعدّل items ولا منطقها،
@@ -1275,7 +1502,22 @@ export default function NotificationsModal({
 
   const markNotificationRead = async (item: NotificationEntry) => {
     if (item.is_read) return;
-    setItems(current => current.map(existing => existing.id === item.id ? { ...existing, is_read: true } : existing));
+    // جيل القراءة التلقائية وقت بدء التحديث الفردي: إن نجحت قراءة تلقائية
+    // أحدث أثناء الطلب فلا يرجع العنصر إلى false عند فشل التحديث الفردي.
+    const readGenerationAtStart = getNotificationsReadGeneration(currentUserId);
+    const markRead = (isRead: boolean) => {
+      const merged = applyNotificationReadUpdate(itemsRef.current, item.id, isRead);
+      replaceItems(merged);
+      // تراجع القراءة الفردية الفاشلة يحرر قفل القراءة التلقائية لهذا العنصر وحده
+      // حتى يعود is_read=false في الكاش، بلا تأثير على بقية العناصر.
+      if (!isRead) releaseNotificationsCacheReadLock(currentUserId, item.id);
+      writeNotificationsCache<NotificationEntry>(currentUserId, {
+        items: merged,
+        offset: notificationOffsetRef.current,
+        hasMore: notificationHasMoreRef.current,
+      }, Date.now(), isRead ? {} : { releaseReadLockIds: [item.id] });
+    };
+    markRead(true);
     if (!supabaseConfigured) return;
     const { error: updateError } = await supabase
       .from('notifications')
@@ -1283,7 +1525,9 @@ export default function NotificationsModal({
       .eq('id', item.id)
       .eq('user_id', currentUserId);
     if (updateError) {
-      setItems(current => current.map(existing => existing.id === item.id ? { ...existing, is_read: false } : existing));
+      if (getNotificationsReadGeneration(currentUserId) === readGenerationAtStart) {
+        markRead(false);
+      }
       setReadError('تعذر حفظ حالة الإشعار كمقروء. حاول مرة أخرى.');
     }
   };

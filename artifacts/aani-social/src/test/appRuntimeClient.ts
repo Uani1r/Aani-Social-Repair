@@ -688,6 +688,12 @@ function suggestionsShellNotificationsBuilder(
   let to = Number.MAX_SAFE_INTEGER;
   let limit: number | null = null;
   let columns = '';
+  // تتبع تحديثات الحالة الفردية للاختبار التكاملي: يُسجَّل كل update ويُفشل
+  // عمداً عند معرف محدد في `__aaniFailNotificationUpdateId`.
+  let updateCalled = false;
+  let updatePayload: AnyRecord | null = null;
+  let updateId: string | null = null;
+  let updateIds: string[] | null = null;
 
   const applySort = () => {
     if (orders.length === 0) {
@@ -714,11 +720,44 @@ function suggestionsShellNotificationsBuilder(
     if (limit !== null) return ordered.slice(0, limit);
     return ordered.slice(from, to + 1);
   };
-  const resolveResult = (): StubResult => ({
-    data: resolveList(),
-    error: null,
-    count: filtered.length,
-  });
+  const resolveResult = (): StubResult => {
+    if (updateCalled) {
+      if (typeof window !== 'undefined') {
+        const holder = window as unknown as {
+          __aaniNotificationUpdates?: Array<Record<string, unknown>>;
+          __aaniFailNotificationUpdateId?: string;
+          __aaniFailNotificationReadFallback?: boolean;
+        };
+        if (!Array.isArray(holder.__aaniNotificationUpdates)) holder.__aaniNotificationUpdates = [];
+        holder.__aaniNotificationUpdates.push({
+          id: updateId,
+          ids: updateIds,
+          payload: updatePayload,
+        });
+        if (
+          holder.__aaniFailNotificationReadFallback
+          && updatePayload?.is_read === true
+        ) {
+          return {
+            data: null,
+            error: {
+              message: 'test notification read fallback failed',
+              code: 'P0001',
+            },
+          };
+        }
+        if (holder.__aaniFailNotificationUpdateId && updateId === holder.__aaniFailNotificationUpdateId) {
+          return { data: null, error: { message: 'test notification update failed', code: 'P0001' } };
+        }
+      }
+      return { data: [], error: null, count: 0 };
+    }
+    return {
+      data: resolveList(),
+      error: null,
+      count: filtered.length,
+    };
+  };
 
   const builder: AnyRecord = {};
   for (const method of CHAINABLE_QUERY_METHODS) builder[method] = () => builder;
@@ -726,7 +765,13 @@ function suggestionsShellNotificationsBuilder(
     if (typeof selected === 'string') columns = selected;
     return builder;
   };
+  builder.update = (payload?: unknown) => {
+    updateCalled = true;
+    updatePayload = payload && typeof payload === 'object' ? (payload as AnyRecord) : {};
+    return builder;
+  };
   builder.eq = (column: string, value: unknown) => {
+    if (updateCalled && column === 'id') updateId = String(value);
     // صف لا يحمل العمود أصلاً (بيانات fixture قديمة) لا يُستبعد بفلتره.
     syncFilter(filtered.filter(row => row?.[column] === undefined || String(row?.[column]) === String(value)));
     return builder;
@@ -736,7 +781,12 @@ function suggestionsShellNotificationsBuilder(
     return builder;
   };
   builder.in = (column: string, values: unknown) => {
-    const allowed = new Set((Array.isArray(values) ? values : []).map(String));
+    const normalizedValues = Array.isArray(values) ? values.map(String) : [];
+    // تسجيل قائمة المعرّفات الفعلية التي يحدّدها تحديث القراءة الاحتياطي.
+    if (updateCalled && column === 'id') {
+      updateIds = normalizedValues;
+    }
+    const allowed = new Set(normalizedValues);
     syncFilter(filtered.filter(row => allowed.has(String(row?.[column]))));
     return builder;
   };
@@ -993,6 +1043,10 @@ function makeNetworkProbedBuilder(listResult: StubResult, rowResult: StubResult)
     builder[method] = () => builder;
   }
   const probe = async (): Promise<StubResult> => {
+    if (typeof window !== 'undefined') {
+      const holder = window as unknown as { __aaniProfileProbeAttempts?: number };
+      holder.__aaniProfileProbeAttempts = (holder.__aaniProfileProbeAttempts ?? 0) + 1;
+    }
     const onlineAtStart = typeof navigator !== 'undefined' ? navigator.onLine : true;
     try {
       const response = await fetch(`/app-runtime-test.html?__aani_offline_probe=${Date.now()}`, { cache: 'no-store' });
@@ -2109,6 +2163,33 @@ export function createAppRuntimeClient(config: AppRuntimeConfig): SupabaseClient
         if (name === 'aani_conversation_partner_suspended') {
           return Promise.resolve({ data: false, error: null });
         }
+      }
+      if (name === 'mark_all_notifications_as_read') {
+        const readControl = typeof window !== 'undefined'
+          ? (window as unknown as {
+            __aaniNotificationsReadControl?: {
+              rpcCalls?: number;
+              defer?: boolean;
+              fail?: boolean;
+              release?: () => void;
+            };
+          }).__aaniNotificationsReadControl
+          : undefined;
+        if (readControl) {
+          readControl.rpcCalls = (readControl.rpcCalls ?? 0) + 1;
+          if (readControl.defer) {
+            return new Promise<StubResult>(resolve => {
+              readControl.release = () => resolve({
+                data: null,
+                error: readControl.fail ? { message: 'test read rpc failed', code: 'P0001' } : null,
+              });
+            });
+          }
+          if (readControl.fail) {
+            return Promise.resolve({ data: null, error: { message: 'test read rpc failed', code: 'P0001' } });
+          }
+        }
+        return Promise.resolve({ data: null, error: null });
       }
       const suggestionsShellFixture = readSuggestionsShellFixture();
       if (suggestionsShellFixture && name === 'aani_get_user_suggestions') {

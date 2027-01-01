@@ -147,3 +147,43 @@ test('PostImagePreview shows the signed media URL and never builds a public one'
   assert.match(source, /data-aani-media-state="failed"/, 'a failed image must stay visible');
   assert.match(source, /\[nonce, setNonce\] = useState/, 'a retry asks for a new signed URL');
 });
+
+test('الصور خارج مجال العرض تُحمَّل كسولاً والصور الأولية والريل النشط بلا تأخير', () => {
+  // PostImagePreview: loading="lazy" افتراضاً، وتمرير eager للصورة الظاهرة.
+  const preview = read('components/PostImagePreview.tsx');
+  assert.match(preview, /loading = 'lazy'/);
+  assert.match(preview, /loading=\{loading\}/);
+  // بطاقة الخلاصة: أول صورة (الصورة الأولية) eager وبقية الشرائح lazy.
+  const feedCard = read('components/FeedPostCard.tsx');
+  assert.match(feedCard, /eagerFirstImage = false/);
+  assert.match(feedCard, /loading=\{eagerFirstImage && i === 0 \? 'eager' : 'lazy'\}/);
+  const feedPage = read('pages/FeedPage.tsx');
+  assert.match(feedPage, /eagerFirstImage=\{index === 0\}/);
+  // لا يقتصر التأخير على تنزيل الصورة؛ يجب تأخير طلب التوقيع أيضاً.
+  assert.match(preview, /new IntersectionObserver/);
+  assert.match(preview, /rootMargin: '400px 0px'/);
+  assert.match(preview, /if \(loading === 'eager'\)/);
+  // الريل النشط: صورته لا تنتظر التحميل الكسول.
+  const reel = read('components/ReelSlide.tsx');
+  assert.doesNotMatch(reel, /loading="lazy"/);
+  // رسائل المحادثة: الصورة والغلاف الكسولان يبقيان lazy كما هما.
+  assert.match(read('components/ChatImageMessage.tsx'), /loading="lazy"/);
+  const video = read('components/ChatVideoMessage.tsx');
+  assert.match(video, /poster=\{poster \?\? undefined\}/);
+  assert.match(video, /<SignedImage src=\{payload\.posterUrl\} alt="معاينة الفيديو" loading="lazy" \/>/);
+  // عنصر الفيديو في الرسالة لا يحمل src قبل ضغط المستخدم: لا تنزيل تلقائي للأصل.
+  const videoTag = video.slice(video.indexOf('<video'), video.indexOf('/>', video.indexOf('<video')));
+  assert.doesNotMatch(videoTag, /\bsrc=/);
+});
+
+test('غلاف فيديو ImageKit مصغرة /ik-thumbnail.jpg بلا طلب الملف الأصلي', async () => {
+  const { getImageKitVideoThumbnailUrl } = await import('./postMedia');
+  const video = 'https://ik.imagekit.io/anisocial/aani/u1/clip.mp4?tr=x#t=1';
+  const thumb = getImageKitVideoThumbnailUrl(video);
+  assert.equal(thumb, 'https://ik.imagekit.io/anisocial/aani/u1/clip.mp4/ik-thumbnail.jpg');
+  // الريل يستخدم المصغر كغلاف (poster) ويوقّع الغلاف عبر useMediaUrl نفسه.
+  const reel = read('components/ReelSlide.tsx');
+  assert.match(reel, /getImageKitVideoThumbnailUrl\(post\.media_url\)/);
+  assert.match(reel, /const signedStillUrl = useMediaUrl\(videoStillUrl\);/);
+  assert.match(reel, /poster=\{signedStillUrl \|\| undefined\}/);
+});

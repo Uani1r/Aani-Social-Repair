@@ -831,3 +831,49 @@ test('مسار التخزين يُحدّ طلب createSignedUrl بمهلة (في
   assert.equal(source.includes('storageSignTimeoutMs.value'), true);
   assert.equal(source.includes('export const STORAGE_SIGN_TIMEOUT_MS = 8_000;'), true);
 });
+
+test('الطلب المتزامن للمسار نفسه لا يُكرر توقيع ImageKit', async () => {
+  const raw = 'https://ik.imagekit.io/anisocial/aani/u-concurrent/photo.png';
+  let release!: (response: unknown) => void;
+  const pending = new Promise<unknown>(resolve => { release = resolve; });
+  const stub = stubSignPath({
+    getSession: async () => ({ data: { session: { access_token: 't' } }, error: null }),
+    fetch: async () => pending,
+  });
+  try {
+    const first = resolveMediaUrl(raw);
+    const second = resolveMediaUrl(raw);
+    // لا طلب ثانٍ قبل حلول الأول: الطلب الجاري نفسه يُعاد استخدامه.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(stub.calls.length, 1, 'توقيع المسار نفسه طُلب مرتين بالتوازي');
+    const signed = `${raw}?ik-t=4102444800&ik-s=${SIG}`;
+    release({ ok: true, status: 200, json: async () => ({ url: signed, expire: 4_102_444_800 }) });
+    assert.equal(await first, signed);
+    assert.equal(await second, signed);
+    assert.equal(stub.calls.length, 1, 'التوقيع المتزامن تكرر بعد الحلول');
+  } finally {
+    stub.restore();
+    forgetMediaFailure(raw);
+  }
+});
+
+test('الرابط المخزّن الصالح يُعرض بلا طلب توقيع جديد', async () => {
+  const stored = `${IMAGE}?ik-t=4102444800&ik-s=${SIG}&tr=q-auto,f-auto`;
+  assert.equal(imageKitSignatureState(stored), 'valid');
+  const stub = stubSignPath({
+    getSession: async () => {
+      throw new Error('لا جلسة متوقعة لرابط مخزّن صالح');
+    },
+    fetch: async () => {
+      throw new Error('لا طلب شبكة متوقع لرابط مخزّن صالح');
+    },
+  });
+  try {
+    assert.equal(resolveMediaUrlSync(stored), stored);
+    assert.equal(await resolveMediaUrl(stored), stored);
+    assert.equal(stub.calls.length, 0, 'رابط مخزّن صالح طُلب توقيعه من جديد');
+  } finally {
+    stub.restore();
+    forgetMediaFailure(stored);
+  }
+});

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import {
+  NOTIFICATION_ACTORS,
   buildNotificationsShellFixture,
   expectNoNotificationsDialog,
   expectSuggestionsRestored,
@@ -15,6 +16,7 @@ import {
   openNotificationActorProfile,
   openNotificationCard,
   openNotifications,
+  openShell,
   openSuggestionProfileForRestore,
   openSuggestionsTab,
   scrollNotificationsTo,
@@ -22,6 +24,7 @@ import {
   settleNotificationsList,
   suggestionCalls,
 } from './notificationsShellFixture';
+import { CURRENT_USER_ID } from './suggestionsShellFixture';
 
 // ============================================================================
 // Real Shell + real NotificationsModal integration: opening an internal
@@ -311,7 +314,8 @@ test('الفتح اليدوي بعد الاستعادة يبدأ جلسة جدي
   await goBackAndExpectNotificationsRestored(page, snapshot);
   await expect(notificationCards(page)).toHaveCount(26);
 
-  // إغلاق ثم فتح يدوي: جلب جديد للصفحة الأولى فقط.
+  // إغلاق ثم فتح يدوي: جلسة جديدة بلا استعمال الجلسة المحفوظة. الكاش الحديث
+  // (خلال مدة TTL القصيرة) يُعرض فوراً بعناصره الـ26 بلا جلب صفحة جديدة.
   await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.waitForTimeout(150);
@@ -319,12 +323,8 @@ test('الفتح اليدوي بعد الاستعادة يبدأ جلسة جدي
 
   await page.getByRole('button', { name: 'الإشعارات' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect.poll(async () => notificationCards(page).count()).toBe(20);
-  expect(await notificationPages(page)).toEqual([
-    ...pagesBeforeManualOpen,
-    { from: 0, to: 19 },
-  ]);
-  expect(await listOf(page).evaluate(element => element.scrollTop)).toBe(0);
+  await expect.poll(async () => notificationCards(page).count()).toBe(26);
+  expect(await notificationPages(page)).toEqual(pagesBeforeManualOpen);
   expect(pageErrors).toEqual([]);
 });
 
@@ -517,5 +517,361 @@ test('بعد الاستعادة، تنقّل جديد يحفظ الجلسة ال
   await expect.poll(() => currentRoute(page)).toContain('/profile/c0000000-');
   await goBackAndExpectNotificationsRestored(page, second);
   await expect(page.getByRole('tab', { name: ALL_TAB })).toHaveAttribute('aria-selected', 'false');
+  expect(pageErrors).toEqual([]);
+});
+
+// ============================================================================
+// تكامل القراءة التلقائية: RPC مع Realtime والجلب والعرض والكاش.
+// ============================================================================
+
+type ReadControlState = { rpcCalls?: number; defer?: boolean; fail?: boolean; release?: () => void };
+
+async function readControl(page: Page): Promise<ReadControlState | undefined> {
+  return page.evaluate(() => (window as unknown as {
+    __aaniNotificationsReadControl?: ReadControlState;
+  }).__aaniNotificationsReadControl);
+}
+
+async function cardClassByText(page: Page, label: string, index = 0): Promise<string> {
+  const card = page.locator('.aani-notifications-list > article')
+    .filter({ has: page.locator(`button[aria-label*="${label}"]`) })
+    .nth(index);
+  await expect(card).toBeVisible();
+  return (await card.getAttribute('class')) ?? '';
+}
+
+const FOLLOW_ACTION = 'بدأ بمتابعتك';
+
+const UNREAD_CLASS = 'bg-[#1a1a1a]';
+const READ_CLASS = 'bg-[#141414]';
+
+/** بيانات معزولة لاختبار القراءة التلقائية: إشعاران قديمان فقط بلا تكرار نصي. */
+function readSyncFixture() {
+  const base = buildNotificationsShellFixture();
+  const row = (id: string, actorId: string, createdAt: string) => ({
+    id,
+    user_id: CURRENT_USER_ID,
+    actor_id: actorId,
+    type: 'like',
+    content: 'أعجب بمنشورك',
+    is_read: false,
+    created_at: createdAt,
+    content_kind: null,
+    metadata: null,
+    reference_id: id,
+    entity_id: null,
+    comment_id: null,
+    post_id: id,
+  });
+  return {
+    ...base,
+    notifications: [
+      row('n-base-1', NOTIFICATION_ACTORS[0].id, '2026-12-27T12:00:00.000Z'),
+      row('n-base-2', NOTIFICATION_ACTORS[1].id, '2026-12-27T11:59:00.000Z'),
+    ],
+  };
+}
+
+async function installReadSyncFixture(
+  page: Page,
+  withReadControl = true,
+  failReadFallback = false,
+): Promise<void> {
+  await page.addInitScript(({ fixture, control, failReadFallback: failFallback }) => {
+    (window as unknown as { __aaniSuggestionsShellFixture?: unknown }).__aaniSuggestionsShellFixture = fixture;
+    if (control) (window as unknown as { __aaniNotificationsReadControl?: unknown }).__aaniNotificationsReadControl = control;
+    if (failFallback) {
+      (window as unknown as {
+        __aaniFailNotificationReadFallback?: boolean;
+      }).__aaniFailNotificationReadFallback = true;
+    }
+  }, {
+    fixture: readSyncFixture(),
+    control: withReadControl ? { defer: true, rpcCalls: 0 } : null,
+    failReadFallback,
+  });
+  await openShell(page);
+  await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(notificationCards(page).first()).toBeVisible();
+}
+
+
+async function emitNotification(page: Page, eventType: 'INSERT' | 'UPDATE', row: Record<string, unknown>) {
+  await page.evaluate(({ eventType: type, payload }) => {
+    (window as unknown as {
+      __aaniTestAuthControl?: { emitPostgresChange?: (table: string, data: unknown) => void };
+    }).__aaniTestAuthControl?.emitPostgresChange?.('notifications', { eventType: type, new: payload });
+  }, { eventType, payload: row });
+}
+
+test('القراءة التلقائية: التمييز يبقى أثناء RPC وبعده، وINSERT أثناءها لا يُعلَّم، والجلب بعدها لا يفسد الكاش', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installReadSyncFixture(page);
+  // القراءة التلقائية بدأت (RPC معلّق) بعد نجاح الصفحة الأولى.
+  await expect.poll(async () => (await readControl(page))?.rpcCalls ?? 0).toBe(1);
+
+  const existingOne = `${NOTIFICATION_ACTORS[0].display_name} أعجب بمنشورك`;
+  expect(await cardClassByText(page, existingOne), 'نقطة التمييز ظاهرة أثناء انتظار RPC').toContain(UNREAD_CLASS);
+
+  // INSERT أثناء انتظار RPC: يظهر فوراً غير مقروء.
+  await emitNotification(page, 'INSERT', {
+    id: 'n-inserted-during-rpc',
+    user_id: CURRENT_USER_ID,
+    actor_id: NOTIFICATION_ACTORS[2].id,
+    type: 'follow',
+    content: 'متابعة أثناء القراءة',
+    is_read: false,
+    created_at: '2026-12-27T13:00:00.000Z',
+    content_kind: null,
+    metadata: null,
+    reference_id: null,
+    comment_id: null,
+  });
+  expect(await cardClassByText(page, FOLLOW_ACTION, 0), 'INSERT أثناء RPC ظاهر غير مقروء').toContain(UNREAD_CLASS);
+
+  // نجاح RPC: العرض الحالي لا يتغير (تبقى نقاط التمييز حتى الإغلاق).
+  await page.evaluate(() => {
+    (window as unknown as { __aaniNotificationsReadControl?: ReadControlState }).__aaniNotificationsReadControl?.release?.();
+  });
+  await page.waitForTimeout(150);
+  expect(await cardClassByText(page, existingOne), 'التمييز باقٍ في الجلسة بعد نجاح القراءة').toContain(UNREAD_CLASS);
+  expect(await cardClassByText(page, FOLLOW_ACTION, 0), 'INSERT أثناء RPC لا يُعلَّم مقروءاً').toContain(UNREAD_CLASS);
+
+  // جلب يبدأ بعد نجاح القراءة (INSERT جديد يجدول الصفحة الأولى): الكاش محمي بالأقفال.
+  await emitNotification(page, 'INSERT', {
+    id: 'n-after-read',
+    user_id: CURRENT_USER_ID,
+    actor_id: NOTIFICATION_ACTORS[3].id,
+    type: 'follow',
+    content: 'متابعة بعد القراءة',
+    is_read: false,
+    created_at: '2026-12-27T14:00:00.000Z',
+    content_kind: null,
+    metadata: null,
+    reference_id: null,
+    comment_id: null,
+  });
+  await page.waitForTimeout(450);
+  expect(await cardClassByText(page, existingOne), 'الجلب بعد القراءة لا يخفي التمييز في العرض').toContain(UNREAD_CLASS);
+  // الأحدث (بعد القراءة) أولاً ثم (أثناء RPC) ثانياً.
+  expect(await cardClassByText(page, FOLLOW_ACTION, 0), 'الجديد بعد القراءة ظاهر غير مقروء').toContain(UNREAD_CLASS);
+  expect(await cardClassByText(page, FOLLOW_ACTION, 1), 'الجديد أثناء RPC ظاهر غير مقروء').toContain(UNREAD_CLASS);
+
+  // إغلاق ثم إعادة فتح: الكاش يستعيد الحالة الصحيحة (القديمة مقروءة، والجديدة غير مقروءة).
+  await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect.poll(async () => notificationCards(page).count()).toBe(4);
+  expect(await cardClassByText(page, FOLLOW_ACTION, 0), 'الجديد بعد القراءة يبقى غير مقروء في الكاش').toContain(UNREAD_CLASS);
+  expect(await cardClassByText(page, FOLLOW_ACTION, 1), 'INSERT أثناء RPC بقي غير مقروء في الكاش').toContain(UNREAD_CLASS);
+  expect(await cardClassByText(page, existingOne), 'العناصر القديمة صارت مقروءة في الكاش عند إعادة الفتح').toContain(READ_CLASS);
+  expect(pageErrors).toEqual([]);
+});
+
+test('تحديث إشعار جديد بعد نجاح القراءة يصل إلى العرض والكاش', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installReadSyncFixture(page);
+  await expect.poll(async () => (await readControl(page))?.rpcCalls ?? 0).toBe(1);
+  await page.evaluate(() => {
+    (window as unknown as { __aaniNotificationsReadControl?: ReadControlState }).__aaniNotificationsReadControl?.release?.();
+  });
+  await page.waitForTimeout(150);
+
+  const updateTarget = FOLLOW_ACTION;
+  // إشعار جديد غير مشمول بالقراءة التلقائية، ثم UPDATE من الخادم يعلّمه مقروءاً.
+  await emitNotification(page, 'INSERT', {
+    id: 'n-update-target',
+    user_id: CURRENT_USER_ID,
+    actor_id: NOTIFICATION_ACTORS[2].id,
+    type: 'follow',
+    content: 'إشعار جديد للتحديث',
+    is_read: false,
+    created_at: '2026-12-27T15:00:00.000Z',
+    content_kind: null,
+    metadata: null,
+    reference_id: null,
+    comment_id: null,
+  });
+  expect(await cardClassByText(page, updateTarget, 0)).toContain(UNREAD_CLASS);
+  await emitNotification(page, 'UPDATE', {
+    id: 'n-update-target',
+    user_id: CURRENT_USER_ID,
+    actor_id: NOTIFICATION_ACTORS[2].id,
+    type: 'follow',
+    content: 'إشعار جديد للتحديث',
+    is_read: true,
+    created_at: '2026-12-27T15:00:00.000Z',
+    content_kind: null,
+    metadata: null,
+    reference_id: null,
+    comment_id: null,
+  });
+  await expect.poll(async () => cardClassByText(page, updateTarget, 0)).toContain(READ_CLASS);
+
+  // الكاش استلم التحديث: إعادة الفتح تعرضه مقروءاً بلا جلب جديد.
+  await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect.poll(async () => notificationCards(page).count()).toBe(3);
+  expect(await cardClassByText(page, updateTarget, 0)).toContain(READ_CLASS);
+  expect(pageErrors).toEqual([]);
+});
+
+test('فشل الصفحة الأولى لا يشغّل القراءة التلقائية ولا RPC', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installNotificationsShellFixture(page);
+  await page.addInitScript(() => {
+    (window as unknown as { __aaniNotificationsReadControl?: unknown }).__aaniNotificationsReadControl = {
+      defer: false,
+      rpcCalls: 0,
+    };
+    (window as unknown as { __aaniFailTable?: string }).__aaniFailTable = 'notifications';
+  });
+  await openShell(page);
+  await page.getByRole('button', { name: 'الإشعارات' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.waitForTimeout(500);
+  expect((await readControl(page))?.rpcCalls ?? 0, 'لا RPC قراءة تلقائية بلا قائمة محمّلة').toBe(0);
+  await expect(notificationCards(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'الإشعارات', exact: true })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('تحديث إعدادات الإشعارات يعيد تصيير Shell بلا إنشاء قناة إشعارات جديدة', async ({ page }) => {
+  await installNotificationsShellFixture(page);
+  await openShell(page);
+  const topics = async () => page.evaluate(() => (
+    (window as unknown as { __aaniChannelLog?: Array<{ topic: string }> }).__aaniChannelLog ?? []
+  ).map(entry => entry.topic).filter(topic => topic.startsWith('aani-notifications-')));
+  await expect.poll(topics).toEqual([`aani-notifications-${CURRENT_USER_ID}`]);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('aani:test-notification-settings', { detail: { messagesEnabled: false } }));
+  });
+  await page.waitForTimeout(100);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('aani:test-notification-settings', { detail: { messagesEnabled: true } }));
+  });
+  await page.waitForTimeout(100);
+  expect(await topics(), 'تغيير إعدادات الإشعارات لا ينشئ قناة Shell جديدة').toEqual([`aani-notifications-${CURRENT_USER_ID}`]);
+});
+
+test('فشل RPC والمسار الاحتياطي يعيد UPDATE المؤجل ولا يعلق جلسة القراءة', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installReadSyncFixture(page, true, true);
+  // انتظر بدء RPC القراءة التلقائية.
+  await expect.poll(async () => (await readControl(page))?.rpcCalls ?? 0).toBe(1);
+  const firstLabel = `${NOTIFICATION_ACTORS[0].display_name} أعجب بمنشورك`;
+  const secondLabel = `${NOTIFICATION_ACTORS[1].display_name} أعجب بمنشورك`;
+  // يصل UPDATE أثناء انتظار RPC؛ يجب تأجيله حتى نعرف نتيجة العملية.
+  await emitNotification(page, 'UPDATE', {
+    id: 'n-base-1',
+    is_read: true,
+  });
+  expect(
+    await cardClassByText(page, firstLabel),
+    'UPDATE المؤجل لا يخفي نقطة التمييز قبل معرفة نتيجة القراءة',
+  ).toContain(UNREAD_CLASS);
+  // يفشل RPC، ويفشل التحديث الاحتياطي أيضاً.
+  await page.evaluate(() => {
+    const control = (
+      window as unknown as {
+        __aaniNotificationsReadControl?: ReadControlState;
+      }
+    ).__aaniNotificationsReadControl;
+    if (control) control.fail = true;
+    control?.release?.();
+  });
+  // يجب إعادة تطبيق UPDATE الذي وصل أثناء الانتظار.
+  await expect.poll(async () => cardClassByText(page, firstLabel))
+    .toContain(READ_CLASS);
+  // يجب أن تكون الجلسة تحررت؛ UPDATE لاحق لا يُهمل.
+  await emitNotification(page, 'UPDATE', {
+    id: 'n-base-2',
+    is_read: true,
+  });
+  await expect.poll(async () => cardClassByText(page, secondLabel))
+    .toContain(READ_CLASS);
+  expect(pageErrors).toEqual([]);
+});
+
+test('المسار الاحتياطي يحدّث معرّفات اللقطة فقط ولا يعلّم INSERT اللاحق', async ({ page }) => {
+  const pageErrors = trackPageErrors(page);
+  await installReadSyncFixture(page, true, false);
+  // تأكد أن RPC بدأ وما زال معلقاً.
+  await expect.poll(async () => (
+    (await readControl(page))?.rpcCalls ?? 0
+  )).toBe(1);
+  // إشعار جديد يصل بعد التقاط includedIds.
+  await emitNotification(page, 'INSERT', {
+    id: 'n-inserted-during-fallback',
+    user_id: CURRENT_USER_ID,
+    actor_id: NOTIFICATION_ACTORS[2].id,
+    type: 'follow',
+    content: 'إشعار وصل أثناء انتظار القراءة',
+    is_read: false,
+    created_at: '2026-12-27T16:00:00.000Z',
+    content_kind: null,
+    metadata: null,
+    reference_id: null,
+    comment_id: null,
+  });
+  // نجعل RPC يفشل، ثم نسمح للمسار الاحتياطي بالنجاح.
+  await page.evaluate(() => {
+    const control = (
+      window as unknown as {
+        __aaniNotificationsReadControl?: ReadControlState;
+      }
+    ).__aaniNotificationsReadControl;
+    if (control) control.fail = true;
+    control?.release?.();
+  });
+  // انتظر تسجيل التحديث الاحتياطي فعلياً.
+  await expect.poll(async () => page.evaluate(() => (
+    (window as unknown as {
+      __aaniNotificationUpdates?: Array<{
+        ids?: string[] | null;
+        payload?: Record<string, unknown>;
+      }>;
+    }).__aaniNotificationUpdates?.length ?? 0
+  ))).toBeGreaterThan(0);
+  const updates = await page.evaluate(() => (
+    (window as unknown as {
+      __aaniNotificationUpdates?: Array<{
+        ids?: string[] | null;
+        payload?: Record<string, unknown>;
+      }>;
+    }).__aaniNotificationUpdates ?? []
+  ));
+  const fallbackUpdate = updates[updates.length - 1];
+  expect(fallbackUpdate.payload).toEqual({ is_read: true });
+  expect(
+    [...(fallbackUpdate.ids ?? [])].sort(),
+    'المسار الاحتياطي يجب أن يحدّث معرّفات اللقطة القديمة فقط',
+  ).toEqual(['n-base-1', 'n-base-2']);
+  expect(
+    fallbackUpdate.ids,
+    'إشعار وصل بعد بداية القراءة يجب ألا يدخل في تحديث المسار الاحتياطي',
+  ).not.toContain('n-inserted-during-fallback');
+  // أغلق وأعد فتح النافذة للتحقق من حالة الكاش.
+  await page.getByRole('button', { name: 'إغلاق الإشعارات' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  // الإشعار الجديد يجب أن يبقى غير مقروء بعد إعادة الفتح.
+  await expect.poll(async () => notificationCards(page).count()).toBe(3);
+  // صف INSERT اللحظي لا يحمل اسم الفاعل (مثل اختبار القراءة التلقائية أعلاه).
+  const newNotificationLabel = FOLLOW_ACTION;
+  expect(
+    await cardClassByText(page, newNotificationLabel),
+    'الإشعار الجديد يجب أن يبقى غير مقروء',
+  ).toContain(UNREAD_CLASS);
+  const oldNotificationLabel = `${NOTIFICATION_ACTORS[0].display_name} أعجب بمنشورك`;
+  expect(
+    await cardClassByText(page, oldNotificationLabel),
+    'الإشعار الموجود عند بداية القراءة يجب أن يصبح مقروءاً في الكاش',
+  ).toContain(READ_CLASS);
   expect(pageErrors).toEqual([]);
 });

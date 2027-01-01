@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { createMessagesRealtimeEventHub, messagesRealtimeEventFromPayload } from './messagesRealtimeEvents';
@@ -188,4 +189,52 @@ test('INSERT, UPDATE and DELETE events still reach the internal messages bus', (
     { type: 'UPDATE', id: 'm1' },
     { type: 'DELETE', id: 'm1' },
   ]);
+});
+
+test('Shell: قناة الإشعارات مرتبطة بهوية المستخدم وحدها وتقرأ أحدث الإعدادات من مرجع', () => {
+  const shell = readFileSync(new URL('../components/shell/Shell.tsx', import.meta.url), 'utf8');
+  assert.match(shell, /const notificationMessagesEnabledRef = useRef\(profile\?\.notification_settings\?\.messages !== false\);/);
+  assert.match(shell, /notificationMessagesEnabledRef\.current = profile\?\.notification_settings\?\.messages !== false;/);
+  assert.match(shell, /&& notificationMessagesEnabledRef\.current\) playMessageChime\(\);/);
+  // اعتماديات قناة الإشعارات: هوية المستخدم وحدها بلا دوال معالجة أو إعدادات.
+  const effectStart = shell.indexOf('const channel = supabase.channel(`aani-notifications-${userId}`)');
+  assert.ok(effectStart > -1);
+  const after = shell.slice(effectStart, effectStart + 4000);
+  assert.match(after, /\}, \[userId\]\);/);
+  assert.doesNotMatch(after, /\}, \[profile\?\.notification_settings/);
+  // التنظيف يزيل القناة والمؤقت مرة واحدة.
+  assert.match(after, /if \(countRefreshTimer !== null\) window\.clearTimeout\(countRefreshTimer\);/);
+  assert.match(after, /void supabase\.removeChannel\(channel\);/);
+});
+
+test('MessagesPage: قنوات Realtime لا تُعاد إنشاؤها من هوية دوال المعالجة', () => {
+  const page = readFileSync(new URL('../pages/MessagesPage.tsx', import.meta.url), 'utf8');
+  // أحدث دوال المعالجة محفوظة في مرجع يُقرأ وقت الحدث.
+  assert.match(page, /const realtimeHandlersRef = useRef\(\{/);
+  assert.match(page, /realtimeHandlersRef\.current = \{/);
+  // قناة القائمة: هوية المستخدم وrealtimeEpoch فقط.
+  const inboxStart = page.indexOf('const channel = supabase.channel(`messages-inbox-${currentUserId}-${realtimeEpoch}`)');
+  assert.ok(inboxStart > -1);
+  const inbox = page.slice(inboxStart, inboxStart + 5000);
+  assert.match(inbox, /realtimeHandlersRef\.current\.applyRealtimeMessageEvent/);
+  assert.match(inbox, /realtimeChannelsRef\.current\.markIntentionalClose\('inbox', token\);/);
+  assert.match(inbox, /\}, \[currentUserId, realtimeEpoch\]\);/);
+  // قناة الخيط: هوية المستخدم ومعرّف المحادثة وrealtimeEpoch فقط.
+  const threadStart = page.indexOf('const channel = supabase.channel(`realtime-msgs-${currentUserId}-${selectedId}-${realtimeEpoch}`)');
+  assert.ok(threadStart > -1);
+  const thread = page.slice(threadStart, threadStart + 4000);
+  assert.match(thread, /realtimeHandlersRef\.current\.applyRealtimeMessageEvent/);
+  assert.match(thread, /\}, \[currentUserId, selectedId, realtimeEpoch\]\);/);
+  // القناة الخاصة: العضوية قبل الاشتراك، وإلغاء الجلسة عند المغادرة، والاعتماديات ثابتة.
+  assert.match(page, /openMessagesConversationChannel<ReturnType<typeof supabase\.channel>>\(\{/);
+  assert.match(page, /ensureMembership: signal => diagnose\(DiagnosticStage\.CONVERSATION_MEMBERSHIP, \(\) => ensureMessagesConversationMembership\(currentUserId, conversationId, \{ signal \}\)\)/);
+  assert.match(page, /session\.cancel\(\);/);
+  assert.match(page, /\}, \[currentUserId, realtimeEpoch, selectedId\]\);/);
+  // replay/reconnect guards remain.
+  assert.match(page, /realtimeChannelsRef\.current\.beginChannel\('inbox'\)/);
+  assert.match(page, /realtimeChannelsRef\.current\.beginChannel\('thread'\)/);
+  // قناة إعدادات المحادثات والحضور كما هما.
+  assert.match(page, /messages-conversation-settings-\$\{currentUserId\}-\$\{realtimeEpoch\}/);
+  assert.match(page, /\}, \[currentUserId, realtimeEpoch\]\);/);
+  assert.match(page, /supabase\.channel\('aani-online-presence'/);
 });

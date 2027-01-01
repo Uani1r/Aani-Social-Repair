@@ -202,10 +202,19 @@ function browserStorage(): StorageLike | null {
   }
 }
 
-async function readSessionUserId(): Promise<string | null> {
-  const { data, error } = await supabase.auth.getUser();
-  if (error) return null;
-  return data.user?.id ?? null;
+/**
+ * هوية الجلسة المحلية لمطابقة userId الممرر لمسار تسجيل الجهاز.
+ * قراءة محلية من getSession() بلا طلب Auth API؛ التحقق الخادمي من JWT يبقى
+ * في الخادم وEdge Functions كما هو.
+ */
+export async function readSessionUserId(): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (error) return null;
+    return data.session?.user?.id ?? null;
+  } catch {
+    return null;
+  }
 }
 
 let foregroundAttached = false;

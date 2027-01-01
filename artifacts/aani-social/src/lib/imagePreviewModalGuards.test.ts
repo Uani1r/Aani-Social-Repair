@@ -83,7 +83,11 @@ test('PostImagePreview: الفشل مساحة مرئية وإعادة محاول
   assert.equal(source.includes('absoluteSrc'), false, 'لا fallback إلى رابط مخزّن ميت');
   assert.match(source, /resolveMediaUrl\(src\)/, 'التوقيع هو المصدر');
   assert.match(source, /\[nonce, setNonce\] = useState/, 'إعادة المحاولة بعداد');
-  assert.match(source, /\[src, nonce\]/, 'العداد يعيد الطلب');
+  assert.match(
+    source,
+    /\[src, nonce, loading\]/,
+    'تغيير المصدر أو عداد إعادة المحاولة أو نمط التحميل يعيد ضبط مراقب التوقيع',
+  );
   assert.match(source, /data-aani-media-state="failed"/, 'الفشل معلن');
   assert.match(source, /data-aani-media-state="pending"/, 'الانتظار معلن');
   // الانتظار يعرض نص تحميل، والفشل وحده يعرض نص الفشل.

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { resetMessagesConversationMembershipCache } from '@/lib/messagesConversationMembership';
 import { fetchConditionalProfileFields, fetchMyPreferences, fetchProfileVerification, PUBLIC_PROFILE_COLUMNS, type PublicProfileRow } from '@/lib/profileFields';
-import { mergeLoadedProfile, shouldPreserveLoadedProfile } from '@/lib/profileLoad';
+import { isProfileLoadResultCurrent, mergeLoadedProfile, shouldPreserveLoadedProfile, shouldReloadProfileOnOnline } from '@/lib/profileLoad';
 import { STORY_VIEWER_PLACEHOLDER_NAMES } from '@/lib/appShared';
 import { flushUploadLedgerQueue } from '@/lib/uploadLedgerQueue';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
@@ -61,7 +61,15 @@ export default function useAppSession() {
   // حالة إكمال التسجيل من قاعدة البيانات وحدها (onboarding_completed_at).
   const [onboarding, setOnboarding] = useState<OnboardingSnapshot | null>(null);
   const profileStateRef = useRef<ProfileLoadState>('idle');
-  profileStateRef.current = profileState;
+  // تحديث الحالة والمرجع معاً بشكل متزامن: مستمع online يقرأ المرجع فوراً
+  // ولا ينتظر إعادة الرسم React.
+  const setProfileStateSynced = useCallback((next: ProfileLoadState) => {
+    profileStateRef.current = next;
+    setProfileState(next);
+  }, []);
+  // مرجع موثوق لمعاينة Offline يقرأه مستمع online بدل إغلاق React قديم.
+  const offlinePreviewRef = useRef(false);
+  offlinePreviewRef.current = offlinePreview;
   const onboardingRef = useRef<OnboardingSnapshot | null>(null);
   onboardingRef.current = onboarding;
   // جلسة المصادقة هي مالك ذاكرة عضوية المحادثات: الخروج أو تبديل الحساب يفرّغها
@@ -153,6 +161,12 @@ export default function useAppSession() {
       // قبل تطبيق الجلسة الجديدة: أي طلب عضوية تابع للجلسة السابقة يُلغى.
       const nextUserId = nextSession?.user?.id ?? null;
       const previousUserId = sessionUserRef.current?.id ?? null;
+      // تبديل الحساب أو الخروج يُبطل أي طلب ملف جارٍ للحساب السابق فوراً،
+      // فلا تستبدل نتيجته المتأخرة ملف الحساب الجديد.
+      if (nextUserId !== previousUserId) {
+        profileRequestRef.current += 1;
+        sessionUserRef.current = nextSession?.user ?? null;
+      }
       syncMembershipOwner(nextUserId);
       setSession(nextSession);
 
@@ -167,7 +181,10 @@ export default function useAppSession() {
       });
       if (!preserveProfile) {
         setProfile(null);
+        profileRef.current = null;
+        setProfileStateSynced('idle');
         setOnboarding(null);
+        offlinePreviewRef.current = false;
         setOfflinePreview(false);
         if (nextUserId && event !== 'SIGNED_OUT') setProfileReloadToken(token => token + 1);
       }
@@ -211,26 +228,45 @@ export default function useAppSession() {
 
     if (!supabaseConfigured || !sessionUser?.id) {
       profileRequestRef.current += 1;
+      profileRef.current = null;
       setProfile(null);
-      setProfileState('idle');
+      setProfileStateSynced('idle');
       setOnboarding(null);
+      offlinePreviewRef.current = false;
       setOfflinePreview(false);
       return { ok: false, profileState: 'idle', onboardingComplete: false };
     }
 
+    const requestUserId = sessionUser.id;
     const requestId = profileRequestRef.current + 1;
     profileRequestRef.current = requestId;
-    const isCurrent = () => profileRequestRef.current === requestId;
+    // النتيجة صالحة فقط إن بقي هذا الطلب هو الأحدث وبقيت هوية الحساب نفسها.
+    const isCurrent = () => isProfileLoadResultCurrent({
+      requestId,
+      currentRequestId: profileRequestRef.current,
+      requestUserId,
+      currentUserId: sessionUserRef.current?.id,
+    });
     // إعادة تحميل لنفس الهوية لا تُخفي بياناتها المعروضة أثناء الطلب: تبقى
     // الواجهة قائمة، وفي الفشل العابر تُحفظ بيانات الجلسة نفسها بدل تصفيرها.
     const sameIdentityProfile = profileRef.current && profileRef.current.id === sessionUser.id
       ? profileRef.current
       : null;
     if (!sameIdentityProfile) {
+      profileRef.current = null;
       setProfile(null);
-      setProfileState('loading');
       setOnboarding(null);
+      offlinePreviewRef.current = false;
       setOfflinePreview(false);
+    }
+    // الطلب جارٍ الآن للحساب الحالي: يُحدَّث المرجع فوراً قبل أي عملية غير
+    // متزامنة حتى لا يبدأ حدث online طلباً ثانياً لحساب طلبه ما زال جارياً.
+    // عند وجود ملف صالح للحساب نفسه تبقى حالة العرض visible (ready) والمعاينة
+    // المحلية ظاهرة أثناء إعادة التحقق، فلا تختفي OfflinePreviewScreen.
+    if (sameIdentityProfile) {
+      profileStateRef.current = 'loading';
+    } else {
+      setProfileStateSynced('loading');
     }
 
     const validName = (value: unknown): string | null => {
@@ -252,6 +288,7 @@ export default function useAppSession() {
         avatar_url: row?.avatar_url || null,
         bio: row?.bio || '',
       };
+      profileRef.current = nextProfile;
       setProfile(nextProfile);
       return nextProfile;
     };
@@ -297,8 +334,9 @@ export default function useAppSession() {
       const appliedProfile = applyProfile(mergeLoadedProfile(profileRow, conditionalFields, preferences));
 
       const nextProfileState: ProfileLoadState = profileRow ? 'ready' : 'missing';
-      setProfileState(nextProfileState);
+      setProfileStateSynced(nextProfileState);
       setOnboarding(onboardingSnapshot);
+      offlinePreviewRef.current = false;
       setOfflinePreview(false);
       if (profileRow && appliedProfile && onboardingSnapshot !== null) {
         // نسخة عرض محلية محدودة بعد تأكيد الخادم فقط (بلا شارة ولا صلاحيات).
@@ -335,7 +373,8 @@ export default function useAppSession() {
       if (preservedProfile) {
         const preservedOnboarding = onboardingRef.current;
         const preservedComplete = onboardingIsComplete(preservedOnboarding);
-        setProfileState('ready');
+        setProfileStateSynced('ready');
+        offlinePreviewRef.current = true;
         setOfflinePreview(true);
         return {
           ok: false,
@@ -345,9 +384,11 @@ export default function useAppSession() {
       }
       const cached = readOfflineProfileCache(sessionUser.id);
       if (cached) {
+        profileRef.current = cached.profile;
         setProfile(cached.profile);
         setOnboarding(cached.onboarding);
-        setProfileState('ready');
+        setProfileStateSynced('ready');
+        offlinePreviewRef.current = true;
         setOfflinePreview(true);
         return {
           ok: false,
@@ -355,9 +396,11 @@ export default function useAppSession() {
           onboardingComplete: onboardingIsComplete(cached.onboarding),
         };
       }
+      profileRef.current = null;
       setProfile(null);
+      offlinePreviewRef.current = false;
       setOfflinePreview(false);
-      setProfileState('failed');
+      setProfileStateSynced('failed');
       setOnboarding(null);
       return { ok: false, profileState: 'failed', onboardingComplete: false };
     }
@@ -374,13 +417,18 @@ export default function useAppSession() {
   useEffect(() => {
     if (!user?.id || typeof window === 'undefined') return undefined;
     const retryOnOnline = () => {
-      const hasCurrentProfile = profileRef.current?.id === user.id;
-      if (profileStateRef.current === 'failed' || hasCurrentProfile) {
-        void loadProfileData();
-      }
+      const shouldReload = shouldReloadProfileOnOnline({
+        profileState: profileStateRef.current,
+        profileLoaded: profileRef.current?.id === user.id,
+        offlinePreview: offlinePreviewRef.current,
+      });
+      if (shouldReload) void loadProfileData();
     };
     const enterOfflinePreview = () => {
-      if (profileRef.current?.id === user.id) setOfflinePreview(true);
+      if (profileRef.current?.id === user.id) {
+        offlinePreviewRef.current = true;
+        setOfflinePreview(true);
+      }
     };
     window.addEventListener('online', retryOnOnline);
     window.addEventListener('offline', enterOfflinePreview);
@@ -407,7 +455,12 @@ export default function useAppSession() {
     if (!supabaseConfigured) {
       syncMembershipOwner(null);
       setSession(null);
+      profileRequestRef.current += 1;
+      sessionUserRef.current = null;
+      profileRef.current = null;
       setProfile(null);
+      setProfileStateSynced('idle');
+      offlinePreviewRef.current = false;
       setOfflinePreview(false);
       return { ok: true, revoked: false, message: PUSH_SIGN_OUT_DONE_WITHOUT_DEVICE_MESSAGE };
     }
@@ -417,7 +470,12 @@ export default function useAppSession() {
     if (outcome.ok) {
       syncMembershipOwner(null);
       setSession(null);
+      profileRequestRef.current += 1;
+      sessionUserRef.current = null;
+      profileRef.current = null;
       setProfile(null);
+      setProfileStateSynced('idle');
+      offlinePreviewRef.current = false;
       setOfflinePreview(false);
     }
     return outcome;
