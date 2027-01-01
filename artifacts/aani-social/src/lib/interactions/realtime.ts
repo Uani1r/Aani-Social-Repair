@@ -187,7 +187,7 @@ export function buildChannel(
   userId: string,
   onBroken: () => void,
   deps: BuildChannelDeps = {},
-): { channel: RealtimeChannel; dispose: () => void } {
+): { channel: RealtimeChannel; dispose: () => Promise<void> } {
   const createChannel =
     deps.channelFactory ?? ((name: string) => supabase.channel(name));
   const removeChannel =
@@ -230,11 +230,20 @@ export function buildChannel(
     }
   });
 
+  let disposed = false;
   return {
     channel,
-    dispose: () => {
+    dispose: async () => {
+      if (disposed) return;
+      disposed = true;
       processor.dispose();
-      void removeChannel(channel);
+      // يجب انتظار انتهاء إزالة القناة قبل إنشاء بديل لها.
+      // إذا رفضت عملية الإزالة، لا نترك الرفض غير معالج.
+      try {
+        await removeChannel(channel);
+      } catch {
+        // فشل الإزالة لا يجب أن يسبب رفضاً غير معالج.
+      }
     },
   };
 }
@@ -244,34 +253,76 @@ export function useInteractionRealtime(
 ): void {
   useEffect(() => {
     if (!supabaseConfigured || !userId) return;
-
     let disposed = false;
+    let rebuilding = false;
+    let rebuildQueued = false;
     let lastRebuildAt = 0;
-    let current = buildChannel(userId, () => rebuildChannel());
-
-    // إعادة بناء القناة فقط عندما تكون مقطوعة فعلاً (بعد تجميد المتصفح مثلاً)
-    const rebuildChannel = () => {
+    let current: ReturnType<typeof buildChannel> | null = null;
+    const rebuildChannel = async (): Promise<void> => {
       if (disposed) return;
-      const { channel } = current;
-      // ChannelState يحمل قيم realtime-js الفعلية (joined/joining) لا أسماء
-      // حالات الإشتراك (SUBSCRIBED). التوسيع إلى string يجعل المقارنة صريحة.
-      const channelState: string = channel.state;
-      if (channelState === 'joined' || channelState === 'joining') return;
+      // لا نسمح ببدء عملية إعادة بناء متزامنة.
+      if (rebuilding) {
+        rebuildQueued = true;
+        return;
+      }
+      const active = current;
+      if (!active) {
+        rebuildQueued = true;
+        return;
+      }
+      // لا نعيد بناء قناة ما زالت متصلة أو في طور الاتصال.
+      const channelState: string = active.channel.state;
+      if (channelState === "joined" || channelState === "joining") {
+        return;
+      }
       const now = Date.now();
-      if (now - lastRebuildAt < REBUILD_COOLDOWN_MS) return;
+      if (now - lastRebuildAt < REBUILD_COOLDOWN_MS) {
+        return;
+      }
+      rebuilding = true;
       lastRebuildAt = now;
-
-      current.dispose();
-      current = buildChannel(userId, () => rebuildChannel());
+      try {
+        // ننتظر إزالة القناة القديمة قبل إنشاء القناة الجديدة.
+        await active.dispose();
+        // ربما غادر المستخدم المكون أثناء انتظار إزالة القناة.
+        if (disposed || current !== active) {
+          return;
+        }
+        current = buildChannel(userId, () => {
+          void rebuildChannel();
+        });
+      } finally {
+        rebuilding = false;
+        // إذا وصلت إشارة إعادة بناء أثناء العملية،
+        // نعيد تقييم الحالة بعد انتهاء العملية الحالية.
+        if (rebuildQueued && !disposed) {
+          rebuildQueued = false;
+          void rebuildChannel();
+        }
+      }
     };
-
-    // عند العودة للتطبيق (visibilitychange) أو عودة الشبكة (online)
-    const offReconnect = registerRealtimeReconnect(() => rebuildChannel());
-
+    // تعريف rebuildChannel أصبح قبل إنشاء القناة الأولية،
+    // فلا توجد إحالة إلى متغير لم يدخل نطاق التهيئة بعد.
+    current = buildChannel(userId, () => {
+      void rebuildChannel();
+    });
+    // معالجة أي طلب إعادة بناء وصل أثناء إنشاء القناة الأولية.
+    if (rebuildQueued) {
+      rebuildQueued = false;
+      void rebuildChannel();
+    }
+    const offReconnect = registerRealtimeReconnect(() => {
+      void rebuildChannel();
+    });
     return () => {
       disposed = true;
+      rebuildQueued = false;
       offReconnect();
-      current.dispose();
+      const active = current;
+      current = null;
+      if (active) {
+        void active.dispose();
+      }
     };
   }, [userId]);
 }
