@@ -168,7 +168,6 @@ export default function NearbyUsersSheet({
   const [, navigate] = useLocation();
 
   const requestSeqRef = useRef(0);
-  const debounceRef = useRef<number | null>(null);
   const locateGuardRef = useRef(false);
   const resetGuardRef = useRef(false);
   const autoLocateTriedRef = useRef(Boolean(restoredSession));
@@ -311,14 +310,6 @@ export default function NearbyUsersSheet({
     if (data.length === 0) setPeopleState({ status: 'empty', people: [], errorText: '' });
     else setPeopleState({ status: 'ready', people: data, errorText: '' });
   }, []);
-
-  const scheduleRefresh = useCallback(() => {
-    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
-    debounceRef.current = window.setTimeout(() => {
-      debounceRef.current = null;
-      void refresh();
-    }, REALTIME_DEBOUNCE_MS);
-  }, [refresh]);
 
   // ---------- تحديد الموقع (تلقائي مرة واحدة لكل فتح) ----------
   // على Android الأصلي فقط: يضمن تشغيل خدمة الموقع عبر نافذة النظام قبل طلب
@@ -471,66 +462,205 @@ export default function NearbyUsersSheet({
   // Realtime + فحص دوري: تحديث القائمة فقط، بلا طلب موقع أو إذن.
   useEffect(() => {
     if (!open || !supabaseConfigured) return undefined;
-
     let disposed = false;
+    let lifecycleGeneration = 0;
+    let channelGeneration = 0;
     let channel: RealtimeChannel | null = null;
+    let rebuilding = false;
+    let removalRetryPending = false;
+    let failedAttempts = 0;
     let lastRebuildAt = 0;
-
+    let realtimeDebounceTimer: number | null = null;
+    let rebuildRetryTimer: number | null = null;
+    const pendingRemovals = new Map<RealtimeChannel, Promise<unknown>>();
+    const removeChannelOnce = (target: RealtimeChannel): Promise<unknown> => {
+      const existing = pendingRemovals.get(target);
+      if (existing) return existing;
+      const removal = Promise.resolve()
+        .then(() => supabase.removeChannel(target))
+        .finally(() => {
+          pendingRemovals.delete(target);
+        });
+      pendingRemovals.set(target, removal);
+      return removal;
+    };
+    const clearRealtimeDebounce = () => {
+      if (realtimeDebounceTimer !== null) {
+        window.clearTimeout(realtimeDebounceTimer);
+        realtimeDebounceTimer = null;
+      }
+    };
+    const clearRebuildRetry = () => {
+      if (rebuildRetryTimer !== null) {
+        window.clearTimeout(rebuildRetryTimer);
+        rebuildRetryTimer = null;
+      }
+    };
+    const scheduleChannelRefresh = (
+      expectedLifecycle: number,
+      expectedChannel: number,
+    ) => {
+      if (
+        disposed
+        || expectedLifecycle !== lifecycleGeneration
+        || expectedChannel !== channelGeneration
+      ) return;
+      clearRealtimeDebounce();
+      realtimeDebounceTimer = window.setTimeout(() => {
+        realtimeDebounceTimer = null;
+        if (
+          disposed
+          || expectedLifecycle !== lifecycleGeneration
+          || expectedChannel !== channelGeneration
+        ) return;
+        void refresh();
+      }, REALTIME_DEBOUNCE_MS);
+    };
+    let rebuildChannel: (force?: boolean) => Promise<void>;
+    const scheduleRebuildRetry = () => {
+      if (disposed) return;
+      clearRebuildRetry();
+      failedAttempts += 1;
+      const exponentialDelay = Math.min(
+        1000 * 2 ** (failedAttempts - 1),
+        30000,
+      );
+      const jitter = 1 + (Math.random() * 2 - 1) * 0.2;
+      const delay = Math.round(exponentialDelay * jitter);
+      const expectedLifecycle = lifecycleGeneration;
+      rebuildRetryTimer = window.setTimeout(() => {
+        rebuildRetryTimer = null;
+        if (
+          disposed
+          || expectedLifecycle !== lifecycleGeneration
+        ) return;
+        void rebuildChannel(true);
+      }, delay);
+    };
     const buildChannel = () => {
       if (disposed) return;
-      channel = supabase
-        .channel(`aani-nearby-${currentUserId}`)
+      const myChannelGeneration = ++channelGeneration;
+      const myLifecycleGeneration = lifecycleGeneration;
+      const nextChannel = supabase.channel(`aani-nearby-${currentUserId}`);
+      channel = nextChannel;
+      removalRetryPending = false;
+      const isCurrent = () =>
+        !disposed
+        && myLifecycleGeneration === lifecycleGeneration
+        && myChannelGeneration === channelGeneration
+        && channel === nextChannel;
+      nextChannel
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'user_nearby_locations' },
-          () => scheduleRefresh(),
+          () => {
+            if (!isCurrent()) return;
+            scheduleChannelRefresh(myLifecycleGeneration, myChannelGeneration);
+          },
         )
         .on(
           'postgres_changes',
           { event: 'UPDATE', schema: 'public', table: 'profiles' },
-          () => scheduleRefresh(),
+          () => {
+            if (!isCurrent()) return;
+            scheduleChannelRefresh(myLifecycleGeneration, myChannelGeneration);
+          },
         )
         .subscribe((status) => {
-          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') rebuildChannel();
+          if (!isCurrent()) return;
+          if (status === 'SUBSCRIBED') {
+            failedAttempts = 0;
+            clearRebuildRetry();
+            return;
+          }
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            void rebuildChannel();
+          }
         });
     };
-
-    const rebuildChannel = () => {
-      if (disposed) return;
-      const state: string = channel ? channel.state : '';
-      if (state === 'joined' || state === 'joining') return;
+    rebuildChannel = async (force = false): Promise<void> => {
+      if (disposed || rebuilding) return;
+      if (channel && !removalRetryPending) {
+        const state: string = channel.state;
+        if (state === 'joined' || state === 'joining') return;
+      }
       const now = Date.now();
-      if (now - lastRebuildAt < CHANNEL_REBUILD_COOLDOWN_MS) return;
+      if (
+        !force
+        && !removalRetryPending
+        && now - lastRebuildAt < CHANNEL_REBUILD_COOLDOWN_MS
+      ) return;
       lastRebuildAt = now;
-      if (channel) void supabase.removeChannel(channel);
-      channel = null;
-      buildChannel();
+      rebuilding = true;
+      // إبطال callbacks القناة القديمة قبل انتظار إزالتها.
+      channelGeneration += 1;
+      const expectedLifecycle = lifecycleGeneration;
+      try {
+        const previous = channel;
+        if (previous) {
+          let removalResult: unknown;
+          try {
+            removalResult = await removeChannelOnce(previous);
+          } catch {
+            removalResult = 'error';
+          }
+          if (
+            disposed
+            || expectedLifecycle !== lifecycleGeneration
+          ) return;
+          if (removalResult !== 'ok') {
+            // لا تنشئ قناة بديلة عند فشل الإزالة.
+            // احتفظ بمرجع القناة القديمة لإعادة محاولة إزالتها.
+            removalRetryPending = true;
+            scheduleRebuildRetry();
+            return;
+          }
+          if (channel === previous) {
+            channel = null;
+          }
+        }
+        if (
+          disposed
+          || expectedLifecycle !== lifecycleGeneration
+        ) return;
+        removalRetryPending = false;
+        failedAttempts = 0;
+        clearRebuildRetry();
+        // لا تُنشأ القناة البديلة إلا بعد نجاح إزالة السابقة.
+        buildChannel();
+      } finally {
+        rebuilding = false;
+      }
     };
-
     buildChannel();
-
     const offReconnect = registerRealtimeReconnect(() => {
-      rebuildChannel();
+      if (disposed) return;
+      void rebuildChannel();
       void refresh();
     });
-
-    const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
+    const visible = () =>
+      typeof document === 'undefined'
+      || document.visibilityState === 'visible';
     const interval = window.setInterval(() => {
-      if (!visible()) return;
+      if (disposed || !visible()) return;
       void refresh();
     }, REFRESH_INTERVAL_MS);
-
     return () => {
+      // إبطال جميع callbacks والمهام السابقة أولاً.
       disposed = true;
+      lifecycleGeneration += 1;
+      channelGeneration += 1;
       offReconnect();
       window.clearInterval(interval);
-      if (debounceRef.current !== null) {
-        window.clearTimeout(debounceRef.current);
-        debounceRef.current = null;
+      clearRealtimeDebounce();
+      clearRebuildRetry();
+      const previous = channel;
+      channel = null;
+      if (previous) {
+        void removeChannelOnce(previous).catch(() => undefined);
       }
-      if (channel) void supabase.removeChannel(channel);
     };
-  }, [open, currentUserId, refresh, scheduleRefresh]);
+  }, [open, currentUserId, refresh]);
 
   // ---------- واجهة اختيار الموقع: تحميل القائمة الحالية ----------
   useEffect(() => {
