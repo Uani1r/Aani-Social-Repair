@@ -751,12 +751,13 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect(page.locator(TOP_BAR)).toBeVisible();
     await expect(page.locator(STORY_STRIP)).toBeVisible();
 
-    // ثم من منتصف المنشورات: الضغط مرة واحدة يعيد الصفحة إلى بدايتها ويحدّث.
-    await page.evaluate(() => window.scrollTo(0, 320));
-    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 })
+    // ثم من منتصف المنشورات عبر حاوية التمرير الفعلية #root: الضغط المزدوج
+    // يعيد #root إلى بدايتها ويحدّث مرة واحدة.
+    await scrollRootTo(page, 320);
+    await expect.poll(() => readRootScrollTop(page), { timeout: 5_000 })
       .toBeGreaterThan(0);
     await expectBottomNavHidden(page);
-    await page.evaluate(() => window.scrollTo(0, 300));
+    await scrollRootTo(page, 300);
     await expectBottomNavVisible(page);
 
     const before = await queryCounts(page);
@@ -780,8 +781,8 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     expect(requestsAfterDblclick, 'الضغطة الثانية ألغت مؤقّت المفردة فلا طلب ثانٍ').toBe(requestsBeforeRelease);
     const after = await queryCounts(page);
     expect(after.posts ?? 0, 'الرئيسية أعادت جلب المنشورات').toBeGreaterThanOrEqual((before.posts ?? 0) + 1);
-    // بعد اكتمال التحديث: الرئيسية تعود إلى أعلاها فعلياً ويظهر الشريط والقصص كاملين.
-    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5_000 }).toBe(0);
+    // بعد اكتمال التحديث: #root تعود إلى أعلاها فعلياً ويظهر الشريط والقصص كاملين.
+    await expect.poll(() => readRootScrollTop(page), { timeout: 5_000 }).toBe(0);
     await expect(page.locator(TOP_BAR)).toBeVisible();
     await expect(page.locator(STORY_STRIP)).toBeVisible();
     const feedStorage = await page.evaluate(
