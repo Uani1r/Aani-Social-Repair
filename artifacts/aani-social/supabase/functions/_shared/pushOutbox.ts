@@ -145,6 +145,7 @@ export interface PushOutboxDeps {
   send: (device: DeviceTokenRow, message: Record<string, unknown>) => Promise<SendOutcome>;
   completeDelivery: (completion: DeliveryCompletion) => Promise<void>;
   completeOutbox: (completion: OutboxCompletion) => Promise<void>;
+  // Test-only observability hook. Production adapter intentionally uses a no-op.
   log: (entry: LogEntry) => void;
 
   /**
