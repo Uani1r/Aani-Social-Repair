@@ -60,6 +60,11 @@ import QiPurchasesScreen from '@/features/qi-payments/components/QiPurchasesScre
 // وتبقى آخر قيمة معروفة إذا فشلت القراءة.
 import { applyLoadedVerification, mergeLoadedProfile } from '@/lib/profileLoad';
 import {
+  invalidatePublicProfileCacheForProfile,
+  readPublicProfileCache,
+  writePublicProfileCache,
+} from '@/lib/publicProfileCache';
+import {
   accountAuthErrorMessage,
   DEFAULT_PHONE_COUNTRY_CODE,
   formatPhoneForDisplay,
@@ -839,6 +844,11 @@ export default function ProfilePage({
   useEffect(() => {
     personRef.current = person;
   }, [person]);
+  const refreshOwnPublicProfileCache = (nextProfile: Profile) => {
+    if (!currentUserId) return;
+    invalidatePublicProfileCacheForProfile(currentUserId);
+    writePublicProfileCache(currentUserId, currentUserId, nextProfile);
+  };
   const [avatarPreview, setAvatarPreview] = useState<string | null>(person?.avatar_url || null);
   const [coverPreview, setCoverPreview] = useState<string | null>(person?.cover_url || null);
   // صورة الملف والغلاف قد تكونان في bucket خاص: تُحوَّلان إلى رابط موقّع،
@@ -1526,6 +1536,32 @@ export default function ProfilePage({
     // الحقول المشروطة غير قابلة للتعديل.
     setConditionalFieldsStatus('loading');
     const loadProfileData = async () => {
+      const cachedProfileRead = currentUserId
+        ? readPublicProfileCache(currentUserId, activeUserId)
+        : null;
+      const freshCachedProfile =
+        cachedProfileRead?.status === 'Fresh'
+          ? cachedProfileRead.profile
+          : null;
+      if (
+        cachedProfileRead?.status === 'Fresh'
+        || cachedProfileRead?.status === 'Stale'
+      ) {
+        const previous = personRef.current?.id === activeUserId
+          ? personRef.current
+          : null;
+        const cachedPerson = applyLoadedVerification(
+          {
+            ...(previous ?? {}),
+            ...cachedProfileRead.profile,
+          } as Profile,
+          null,
+          previous?.is_verified ?? null,
+        );
+        personRef.current = cachedPerson;
+        setPerson(cachedPerson);
+        setProfileUnavailable(false);
+      }
       type PageResult<T> = { data: T[] | null; error: { message: string } | null };
 
       // جلب كامل بالصفحات: لا تُعرض صفحة واحدة على أنها القائمة كلها.
@@ -1604,7 +1640,9 @@ export default function ProfilePage({
       };
 
       const [{ data: prof, error: profError }, { data: checkFollow }, { data: checkFollowsMe }, { data: checkRequest }, { data: collectionRows, error: collectionsError }, { data: highlightRows, error: highlightsError }] = await Promise.all([
-        supabase.from('profiles').select(PUBLIC_PROFILE_COLUMNS).eq('id', activeUserId).returns<PublicProfileRow>().maybeSingle(),
+        freshCachedProfile
+          ? Promise.resolve({ data: freshCachedProfile as PublicProfileRow, error: null })
+          : supabase.from('profiles').select(PUBLIC_PROFILE_COLUMNS).eq('id', activeUserId).returns<PublicProfileRow>().maybeSingle(),
         own ? Promise.resolve({ data: null }) : supabase.from('follows').select('*').eq('follower_id', currentUserId).eq('following_id', activeUserId).maybeSingle(),
         // هل الشخص يتابعني؟ (follower_id = صاحب الملف، following_id = أنا) — لزر «رد المتابعة»
         own ? Promise.resolve({ data: null }) : supabase.from('follows').select('*').eq('follower_id', activeUserId).eq('following_id', currentUserId).maybeSingle(),
@@ -1635,6 +1673,9 @@ export default function ProfilePage({
       }
 
       if (prof) {
+        if (!freshCachedProfile && prof && currentUserId) {
+          writePublicProfileCache(currentUserId, activeUserId, prof);
+        }
         setProfileUnavailable(false);
         // أعمدة التفضيلات الشخصية لم تعد ممنوحة للقراءة عبر REST، فتُقرأ
         // لصاحب الملف نفسه عبر aani_my_preferences (ترحيل 20270206000000).
@@ -1727,6 +1768,34 @@ export default function ProfilePage({
     void loadProfileData();
     return () => { active = false; profileLoaderRef.current = null; };
   }, [activeUserId, currentUserId, own]);
+
+  useEffect(() => {
+    if (!supabaseConfigured || !currentUserId || !activeUserId) {
+      return;
+    }
+    let active = true;
+    const channel = supabase
+      .channel(`aani-public-profile-cache-${activeUserId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${activeUserId}`,
+        },
+        () => {
+          if (!active) return;
+          invalidatePublicProfileCacheForProfile(activeUserId);
+          void profileLoaderRef.current?.();
+        },
+      )
+      .subscribe();
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [activeUserId, currentUserId]);
 
   // زر المتابعة الموحد FollowButton يدير عمليات المتابعة والطلب
   // والمزامنة عبر مخزن الحالة المشترك (src/lib/followState.ts)
@@ -1841,6 +1910,7 @@ export default function ProfilePage({
     const updatedProfile = { ...person, is_private: isPrivate };
     setPerson(updatedProfile);
     onProfileUpdate(updatedProfile);
+    refreshOwnPublicProfileCache(updatedProfile);
     toast.success(isPrivate ? 'أصبح الحساب خاصاً' : 'أصبح الحساب عاماً');
     setPrivacySaving(false);
   };
@@ -1859,6 +1929,7 @@ export default function ProfilePage({
     const updatedProfile = { ...person, show_post_views: nextShow };
     setPerson(updatedProfile);
     onProfileUpdate(updatedProfile);
+    refreshOwnPublicProfileCache(updatedProfile);
     toast.success(nextShow ? 'تم تفعيل إظهار المشاهدات' : 'تم إخفاء المشاهدات');
     setPostViewsPrivacySaving(false);
   };
@@ -2629,6 +2700,7 @@ export default function ProfilePage({
       const updatedProfile = { ...person, ...savedPatch, avatar_url: updatedRow.avatar_url ?? person.avatar_url, cover_url: updatedRow.cover_url ?? person.cover_url };
       setPerson(updatedProfile);
       onProfileUpdate(updatedProfile);
+      refreshOwnPublicProfileCache(updatedProfile);
       setImagePreview('avatar', updatedProfile.avatar_url || null);
       setImagePreview('cover', updatedProfile.cover_url || null);
       setPendingAvatarFile(null);
