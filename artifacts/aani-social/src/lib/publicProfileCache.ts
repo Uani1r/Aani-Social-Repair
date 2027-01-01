@@ -203,7 +203,7 @@ export function readPublicProfileCache(
   const entry = cache.get(key);
   if (!entry) return null;
   const age = now - entry.cachedAt;
-  if (age > PUBLIC_PROFILE_CACHE_STALE_TTL_MS) {
+  if (age >= PUBLIC_PROFILE_CACHE_STALE_TTL_MS) {
     cache.delete(key);
     return {
       status: 'Expired',
