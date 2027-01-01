@@ -18,6 +18,13 @@ const config: CapacitorConfig = {
       hidden: false,
       animation: 'NONE',
     },
+    CapacitorUpdater: {
+      autoUpdate: 'atBackground',
+      appReadyTimeout: 10000,
+      autoDeleteFailed: true,
+      autoDeletePrevious: false,
+      allowModifyUrl: false,
+    },
   },
 };
 
