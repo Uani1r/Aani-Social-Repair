@@ -171,6 +171,9 @@ export default function NearbyUsersSheet({
   const lifecycleSeqRef = useRef(0);
   const locateGuardRef = useRef(false);
   const resetGuardRef = useRef(false);
+  const locateOwnerRef = useRef(0);
+  const resetOwnerRef = useRef(0);
+  const toggleOwnerRef = useRef(0);
   const seqRef = useRef(0);
   const autoLocateTriedRef = useRef(Boolean(restoredSession));
   const skipInitialOpenRef = useRef(Boolean(restoredSession));
@@ -323,18 +326,26 @@ export default function NearbyUsersSheet({
   }, []);
 
   const locate = useCallback(async () => {
-    if (locateGuardRef.current || !supabaseConfigured) return;
-    if (seqRef.current !== lifecycleSeqRef.current) {
-      return;
+    if (!supabaseConfigured) return;
+    if (seqRef.current !== lifecycleSeqRef.current) return;
+    // قفل عالق من دورة سابقة: إلغاؤه للسماح بالعملية الجديدة.
+    if (locateOwnerRef.current !== 0 && locateOwnerRef.current !== seqRef.current) {
+      locateOwnerRef.current = 0;
+      locateGuardRef.current = false;
     }
+    if (locateGuardRef.current) return;
     locateGuardRef.current = true;
+    locateOwnerRef.current = seqRef.current;
     const locateSeq = seqRef.current;
     setPhaseError('');
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setPhase('unsupported');
       setPhaseError(UNSUPPORTED_MESSAGE);
-      if (seqRef.current === locateSeq) locateGuardRef.current = false;
+      if (locateOwnerRef.current === locateSeq) {
+        locateOwnerRef.current = 0;
+        locateGuardRef.current = false;
+      }
       return;
     }
 
@@ -402,7 +413,10 @@ export default function NearbyUsersSheet({
       setPhase('failed');
       setPhaseError(LOCATION_GENERIC_MESSAGE);
     } finally {
-      if (seqRef.current === locateSeq) locateGuardRef.current = false;
+      if (locateOwnerRef.current === locateSeq) {
+        locateOwnerRef.current = 0;
+        locateGuardRef.current = false;
+      }
     }
   }, [applyRegion, currentUserId, ensureLocationService, refresh]);
 
@@ -412,14 +426,57 @@ export default function NearbyUsersSheet({
       autoLocateTriedRef.current = false;
       return undefined;
     }
+
+    // هوية دورة جديدة وصالحة قبل أي مسار خروج مبكر.
+    lifecycleSeqRef.current += 1;
+    const cycle = lifecycleSeqRef.current;
+    seqRef.current = cycle;
+
+    // إلغاء ملكية الأقفال/المفتاح العالقة من دورة سابقة.
+    if (locateOwnerRef.current !== cycle) {
+      locateOwnerRef.current = 0;
+      locateGuardRef.current = false;
+    }
+    if (resetOwnerRef.current !== cycle) {
+      resetOwnerRef.current = 0;
+      resetGuardRef.current = false;
+    }
+    if (toggleOwnerRef.current !== cycle) {
+      toggleOwnerRef.current = 0;
+      setTogglingVisible(false);
+    }
+
+    const invalidateCycle = () => {
+      requestSeqRef.current += 1;
+      if (locateOwnerRef.current === cycle) {
+        locateOwnerRef.current = 0;
+        locateGuardRef.current = false;
+      }
+      if (resetOwnerRef.current === cycle) {
+        resetOwnerRef.current = 0;
+        resetGuardRef.current = false;
+      }
+      if (toggleOwnerRef.current === cycle) {
+        toggleOwnerRef.current = 0;
+        setTogglingVisible(false);
+      }
+    };
+
     if (skipInitialOpenRef.current) {
       skipInitialOpenRef.current = false;
-      return undefined;
+      return () => {
+        invalidateCycle();
+        lifecycleSeqRef.current += 1;
+      };
     }
-    if (autoLocateTriedRef.current) return undefined;
+    if (autoLocateTriedRef.current) {
+      return () => {
+        invalidateCycle();
+        lifecycleSeqRef.current += 1;
+      };
+    }
     autoLocateTriedRef.current = true;
 
-    seqRef.current = lifecycleSeqRef.current;
     let active = true;
 
     const init = async () => {
@@ -471,7 +528,7 @@ export default function NearbyUsersSheet({
 
     return () => {
       active = false;
-      requestSeqRef.current += 1;
+      invalidateCycle();
       lifecycleSeqRef.current += 1;
     };
   }, [open, currentUserId, applyRegion, refresh, locate]);
@@ -665,9 +722,6 @@ export default function NearbyUsersSheet({
     return () => {
       // إبطال جميع callbacks والمهام السابقة أولاً.
       disposed = true;
-      // إبطال طلبات refresh التي بدأت في دورة الحياة المنتهية.
-      requestSeqRef.current += 1;
-      lifecycleSeqRef.current += 1;
       lifecycleGeneration += 1;
       channelGeneration += 1;
       offReconnect();
@@ -759,11 +813,16 @@ export default function NearbyUsersSheet({
    * لا تُغلق تلقائياً، والكاش والواجهة لا يتحدثان قبل نجاح الحفظ.
    */
   const resetLocation = useCallback(async () => {
-    if (resetGuardRef.current) return;
-    if (seqRef.current !== lifecycleSeqRef.current) {
-      return;
+    if (!supabaseConfigured) return;
+    if (seqRef.current !== lifecycleSeqRef.current) return;
+    // قفل عالق من دورة سابقة: إلغاؤه للسماح بالعملية الجديدة.
+    if (resetOwnerRef.current !== 0 && resetOwnerRef.current !== seqRef.current) {
+      resetOwnerRef.current = 0;
+      resetGuardRef.current = false;
     }
+    if (resetGuardRef.current) return;
     resetGuardRef.current = true;
+    resetOwnerRef.current = seqRef.current;
     const resetSeq = seqRef.current;
     setResettingLocation(true);
     setPickerError('');
@@ -832,9 +891,10 @@ export default function NearbyUsersSheet({
       console.error('[nearby] تعذر إعادة تعيين الموقع:', error);
       setPickerError(LOCATION_GENERIC_MESSAGE);
     } finally {
-      if (seqRef.current === resetSeq) {
-        setResettingLocation(false);
+      if (resetOwnerRef.current === resetSeq) {
+        resetOwnerRef.current = 0;
         resetGuardRef.current = false;
+        setResettingLocation(false);
       }
     }
   }, [applyRegion, currentUserId, ensureLocationService, refresh]);
@@ -846,8 +906,15 @@ export default function NearbyUsersSheet({
 
   // ---------- مفتاح الظهور ----------
   const handleToggleNearbyVisible = async (next: boolean) => {
+    const currentCycle = lifecycleSeqRef.current;
+    // ملكية toggle عالقة من دورة سابقة: إلغاؤها وإعادة الواجهة.
+    if (toggleOwnerRef.current !== 0 && toggleOwnerRef.current !== currentCycle) {
+      toggleOwnerRef.current = 0;
+      setTogglingVisible(false);
+    }
+    if (toggleOwnerRef.current === currentCycle) return;
     if (togglingVisible) return;
-    const toggleSeq = lifecycleSeqRef.current;
+
     // بلا ملف محمّل لا يتوقف المعالج بصمت: رسالة فشل واضحة، ولا حفظ ولا تراجع.
     if (!currentProfile) {
       toast.error('تعذر تغيير الظهور قبل تحميل ملفك. حاول مرة أخرى.');
@@ -860,9 +927,13 @@ export default function NearbyUsersSheet({
     const previous = nearbyVisible;
     setNearbyVisible(next);
     setTogglingVisible(true);
+    toggleOwnerRef.current = currentCycle;
+    const toggleSeq = currentCycle;
 
     const outcome = await saveNearbyVisibility(currentUserId, next);
-    if (lifecycleSeqRef.current !== toggleSeq) return;
+    // عملية قديمة: لا آثار جانبية على الدورة الجديدة.
+    if (toggleOwnerRef.current !== toggleSeq) return;
+    toggleOwnerRef.current = 0;
     setTogglingVisible(false);
 
     // لا نجاح إلا بتأكيد الخادم: الخطأ أو الصف الغائب يُعيد المفتاح لحاله.
