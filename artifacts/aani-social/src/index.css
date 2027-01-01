@@ -2980,6 +2980,12 @@ body.aani-immersive .unified-top-bar {
   top: calc(var(--aani-refresh-safe-top, env(safe-area-inset-top, 0px)) + 72px);
 }
 
+/* في الرئيسية عند تعذّر قياس شعار الهيدر: موضع CSS الاحتياطي الثابت أعلى
+   الشاشة مع احترام safe-area — لا يعتمد على أي شعار داخل المحتوى. */
+.aani-refresh-indicator[data-aani-refresh-fallback="top"] {
+  top: calc(var(--aani-refresh-safe-top, env(safe-area-inset-top, 0px)) + 12px);
+}
+
 .aani-refresh-wordmark {
   display: block;
   width: 48px;

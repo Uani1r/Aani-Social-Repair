@@ -451,6 +451,26 @@ export default function Shell({
     if (reelsTapResetTimerRef.current) window.clearTimeout(reelsTapResetTimerRef.current);
   }, []);
 
+  // إعادة الرئيسية إلى أعلى حاوية التمرير الفعلية: التطبيق يُمرّر عبر #root
+  // (overflow-x: hidden عليه يجعل overflow-y محسوباً auto)، وwindow.scrollTo
+  // لا يعيد #root إلى أعلاها. عند غياب #root يبقى تمرير المستند احتياطاً.
+  const resetHomeScrollToTop = () => {
+    const rootScroller = document.getElementById('root');
+    if (rootScroller instanceof HTMLElement) {
+      rootScroller.scrollTo({
+        left: 0,
+        top: 0,
+        behavior: 'auto',
+      });
+    } else {
+      window.scrollTo({
+        left: 0,
+        top: 0,
+        behavior: 'auto',
+      });
+    }
+  };
+
   // الضغط المفرد على أيقونة الرئيسية وهي نشطة: تحديث المحتوى بضغطة واحدة
   // (الدورة الموحّدة requestContentRefresh) والعودة إلى بداية الرئيسية مع
   // الشريط العلوي وشريط القصص كاملين، وتُصفَّر ذاكرة موضع التمرير فلا يُستعاد
@@ -575,17 +595,19 @@ export default function Shell({
       resetTimerRef.current = null;
       if (isFeed) {
         // الضغط المزدوج على الرئيسية: صفّر موضع التمرير المحفوظ للرئيسية
-        // وحدها (ذاكرة الصفحة وذاكرة المسار) ثم بعد انتهاء الجلب أعد الصفحة
-        // إلى أعلاها فعلياً، فلا تستعيدها ذاكرة قديمة أثناء الجلب أو بعده.
+        // وحدها (ذاكرة الصفحة وذاكرة المسار) ثم أعد #root فوراً إلى أعلاها
+        // ليظهر الشريط العلوي وشريط القصص كاملين أثناء التحديث، وبعد انتهاء
+        // الجلب أعد التأكيد ثم صفّر الذاكرة مرة أخرى فلا يُستعاد موضع قديم.
         clearSavedFeedScrollPosition(userId);
         clearRouteScrollPosition('/feed');
         clearRouteScrollPosition('/');
         setLocation('/feed');
+        resetHomeScrollToTop();
         void requestContentRefresh().then(() => {
           clearSavedFeedScrollPosition(userId);
           clearRouteScrollPosition('/feed');
           clearRouteScrollPosition('/');
-          window.scrollTo({ left: 0, top: 0, behavior: 'auto' });
+          resetHomeScrollToTop();
         });
       } else {
         setLocation('/reels');
