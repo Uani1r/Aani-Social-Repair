@@ -3,7 +3,8 @@
  *
  * يعرض الأسماء المميزة الـ36 ثم الحجوزات الإدارية اليدوية كما يعيدها الخادم
  * (`aani_admin_premium_usernames`)، مع عدّاداتها، وصندوق «حجز يوزر جديد»، ونافذة منح
- * تبحث خادمياً بـusername الحالي فقط ثم تؤكّد قبل التنفيذ. الحجز اليدوي لا يُمنح.
+ * تبحث خادمياً بـusername الحالي فقط ثم تؤكّد قبل التنفيذ. الحجز اليدوي غير الممنوح
+ * يعرض زر «منح» ويمرّ في نافذة المنح نفسها، والممنوح يعرض «اليوزر ممنوح» واسم مالكه.
  *
  * ما لا يفعله هذا المكوّن عمداً:
  *   * لا يحفظ قوائم الحماية المخفية (A/B/C) ولا يعرضها — مصدرها الخادم وحده.
@@ -12,7 +13,7 @@
  *   * لا يقرّر النجاح من نفسه: كل تغيير يعيد القراءة من الخادم.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ConsoleButton,
   ConsoleInput,
@@ -92,6 +93,7 @@ export default function UsernamesSection() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [selectedOwner, setSelectedOwner] = useState<string | null>(null);
   const [grantBusy, setGrantBusy] = useState(false);
+  const grantBusyRef = useRef(false);
   const [grantError, setGrantError] = useState<string | null>(null);
   const [sectionMessage, setSectionMessage] = useState<string | null>(null);
   const [sectionFailed, setSectionFailed] = useState(false);
@@ -138,27 +140,35 @@ export default function UsernamesSection() {
 
   const confirmGrant = useCallback(async () => {
     if (grantBusy || !grantUsername || !selectedOwner) return;
+    // حارس متزامن: لا طلبا منح لنفس النقرة قبل إعادة الرسم.
+    if (grantBusyRef.current) return;
+    grantBusyRef.current = true;
     setGrantBusy(true);
     setGrantError(null);
-    const result = await adminGrantPremiumUsername({
-      username: grantUsername,
-      targetUsername: selectedOwner,
-    });
-    if (result.ok) {
-      const target = result.data.targetUsername;
-      setSectionFailed(false);
-      setSectionMessage(
-        result.data.changed
-          ? `تم منح اليوزر @${result.data.username} للحساب @${target}.`
-          : `اليوزر @${result.data.username} ممنوح للحساب @${target} بالفعل.`,
-      );
-      setGrantUsername(null);
-      setSelectedOwner(null);
-      await load();
-    } else {
-      setGrantError(result.error);
+    try {
+      const result = await adminGrantPremiumUsername({
+        username: grantUsername,
+        targetUsername: selectedOwner,
+      });
+      if (result.ok) {
+        const target = result.data.targetUsername;
+        setSectionFailed(false);
+        setSectionMessage(
+          result.data.changed
+            ? `تم منح اليوزر @${result.data.username} للحساب @${target}.`
+            : `اليوزر @${result.data.username} ممنوح للحساب @${target} بالفعل.`,
+        );
+        setGrantUsername(null);
+        setSelectedOwner(null);
+        // الخادم هو مصدر الحالة: تُقرأ القائمة من جديد بعد النجاح وحده.
+        await load();
+      } else {
+        setGrantError(result.error);
+      }
+    } finally {
+      grantBusyRef.current = false;
+      setGrantBusy(false);
     }
-    setGrantBusy(false);
   }, [grantBusy, grantUsername, load, selectedOwner]);
 
   const rows = data?.rows ?? [];
@@ -256,19 +266,19 @@ export default function UsernamesSection() {
                 >
                   {/* في RTL: الإجراء أولاً في DOM فيظهر أقصى اليمين، والاسم إلى يساره. */}
                   <div className="aani-console-usernames__action">
-                    {row.kind === 'manual_reserved' ? (
-                      <StatusPill>
-                        <span data-testid="usernames-row-reserved">محجوز</span>
-                      </StatusPill>
-                    ) : row.granted ? (
+                    {row.granted ? (
+                      // الممنوح — اسماً مميزاً كان أو حجزاً يدوياً — بلا زر منح.
                       <StatusPill>
                         <span data-testid="usernames-row-granted">اليوزر ممنوح</span>
                       </StatusPill>
                     ) : (
+                      // غير الممنوح، ومنه الحجز اليدوي غير الممنوح: زر «منح» نفسه
+                      // يفتح نافذة المنح الحالية (بحث واختيار وتأكيد).
                       <button
                         type="button"
                         className="aani-console-button aani-console-usernames__grant-button"
                         data-testid={`usernames-grant-${row.username}`}
+                        disabled={grantBusy}
                         onClick={() => openGrant(row.username)}
                       >
                         منح
@@ -279,7 +289,7 @@ export default function UsernamesSection() {
                     <span className="aani-console-row__name" data-testid="usernames-row-username">
                       @{row.username}
                     </span>
-                    {row.kind === 'premium' && row.granted && row.ownerUsername ? (
+                    {row.granted && row.ownerUsername ? (
                       <span className="aani-console-row__meta" data-testid="usernames-row-owner">
                         المالك الحالي: @{row.ownerUsername}
                       </span>

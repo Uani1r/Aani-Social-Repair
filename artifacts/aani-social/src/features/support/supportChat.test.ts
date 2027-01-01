@@ -225,12 +225,13 @@ test('شاشة الدعم مستقلة: مسار قبل حواجز المصاد�
   assert.ok(PAGE_SOURCE.includes("openSession('link')"));
 });
 
-test('أيقونة تبويب المنشورات الكتابية أخذت className الشرطي والأيقونات الأخرى لم تُمس', () => {
+test('أيقونة تبويب المنشورات الكتابية أخذت المقاس وصنف اللون الشرطي والأيقونات الأخرى لم تُمس', () => {
   const textPostsBlock = PROFILE_SOURCE.slice(
     PROFILE_SOURCE.indexOf("id: 'text-posts' as const"),
     PROFILE_SOURCE.indexOf("id: 'videos' as const"),
   );
-  assert.ok(textPostsBlock.includes("className={active ? 'text-white' : 'text-[#71767B]'}"));
+  // المقاس نفسه للأيقونات المجاورة (26×26) مع لون التبويب الشرطي كما هو.
+  assert.ok(textPostsBlock.includes("className={`h-[26px] w-[26px] ${active ? 'text-white' : 'text-[#71767B]'}`}"));
   assert.ok(textPostsBlock.includes('M12 4H7.5A3.5 3.5 0 0 0 4 7.5v9A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5V12'));
   assert.ok(textPostsBlock.includes('M18.3 3.7a1.9 1.9 0 0 1 2.7 2.7L12.6 14.8l-3.4.7.7-3.4L18.3 3.7Z'));
   // الأيقونات الأربع الأصلية تحتفظ بصنفها وحجمها الحاليين.

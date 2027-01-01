@@ -39,6 +39,21 @@ on conflict (user_id) do update set capability = excluded.capability;
 delete from public.username_registry where username = 'concurrent_reserve';
 delete from public.username_registry_audit where username = 'concurrent_reserve';
 
+-- حجز إداري يدوي موثّق لاختبار تزامن المنح (20280212000001): صف reserved بلا
+-- مالك ولا reserved_until، وآخر حدث تاريخي هو الحجز الإداري اليدوي نفسه.
+delete from public.username_registry where username = 'concurrent_manual';
+delete from public.username_registry_audit where username = 'concurrent_manual';
+insert into public.username_registry
+  (username, state, user_id, actor_id, actor_kind, reason, reserved_until)
+values
+  ('concurrent_manual', 'reserved', null, '$ADMIN_ONE', 'admin',
+   'حجز يدوي من الإدارة', null);
+insert into public.username_registry_audit
+  (username, previous_state, new_state, actor_id, actor_kind, reason)
+values
+  ('concurrent_manual', 'available', 'reserved', '$ADMIN_ONE', 'admin',
+   'حجز يدوي من الإدارة');
+
 -- حسابان مستهدفان بأسماء عادية للاختبار وحده.
 insert into auth.users (id, email) values
   ('bbbbbbbb-bbbb-4bbb-8bbb-000000000011', 'cc_target_one@example.com'),
@@ -149,4 +164,63 @@ echo "reserve_ok=$RESERVE_OK denied=$RESERVE_DENIED rows=$RESERVE_ROWS audits=$R
 [ "$RESERVE_AUDITS" = "1" ] || { echo "FAIL: expected exactly one reservation audit row, got '$RESERVE_AUDITS'"; FAIL=1; }
 
 if [ "$FAIL" != "0" ]; then exit 1; fi
-echo "PASS: concurrent premium grant and manual reservation each have exactly one winner"
+
+# ---------------------------------------------------------------------
+# 3) تزامن منح الحجز الإداري اليدوي: جلستان تمنحان الحجز نفسه لحسابين
+#    مختلفين في اللحظة نفسها ⇒ واحدة فقط تنجح، والحجز لا يُمنح مرتين.
+# ---------------------------------------------------------------------
+echo "== two concurrent manual reservation grants (same reservation, two targets) =="
+"${PSQL[@]}" <<SQL
+update public.profiles set username = 'cc_target_one'
+where id = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000011';
+update public.profiles set username = 'cc_target_two'
+where id = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000012';
+delete from public.username_registry where username = 'concurrent_manual';
+delete from public.username_registry_audit where username = 'concurrent_manual';
+insert into public.username_registry
+  (username, state, user_id, actor_id, actor_kind, reason, reserved_until)
+values
+  ('concurrent_manual', 'reserved', null, '$ADMIN_ONE', 'admin',
+   'حجز يدوي من الإدارة', null);
+insert into public.username_registry_audit
+  (username, previous_state, new_state, actor_id, actor_kind, reason)
+values
+  ('concurrent_manual', 'available', 'reserved', '$ADMIN_ONE', 'admin',
+   'حجز يدوي من الإدارة');
+delete from public.aani_username_test_barrier;
+SQL
+
+manual_grant_session() {
+  local id="$1" admin="$2" target="$3"
+  "${PSQL[@]}" -c "insert into public.aani_username_test_barrier (id) values ('$id') on conflict do nothing;" >/dev/null
+  wait_for_barrier || return 1
+  "${PSQL[@]}" -c "
+    select set_config('request.jwt.claim.sub', '$admin', false);
+    select public.aani_admin_grant_premium_username('concurrent_manual', '$target')::text;
+    select pg_sleep(0.5);
+  " >"$OUT_DIR/manual_$id.out" 2>&1
+}
+
+manual_grant_session a "$ADMIN_ONE" 'cc_target_one' & PID_A=$!
+manual_grant_session b "$ADMIN_TWO" 'cc_target_two' & PID_B=$!
+RC=0
+wait "$PID_A" || RC=1
+wait "$PID_B" || RC=1
+if [ "$RC" != "0" ]; then echo "FAIL: a manual grant session errored"; cat "$OUT_DIR"/manual_*.out; exit 1; fi
+
+echo "---- session A ----"; cat "$OUT_DIR/manual_a.out"
+echo "---- session B ----"; cat "$OUT_DIR/manual_b.out"
+
+MANUAL_OK=$(grep -c -- '"ok": true' "$OUT_DIR"/manual_*.out 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' || true)
+MANUAL_DENIED=$(grep -c -- '"ok": false' "$OUT_DIR"/manual_*.out 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' || true)
+MANUAL_OWNERS=$("${PSQL[@]}" -tAc "select count(*) from public.username_registry where username = 'concurrent_manual' and state = 'claimed' and user_id is not null;")
+MANUAL_AUDITS=$("${PSQL[@]}" -tAc "select count(*) from public.username_registry_audit where username = 'concurrent_manual' and new_state = 'claimed';")
+echo "manual_ok=$MANUAL_OK denied=$MANUAL_DENIED owners=$MANUAL_OWNERS audits=$MANUAL_AUDITS"
+
+[ "$MANUAL_OK" = "1" ]     || { echo "FAIL: expected exactly one successful manual grant, got '$MANUAL_OK'"; FAIL=1; }
+[ "$MANUAL_DENIED" = "1" ] || { echo "FAIL: expected exactly one refused manual grant, got '$MANUAL_DENIED'"; FAIL=1; }
+[ "$MANUAL_OWNERS" = "1" ] || { echo "FAIL: the manual reservation must have exactly one owner, got '$MANUAL_OWNERS'"; FAIL=1; }
+[ "$MANUAL_AUDITS" = "1" ] || { echo "FAIL: expected exactly one manual claim audit row, got '$MANUAL_AUDITS'"; FAIL=1; }
+
+if [ "$FAIL" != "0" ]; then exit 1; fi
+echo "PASS: concurrent premium grant, manual reservation and manual grant each have exactly one winner"

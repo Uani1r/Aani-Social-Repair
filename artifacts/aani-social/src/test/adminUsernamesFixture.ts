@@ -27,6 +27,8 @@ export interface ManualReservedRowState {
   username: string;
   /** ترتيب الحجز: الأصغر أولاً، والأحدث في نهاية القائمة. */
   createdAtMs: number;
+  /** المالك بعد منح الحجز اليدوي، أو null إن بقي غير ممنوح. */
+  ownerUsername: string | null;
 }
 
 export interface UsernamesServerState {
@@ -52,7 +54,7 @@ export function createUsernamesServerState(): UsernamesServerState {
       ownerUsername: username === 'a' ? 'a' : null,
     })),
     accounts: ['a', 'adminuser', 'target_one', 'target_two', 'fresh.name'],
-    manualReserved: [{ username: 'mhmd', createdAtMs: 1 }],
+    manualReserved: [{ username: 'mhmd', createdAtMs: 1, ownerUsername: null }],
     nextCreatedAtMs: 2,
   };
 }
@@ -66,12 +68,21 @@ export function premiumListPayload(state: UsernamesServerState) {
   }));
   const manualRows = [...state.manualReserved]
     .sort((a, b) => a.createdAtMs - b.createdAtMs || a.username.localeCompare(b.username))
-    .map((row) => ({
-      kind: 'manual_reserved' as const,
-      username: row.username,
-      granted: false as const,
-      ownerUsername: null,
-    }));
+    .map((row) => (
+      row.ownerUsername === null
+        ? {
+          kind: 'manual_reserved' as const,
+          username: row.username,
+          granted: false as const,
+          ownerUsername: null,
+        }
+        : {
+          kind: 'manual_reserved' as const,
+          username: row.username,
+          granted: true as const,
+          ownerUsername: row.ownerUsername,
+        }
+    ));
   const granted = premiumRows.filter((row) => row.granted).length;
   const rows = [...premiumRows, ...manualRows];
   return {
@@ -116,7 +127,7 @@ export function reservePayload(state: UsernamesServerState, rawName: unknown) {
     return { data: { ok: false, error: 'اسم المستخدم هذا مستخدم بالفعل' }, error: null };
   }
   // الحجز اليدوي يُضاف في نهاية القائمة بحسب وقت الحجز.
-  state.manualReserved.push({ username: name, createdAtMs: state.nextCreatedAtMs });
+  state.manualReserved.push({ username: name, createdAtMs: state.nextCreatedAtMs, ownerUsername: null });
   state.nextCreatedAtMs += 1;
   return { data: { ok: true, username: name, state: 'reserved' }, error: null };
 }
@@ -128,11 +139,45 @@ export function grantPayload(
 ) {
   const name = normalize(rawName);
   const target = normalize(rawTarget);
-  if (!PREMIUM_USERNAMES.includes(name)) {
-    return { data: { ok: false, error: 'هذا الاسم ليس من الأسماء المميزة.' }, error: null };
+  const isPremium = PREMIUM_USERNAMES.includes(name);
+  const manualRow = state.manualReserved.find((entry) => entry.username === name);
+  if (!isPremium && !manualRow) {
+    return { data: { ok: false, error: 'هذا الاسم ليس من الأسماء المميزة ولا حجزاً إدارياً يدوياً معتمداً.' }, error: null };
   }
   if (!target || !state.accounts.includes(target)) {
     return { data: { ok: false, error: 'لا يوجد حساب بهذا اسم المستخدم.' }, error: null };
+  }
+  if (!isPremium) {
+    if (manualRow?.ownerUsername === target) {
+      return {
+        data: {
+          ok: true,
+          username: name,
+          targetUsername: target,
+          previousUsername: target,
+          changed: false,
+        },
+        error: null,
+      };
+    }
+    if (manualRow && manualRow.ownerUsername !== null) {
+      return { data: { ok: false, error: 'هذا الاسم المميز ممنوح لحساب آخر.' }, error: null };
+    }
+    const targetOwnsPremium = state.premium.some((entry) => entry.ownerUsername === target);
+    if (targetOwnsPremium) {
+      return { data: { ok: false, error: 'هذا الحساب يملك اسماً مميزاً آخر.' }, error: null };
+    }
+    if (manualRow) manualRow.ownerUsername = target;
+    return {
+      data: {
+        ok: true,
+        username: name,
+        targetUsername: target,
+        previousUsername: target,
+        changed: true,
+      },
+      error: null,
+    };
   }
   const row = state.premium.find((entry) => entry.username === name);
   if (!row) {

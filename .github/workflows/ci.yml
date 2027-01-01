@@ -591,7 +591,7 @@ jobs:
       # بلا تكرار، والخزينة وإدارة الأدوار غير قابلتين للمنح، والبحث خادمي
       # fail-closed، ودخول اللوحة بالمنح لا بالنطاق وحده.
       - name: Unit tests @workspace/aani-social (admin panel permissions/guards/rpc)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts ./src/features/admin-panel/tests/hideFollowLists.test.ts ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts ./src/features/admin-panel/tests/reportTarget.test.ts ./src/features/admin-panel/tests/permissionManagement.test.ts ./src/features/admin-panel/tests/soundLibrary.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/features/admin-panel/tests/permissions.test.ts ./src/features/admin-panel/tests/guards.test.ts ./src/features/admin-panel/tests/rpc.test.ts ./src/features/admin-panel/tests/client.test.ts ./src/features/admin-panel/tests/suspensionGate.test.ts ./src/features/admin-panel/tests/mySuspension.test.ts ./src/features/admin-panel/tests/console.test.ts ./src/features/admin-panel/tests/hideFollowLists.test.ts ./src/features/admin-panel/tests/hiddenAccounts.test.ts ./src/features/admin-panel/tests/reportDecisionPlacement.test.ts ./src/features/admin-panel/tests/reportTarget.test.ts ./src/features/admin-panel/tests/permissionManagement.test.ts ./src/features/admin-panel/tests/soundLibrary.test.ts
 
       # إخفاء قوائم المتابعين: خدمات RPC fail-closed (بحث/إخفاء/إلغاء/حالة)،
       # سلوك قسم الإدارة (لا نجاح وهمي، لا طلبان متزامنان، لا نتيجة بحث قديمة)،
@@ -2043,7 +2043,17 @@ jobs:
   # migrations/ بترتيب إصداراتها كما يفعل في الإنتاج ويسجّل سجل
   # supabase_migrations.schema_migrations بنفسه. يثبت أن 20280208000000 يأتي بعد
   # اعتمادياته وأن كل ملف عُولج بلا تكرار أو تجاوز، وأن 20261230082052 ملف توافق
-  # تعليقات فقط. لا Supabase سحابي ولا إنتاج ولا شبكة خارجية.
+  # تعليقات فقط. ثم يعيد السكربت تطبيق 20280213000001 و20280213000002 (إخفاء
+  # الحسابات ومسارات الحماية الآمنة) و20280213000003 (بوابة تفويض Push وسباق
+  # الإخفاء) و20280213000004 (ملكية قفل العامل) بعد كل الترحيلات، ويشغّل
+  # اختبارات SQL الفعلية على القاعدة نفسها:
+  # aani_hidden_accounts.test.sql، aani_hidden_account_security_paths.test.sql
+  # (بوابات الوسائط، المكالمات وICE وPush، قوائم الحظر والتعليق)،
+  # وaani_hidden_call_race.sh (سباق الإخفاء مع إنشاء/قبول المكالمة)،
+  # وaani_hidden_push_dispatch_security.test.sql (صلاحيات بوابة التفويض، رفض
+  # المهمة الملغاة، وعدم إحياء حالة failed، وملكية قفل العامل)،
+  # وaani_hidden_push_race.sh (سباقات الإخفاء مع عامل Push A-H). لا Supabase
+  # سحابي ولا إنتاج ولا شبكة خارجية.
   migration-order-empty-db:
     name: Migration order from an empty database (Supabase CLI)
     runs-on: ubuntu-latest
@@ -2836,6 +2846,12 @@ jobs:
       - name: Run the admin hide follow lists browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/admin-hide-follow-lists.spec.ts --project=chromium --project=webkit
+
+      # قسم إخفاء الحسابات (المستقل): البحث الخادمي، الإخفاء وإلغاؤه بعد إثبات
+      # الخادم، ورفض الخادم بلا تغيير حالة.
+      - name: Run the admin hidden accounts browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-hidden-accounts.spec.ts --project=chromium --project=webkit
 
       # لوحة الإدارة على الهاتف: الورقة/النافذة، نافذة تأكيد التوثيق الصغيرة
       # بلا سبب، ألوانها المحسوبة، والنقر المزدوج وفشل الخادم.
@@ -4093,6 +4109,17 @@ jobs:
 
       - name: Assert manual reservations (mhmd), ordering, counters and unauthorized refusal
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_admin_reserved_list.test.sql
+
+      # منح الحجز الإداري اليدوي الموثّق (20280212000001): مسار منفصل عن الأسماء
+      # المميزة الـ36، بإثبات من السجل والتاريخ، وبلا مساس بالعدّادات.
+      - name: Apply the manual reserved username grant migration
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280212000001_aani_admin_manual_reserved_username_grant.sql
+
+      - name: Re-apply the manual reserved username grant migration (idempotency)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280212000001_aani_admin_manual_reserved_username_grant.sql
+
+      - name: Assert manual reservation grants (proof, protected names, ownership, counters)
+        run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/username_manual_reserved_grant.test.sql
 
       - name: Two concurrent premium grants and manual reservations
         run: bash artifacts/aani-social/supabase/tests/username_reserved_admin_concurrency.sh
