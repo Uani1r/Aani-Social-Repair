@@ -268,6 +268,11 @@ jobs:
       - name: Unit tests @workspace/aani-social (Android location service and stories data)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/nearbyLocationAndroid.test.ts ./src/lib/androidLocationSettingsPlugin.test.ts ./src/components/stories/storiesData.test.ts
 
+      # جدولة تحديث لوحة مشاهدي الستوري: فترات polling حسب حالة Realtime،
+      # وإيقافها في الخلفية، وتحميل واحد + trailing واحد، وفشل إزالة القناة، والتنظيف الكامل.
+      - name: Unit tests @workspace/aani-social (story viewer refresh scheduler)
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/components/stories/storyViewerRefreshScheduler.test.ts
+
       # محفظة آني: وحدة حساب أرصدة نقية بلا قاعدة بيانات ولا واجهة (المرحلة 1).
       - name: Unit tests @workspace/aani-social (wallet balances)
         run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/walletBalances.test.ts
