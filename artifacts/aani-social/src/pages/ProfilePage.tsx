@@ -86,7 +86,7 @@ import { probeMediaFailureOnce } from '@/lib/mediaProbe';
 import { SignedImage } from '@/components/SignedMedia';
 import { fontPreferenceLabel, readLocalFontSize, readStoredLocalFontPreference, resolveFontPreference } from '@/lib/fontPreferences';
 import { readLocalBlockedUserIds, readLocalMutedUserIds, writeLocalBlockedUserIds, writeLocalMutedUserIds } from '@/lib/comments/localModeration';
-import { fetchBlockRelationship, notifyBlockChanged, subscribeBlockChanged, type BlockRelationship } from '@/lib/blockState';
+import { fetchBlockRelationship, notifyBlockChanged, subscribeBlockChanged, type BlockRelationshipState } from '@/lib/blockState';
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
 import { endSessionAfterAccountDeletion, signOutThisDevice } from '@/lib/pushSignOut';
 import './ProfilePage.css';
@@ -602,7 +602,7 @@ export default function ProfilePage({
 
   const [person, setPerson] = useState<Profile | null>(own ? profile : null);
   const [profileUnavailable, setProfileUnavailable] = useState(false);
-  const [blockRelationship, setBlockRelationship] = useState<BlockRelationship>('none');
+  const [blockRelationship, setBlockRelationship] = useState<BlockRelationshipState>('unknown');
   // تسجيل زيارة الملف بعد تأكيد تحميل ملف الشخص المقصود فقط (لا ملف ذاتي، ولا
   // عند فشل التحميل أو حظر الطرف الآخر). مرة واحدة لكل (زائر، صاحب ملف) في الجلسة.
   const recordedProfileVisitKeyRef = useRef<string | null>(null);
@@ -1493,23 +1493,6 @@ export default function ProfilePage({
     profileReorderGestureRef.current = null;
   }, []);
 
-  // الحساب المحظور من صاحبه: الملف يُقرأ من RLS فيُرجع فارغاً، فنعرض شاشة
-  // «هذا المستخدم غير متوفر» النظيفة بدل الهيكل العالق. الحاظر يرى ملف
-  // المحظور ويظهر له زر إلغاء الحظر.
-  useEffect(() => {
-    let active = true;
-    setProfileUnavailable(false);
-    setBlockRelationship('none');
-    if (own || !activeUserId || !currentUserId || !supabaseConfigured) return () => { active = false; };
-    void fetchBlockRelationship(activeUserId).then(relationship => {
-      if (!active) return;
-      // تعذر التحقق من الخادم لا يُعرض كـ 'none' ولا يغيّر واجهة الملف.
-      if (relationship === 'unknown') return;
-      setBlockRelationship(relationship);
-      if (relationship === 'blocked_by') setProfileUnavailable(true);
-    });
-    return () => { active = false; };
-  }, [activeUserId, currentUserId, own]);
 
   useEffect(() => subscribeBlockChanged(detail => {
     if (detail.actorId && detail.actorId !== currentUserId) return;
@@ -1541,9 +1524,30 @@ export default function ProfilePage({
       profileLoadRequestRef.current = requestId;
       const isCurrentRequest = () =>
         active && requestId === profileLoadRequestRef.current;
-      const cachedProfileRead = currentUserId
-        ? readPublicProfileCache(currentUserId, activeUserId)
-        : null;
+      // لا نسمح باستخدام الكاش قبل تحقق خادمي حديث من علاقة الحظر.
+      // unknown لا يعني none؛ عند تعذر التحقق نعتمد قراءة profiles عبر RLS.
+      const verifiedBlockRelationship: BlockRelationshipState = own
+        ? 'none'
+        : await fetchBlockRelationship(activeUserId);
+      if (!isCurrentRequest()) return;
+      setBlockRelationship(verifiedBlockRelationship);
+      // إذا كان صاحب الملف قد حظر المشاهد، لا نقرأ الكاش ولا نعرض بيانات الملف.
+      if (verifiedBlockRelationship === 'blocked_by') {
+        personRef.current = null;
+        setPerson(null);
+        setProfileUnavailable(true);
+        setProfileHighlights([]);
+        setProfileHighlightsComplete(false);
+        return;
+      }
+      const mayUsePublicProfileCache =
+        own
+        || verifiedBlockRelationship === 'none'
+        || verifiedBlockRelationship === 'blocked';
+      const cachedProfileRead =
+        mayUsePublicProfileCache && currentUserId
+          ? readPublicProfileCache(currentUserId, activeUserId)
+          : null;
       const freshCachedProfile =
         cachedProfileRead?.status === 'Fresh'
           ? cachedProfileRead.profile
