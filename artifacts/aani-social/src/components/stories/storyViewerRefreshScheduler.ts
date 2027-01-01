@@ -11,6 +11,10 @@ export const STORY_VIEWER_POLL_FALLBACK_MS = 4000;
 
 export type StoryViewerRealtimeStatus = string;
 
+// يطابق RealtimeRemoveChannelResponse في @supabase/supabase-js 2.118.0.
+// الإزالة ناجحة فقط عند 'ok'؛ أي قيمة أخرى (error/timed out/غير متوقعة) فشل.
+export type StoryViewerRemoveChannelResponse = 'ok' | 'timed out' | 'error' | (string & {});
+
 export interface StoryViewerChannelLike {
   state?: string;
   on: (
@@ -23,7 +27,7 @@ export interface StoryViewerChannelLike {
 
 export interface StoryViewerSupabaseLike {
   channel: (name: string) => StoryViewerChannelLike;
-  removeChannel: (channel: StoryViewerChannelLike) => unknown;
+  removeChannel: (channel: StoryViewerChannelLike) => Promise<StoryViewerRemoveChannelResponse>;
 }
 
 export interface StoryViewerVisibilityDocument {
@@ -95,16 +99,17 @@ export function createStoryViewerRefreshScheduler(
   // single-flight + trailing واحد.
   let inFlight = false;
   let trailingRequested = false;
-  // يدمج المصادر المتزامنة (مثل visibility وreconnect معاً) في طلب واحد.
-  let suppressDuplicateTrigger = false;
+  // يدمج المصادر المتزامنة في نفس دورة JavaScript (دون تحميل نشط) في طلب واحد.
+  let pendingTrigger: { initial: boolean } | null = null;
+  let pendingTriggerScheduled = false;
 
   let pollTimer: unknown = null;
 
-  const pendingRemovals = new Map<StoryViewerChannelLike, Promise<unknown>>();
-  const removeChannelOnce = (target: StoryViewerChannelLike): Promise<unknown> => {
+  const pendingRemovals = new Map<StoryViewerChannelLike, Promise<StoryViewerRemoveChannelResponse>>();
+  const removeChannelOnce = (target: StoryViewerChannelLike): Promise<StoryViewerRemoveChannelResponse> => {
     const pending = pendingRemovals.get(target);
     if (pending) return pending;
-    let removal: Promise<unknown>;
+    let removal: Promise<StoryViewerRemoveChannelResponse>;
     try {
       removal = Promise.resolve(supabaseClient.removeChannel(target));
     } catch (error) {
@@ -166,29 +171,55 @@ export function createStoryViewerRefreshScheduler(
     }
   };
 
-  const triggerRefresh = (initial: boolean): void => {
-    if (disposed) return;
-    if (inFlight) {
-      if (suppressDuplicateTrigger) return;
-      trailingRequested = true;
-      return;
-    }
-    suppressDuplicateTrigger = true;
-    scheduleMicrotask(() => {
-      suppressDuplicateTrigger = false;
-    });
+  const startLoad = (initial: boolean): void => {
+    if (disposed || inFlight) return;
     inFlight = true;
     void runRefresh(initial).finally(() => {
       inFlight = false;
       if (disposed) {
         trailingRequested = false;
+        pendingTrigger = null;
         return;
       }
       if (trailingRequested) {
         trailingRequested = false;
+        // trailing يُنفذ بعد انتهاء النشط؛ لا تحميلين متزامنين أبداً.
         triggerRefresh(false);
       }
     });
+  };
+
+  const triggerRefresh = (initial: boolean, immediate = false): void => {
+    if (disposed) return;
+    if (inFlight) {
+      // أي حدث أثناء تحميل نشط لا يُسقط؛ نكتفي بطلب trailing واحد.
+      trailingRequested = true;
+      return;
+    }
+    if (immediate) {
+      startLoad(initial);
+      return;
+    }
+    // عند عدم وجود تحميل نشط: نجمع المصادر المتزامنة في نفس الدورة في طلب واحد.
+    if (pendingTrigger) {
+      if (initial) pendingTrigger.initial = true;
+      return;
+    }
+    pendingTrigger = { initial };
+    if (!pendingTriggerScheduled) {
+      pendingTriggerScheduled = true;
+      scheduleMicrotask(() => {
+        pendingTriggerScheduled = false;
+        const pending = pendingTrigger;
+        pendingTrigger = null;
+        if (!pending || disposed) return;
+        if (inFlight) {
+          trailingRequested = true;
+          return;
+        }
+        startLoad(pending.initial);
+      });
+    }
   };
 
   const buildChannel = (): void => {
@@ -242,8 +273,20 @@ export function createStoryViewerRefreshScheduler(
     setSubscribed(false);
     try {
       if (existing) {
-        await removeChannelOnce(existing).catch(() => undefined);
+        let removedOk = false;
+        try {
+          const result = await removeChannelOnce(existing);
+          removedOk = result === 'ok';
+        } catch {
+          removedOk = false;
+        }
+        // أثناء انتظار الإزالة قد تُغلق اللوحة أو تُبدّل القصة؛ لا نبني شيئاً.
         if (disposed || myLifecycle !== lifecycleGeneration) return;
+        if (!removedOk) {
+          // فشل الإزالة: نُبقي القناة القديمة مرجعاً ونُبقيها معطلة عبر generation،
+          // ونُبقي polling الاحتياطي 4 ثوانٍ بلا قناة بديلة.
+          return;
+        }
         if (channel === existing) {
           channel = null;
           onChannelChange?.(null);
@@ -282,7 +325,8 @@ export function createStoryViewerRefreshScheduler(
     offReconnect = registerReconnect(handleReconnect);
     buildChannel();
     startPolling();
-    triggerRefresh(true);
+    // التحميل الأولي يبدأ فوراً؛ أحداث Realtime اللاحقة أثناءه تصبح trailing.
+    triggerRefresh(true, true);
   };
 
   const dispose = () => {
@@ -291,7 +335,7 @@ export function createStoryViewerRefreshScheduler(
     lifecycleGeneration += 1;
     channelGeneration += 1;
     trailingRequested = false;
-    suppressDuplicateTrigger = false;
+    pendingTrigger = null;
     requestRef.current += 1;
     stopPolling();
     if (doc) doc.removeEventListener('visibilitychange', handleVisibilityChange);

@@ -14,6 +14,7 @@ import {
   STORY_VIEWER_POLL_SUBSCRIBED_MS,
   type StoryViewerChannelLike,
   type StoryViewerRefreshScheduler,
+  type StoryViewerRemoveChannelResponse,
   type StoryViewerTimerFns,
   type StoryViewerVisibilityDocument,
 } from './storyViewerRefreshScheduler';
@@ -189,7 +190,7 @@ function createFakeReconnect() {
 
 function createHarness(options: {
   load?: (storyId: string, requestId: number, callIndex: number) => Promise<unknown>;
-  removeHandler?: (channel: StoryViewerChannelLike) => Promise<unknown>;
+  removeHandler?: (channel: StoryViewerChannelLike) => Promise<StoryViewerRemoveChannelResponse> | StoryViewerRemoveChannelResponse;
 } = {}) {
   const timers = createFakeTimers();
   const documentRef = createFakeDocument();
@@ -200,6 +201,7 @@ function createHarness(options: {
   const pendingLoads: Array<ReturnType<typeof createDeferred>> = [];
   const successes: Array<{ initial: boolean }> = [];
   const errors: Array<{ error: unknown; initial: boolean }> = [];
+  const channelChanges: Array<StoryViewerChannelLike | null> = [];
   let initialSettled = 0;
   let activeLoads = 0;
   let maxActiveLoads = 0;
@@ -215,8 +217,11 @@ function createHarness(options: {
     },
     removeChannel: (channel: StoryViewerChannelLike) => {
       removed.push(channel);
-      if (options.removeHandler) return options.removeHandler(channel);
-      return 'ok';
+      if (options.removeHandler) {
+        // استدعاء متزامن كي يصل الاستثناء المتزامن كما في العميل الحقيقي.
+        return Promise.resolve(options.removeHandler(channel));
+      }
+      return Promise.resolve('ok');
     },
   };
 
@@ -244,6 +249,9 @@ function createHarness(options: {
     registerReconnect: reconnect.register,
     documentRef: documentRef.ref,
     timers: timers.timers,
+    onChannelChange: next => {
+      channelChanges.push(next);
+    },
     onSuccess: meta => {
       errorState = false;
       successes.push({ initial: meta.initial });
@@ -269,6 +277,7 @@ function createHarness(options: {
     pendingLoads,
     successes,
     errors,
+    channelChanges,
     hasError: () => errorState,
     initialSettled: () => initialSettled,
     maxActiveLoads: () => maxActiveLoads,
@@ -284,7 +293,7 @@ function createHarness(options: {
 
 /** تشغيل بتحميل أولي ناجح فوراً (بلا انتظار). */
 async function startReady(options: {
-  removeHandler?: (channel: StoryViewerChannelLike) => Promise<unknown>;
+  removeHandler?: (channel: StoryViewerChannelLike) => Promise<StoryViewerRemoveChannelResponse> | StoryViewerRemoveChannelResponse;
 } = {}) {
   const harness = createHarness({
     load: async () => [],
@@ -433,6 +442,35 @@ test('5. وصول عدة أحداث أثناء تحميل نشط ينتج تحم
   harness.scheduler.dispose();
 });
 
+test('5b. أحداث Realtime في نفس دورة التحميل الأولي لا تُسقط وتنتج trailing واحداً فقط', async () => {
+  const harness = createHarness();
+  harness.scheduler.start();
+  // التحميل الأولي نشط فوراً؛ لا flushAsync بين الخطوات.
+  assert.equal(harness.loadCalls.length, 1);
+  assert.equal(harness.activeLoads(), 1);
+  const channel = harness.channels[0];
+  assert.ok(channel);
+  channel.emitStatus('SUBSCRIBED', 'joined');
+
+  channel.emitEvent('story_views', 'INSERT');
+  channel.emitEvent('story_likes', 'INSERT');
+
+  assert.equal(harness.loadCalls.length, 1, 'no concurrent load during initial load');
+  assert.equal(harness.activeLoads(), 1);
+  assert.equal(harness.maxActiveLoads(), 1);
+
+  harness.resolveLoad(0, []);
+  await flushAsync();
+  assert.equal(harness.loadCalls.length, 2, 'exactly one trailing load after initial');
+  assert.equal(harness.maxActiveLoads(), 1);
+
+  harness.resolveLoad(1, []);
+  await flushAsync();
+  assert.equal(harness.loadCalls.length, 2, 'no extra load after trailing');
+  assert.equal(harness.maxActiveLoads(), 1);
+  harness.scheduler.dispose();
+});
+
 test('6. لا يحدث تحميلان متزامنان', async () => {
   const harness = createHarness();
   harness.scheduler.start();
@@ -532,7 +570,7 @@ test('8b. reconnect لا يزيل قناة joined/joining ولا يبني قنا
 
   // قناة غير سليمة: إزالة مرة واحدة ثم بناء بديل واحد فقط.
   {
-    const removal = createDeferred<unknown>();
+    const removal = createDeferred<StoryViewerRemoveChannelResponse>();
     const harness = await startReady({ removeHandler: async () => removal.promise });
     const oldChannel = harness.channels[0];
     assert.ok(oldChannel);
@@ -678,7 +716,7 @@ test('11. إغلاق اللوحة أو تبديل القصة يمنع callbacks 
         harness.channels.push(fake);
         return fake.api;
       },
-      removeChannel: () => 'ok',
+      removeChannel: () => Promise.resolve('ok'),
     },
     loadEntries: async () => [],
     registerReconnect: () => () => undefined,
@@ -732,4 +770,109 @@ test('12. إزالة القناة وتسجيل reconnect والمؤقتات تت
   await flushAsync();
   assert.equal(harness.loadCalls.length, loadsAfterDispose);
   assert.equal(harness.timers.activeCount(), 0);
+});
+
+test('13. فشل إزالة القناة (error/timed out/رفض/استثناء/نتيجة غير متوقعة) يمنع البديل ويُبقي القديم ويعيد المحاولة', async () => {
+  const scenarios = ['error', 'timed out', 'rejected', 'throws', 'unexpected'] as const;
+  for (const scenario of scenarios) {
+    let release: (() => void) | null = null;
+    let attempts = 0;
+    const harness = createHarness({
+      load: async () => [],
+      removeHandler: () => {
+        attempts += 1;
+        if (attempts > 1) return Promise.resolve('ok');
+        if (scenario === 'throws') throw new Error('removeChannel threw synchronously');
+        return new Promise<StoryViewerRemoveChannelResponse>((resolve, reject) => {
+          release = () => {
+            if (scenario === 'error') resolve('error');
+            else if (scenario === 'timed out') resolve('timed out');
+            else if (scenario === 'rejected') reject(new Error('removeChannel rejected'));
+            else resolve(undefined as unknown as StoryViewerRemoveChannelResponse);
+          };
+        });
+      },
+    });
+    harness.scheduler.start();
+    await flushAsync();
+    const oldChannel = harness.channels[0];
+    assert.ok(oldChannel);
+    assert.equal(harness.loadCalls.length, 1);
+    oldChannel.setState('errored');
+
+    // reconnect متكرر أثناء الإزالة لا يسبب إزالة أو قناة متزامنة.
+    harness.reconnect.trigger();
+    harness.reconnect.trigger();
+    harness.reconnect.trigger();
+    await flushAsync();
+    assert.equal(harness.removed.length, 1, `${scenario}: no concurrent removal`);
+    assert.equal(harness.channels.length, 1, `${scenario}: no channel while removal pending`);
+
+    if (release) {
+      release();
+      await flushAsync();
+    }
+
+    assert.equal(harness.channels.length, 1, `${scenario}: must not build replacement`);
+    assert.equal(harness.removed.length, 1, `${scenario}: old channel removed only once`);
+    assert.equal(harness.channelChanges.at(-1), oldChannel.api, `${scenario}: old channel ref kept`);
+    assert.equal(harness.channelChanges.includes(null), false, `${scenario}: no null channel change`);
+    assert.deepEqual(harness.timers.activeMs(), [STORY_VIEWER_POLL_FALLBACK_MS], `${scenario}: fallback polling kept`);
+
+    // callbacks القناة القديمة لا تعدل الواجهة ولا المؤقت.
+    const loadsBeforeOldCallbacks = harness.loadCalls.length;
+    oldChannel.emitStatus('SUBSCRIBED');
+    oldChannel.emitEvent('story_views', 'INSERT');
+    oldChannel.emitEvent('story_likes', 'INSERT');
+    await flushAsync();
+    assert.equal(harness.loadCalls.length, loadsBeforeOldCallbacks, `${scenario}: old callbacks ignored`);
+    assert.deepEqual(harness.timers.activeMs(), [STORY_VIEWER_POLL_FALLBACK_MS], `${scenario}: timer unchanged`);
+
+    // polling الاحتياطي يعمل كل 4 ثوانٍ после الفشل.
+    harness.timers.advance(STORY_VIEWER_POLL_FALLBACK_MS);
+    await flushAsync();
+    assert.equal(harness.loadCalls.length, loadsBeforeOldCallbacks + 1, `${scenario}: fallback poll runs at 4s`);
+
+    // reconnect لاحق يعيد محاولة إزالة القناة القديمة نفسها وينجح.
+    harness.reconnect.trigger();
+    await flushAsync();
+    assert.equal(harness.removed.length, 2, `${scenario}: later reconnect retries removal`);
+    assert.equal(harness.removed[1], oldChannel.api, `${scenario}: retries old channel`);
+    assert.equal(harness.channels.length, 2, `${scenario}: exactly one replacement built`);
+    assert.ok(harness.channelChanges.includes(null), `${scenario}: null reported after success`);
+    const newChannel = harness.channels[1];
+    assert.ok(newChannel);
+    assert.equal(newChannel.handlerCount(), 2);
+    assert.deepEqual(harness.timers.activeMs(), [STORY_VIEWER_POLL_FALLBACK_MS]);
+
+    // القناة البديلة وحدها تستجيب وتغيّر polling إلى 15 ثانية.
+    const loadsBeforeNew = harness.loadCalls.length;
+    oldChannel.emitEvent('story_views', 'INSERT');
+    await flushAsync();
+    assert.equal(harness.loadCalls.length, loadsBeforeNew, `${scenario}: old channel stays disabled`);
+    newChannel.emitStatus('SUBSCRIBED', 'joined');
+    assert.deepEqual(harness.timers.activeMs(), [STORY_VIEWER_POLL_SUBSCRIBED_MS]);
+    newChannel.emitEvent('story_views', 'INSERT');
+    await flushAsync();
+    assert.equal(harness.loadCalls.length, loadsBeforeNew + 1, `${scenario}: replacement handles events`);
+    harness.scheduler.dispose();
+  }
+});
+
+test('14. إغلاق اللوحة أثناء انتظار الإزالة لا ينشئ قناة بعد انتهاء Promise', async () => {
+  const removal = createDeferred<StoryViewerRemoveChannelResponse>();
+  const harness = await startReady({ removeHandler: async () => removal.promise });
+  const oldChannel = harness.channels[0];
+  assert.ok(oldChannel);
+  oldChannel.setState('errored');
+
+  harness.reconnect.trigger();
+  await flushAsync();
+  assert.equal(harness.removed.length, 1);
+
+  harness.scheduler.dispose();
+  removal.resolve('ok');
+  await flushAsync();
+  assert.equal(harness.channels.length, 1, 'no replacement after dispose');
+  assert.equal(harness.removed.length, 1, 'dispose reuses in-flight removal');
 });
