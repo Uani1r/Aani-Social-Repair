@@ -648,6 +648,8 @@ export default function NearbyUsersSheet({
     return () => {
       // إبطال جميع callbacks والمهام السابقة أولاً.
       disposed = true;
+      // إبطال طلبات refresh التي بدأت في دورة الحياة المنتهية.
+      requestSeqRef.current += 1;
       lifecycleGeneration += 1;
       channelGeneration += 1;
       offReconnect();
