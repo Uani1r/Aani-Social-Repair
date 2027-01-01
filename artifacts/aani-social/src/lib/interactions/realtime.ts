@@ -315,12 +315,15 @@ export function useInteractionRealtime(
     const scheduleRebuildRetry = (): void => {
       if (disposed) return;
       failedAttempts += 1;
-      const exponentialDelay = Math.min(
-        REBUILD_BASE_DELAY_MS * 2 ** (failedAttempts - 1),
+      const exponentialDelay =
+        REBUILD_BASE_DELAY_MS * 2 ** (failedAttempts - 1);
+
+      const jitter = 1 + (Math.random() * 2 - 1) * REBUILD_JITTER_RATIO;
+
+      const backoffDelay = Math.min(
+        Math.round(exponentialDelay * jitter),
         REBUILD_MAX_DELAY_MS,
       );
-      const jitter = 1 + (Math.random() * 2 - 1) * REBUILD_JITTER_RATIO;
-      const backoffDelay = Math.round(exponentialDelay * jitter);
       const cooldownRemaining = Math.max(
         0,
         REBUILD_COOLDOWN_MS - (Date.now() - lastRebuildAt),

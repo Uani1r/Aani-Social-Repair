@@ -1603,7 +1603,7 @@ test('interaction realtime: backoff and jitter delays are scheduled with cooldow
     env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
     await env.flush();
 
-    const expectedNegative = [5000, 5000, 5000, 6400, 12800, 24000];
+    const expectedNegative = [5000, 5000, 5000, 6400, 12800, 25600];
     assert.equal(env.channels.length, 1);
     assert.equal(env.removed.length, 1);
     assert.equal(env.timers.length, 1);
@@ -1640,7 +1640,7 @@ test('interaction realtime: positive jitter delays are scheduled with cooldown',
     env.channels[0].subscribeCallback?.('CHANNEL_ERROR');
     await env.flush();
 
-    const expectedPositive = [5000, 5000, 5000, 9600, 19200, 36000];
+    const expectedPositive = [5000, 5000, 5000, 9600, 19200, 30000];
     assert.equal(env.timers[0]?.ms, expectedPositive[0]);
 
     for (let index = 0; index < 5; index += 1) {
@@ -1650,7 +1650,13 @@ test('interaction realtime: positive jitter delays are scheduled with cooldown',
       env.runTimers();
       await env.flush();
       assert.equal(env.timers[0]?.ms, expectedPositive[index + 1]);
+      assert.ok(
+        (env.timers[0]?.ms ?? 0) <= 30000,
+        'final retry delay must never exceed REBUILD_MAX_DELAY_MS',
+      );
     }
+
+    assert.equal(env.timers[0]?.ms, 30000);
   } finally {
     if (mounted) await mounted.unmount();
     env.restore();
