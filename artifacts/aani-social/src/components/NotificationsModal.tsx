@@ -506,7 +506,14 @@ export default function NotificationsModal({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<(() => void) | null>(null);
   const cleanupAttemptedUsersRef = useRef(new Set<string>());
-  const autoMarkedRef = useRef(false);
+  // مجموعة معرفات القراءة التلقائية لجلسة الفتحة الحالية والحساب الحالي وحدها:
+  // تُلتقط قبل أول await لـRPC وتبقى حتى إغلاق النافذة أو تبديل الحساب.
+  // تُستخدم لحفظ نقاط التمييز في العرض وعدم تحويل INSERT جديد إلى مقروء.
+  const autoReadSessionRef = useRef<{ userId: string; ids: Set<string> } | null>(null);
+  const isSessionAutoRead = (id: string): boolean => {
+    const session = autoReadSessionRef.current;
+    return session !== null && session.userId === currentUserId && session.ids.has(id);
+  };
   // إشارة جاهزية الصفحة الأولى/الكاش/الجلسة المستعادة لهذه الفتحة والحساب الحالي:
   // لا تُنفَّذ القراءة التلقائية قبل أن تعرف الجلسة أي إشعارات تعرضها، ولا تتكرر
   // عند تغيّر blockRefreshToken أو إعادة التصيير.
@@ -555,9 +562,10 @@ export default function NotificationsModal({
     }
   }), [currentUserId, replaceItems]);
 
-  // إشارة جاهزية القراءة التلقائية خاصة بفتح النافذة والحساب الحالي وحدهما.
+  // إشارة جاهزية القراءة التلقائية ومجموعة معرفاتها خاصة بفتح النافذة والحساب الحالي وحدهما.
   useEffect(() => {
     setAutoReadReady(false);
+    autoReadSessionRef.current = null;
   }, [isOpen, currentUserId]);
 
   // استعادة جلسة الإشعارات عند الرجوع من وجهة داخلية فُتحت من إشعار.
@@ -688,8 +696,7 @@ export default function NotificationsModal({
     let fetchPage: (offset: number, replace: boolean, quiet?: boolean) => Promise<void>;
     fetchPage = async (offset: number, replace: boolean, quiet = false) => {
       if (!active || pageRequestInProgress || (!replace && offset !== 0 && !canLoadMore)) return;
-      // رقم جيل القراءة التلقائية وقت بدء الطلب: نتيجته المتأخرة لا ترجع حالة
-      // القراءة إلى false فوق ما علّمته القراءة التلقائية في الكاش.
+      // رقم جيل القراءة التلقائية وقت بدء الطلب (للتتبع؛ الحماية الفعلية بأقفال الكاش).
       const readGenerationAtStart = getNotificationsReadGeneration(currentUserId);
       pageRequestInProgress = true;
       if (replace && !quiet) setLoading(true);
@@ -803,44 +810,67 @@ export default function NotificationsModal({
         if (!active) return;
         const currentItems = itemsRef.current;
         const existingIds = new Set(currentItems.map(item => item.id));
-        // حالة القراءة المعروضة حالياً في الجلسة تبقى كما هي للعناصر الموجودة:
-        // نجاح القراءة التلقائية أو جلب أحدث لا يخفي نقاط التمييز خلال الجلسة.
+        // نسخة العرض: تحافظ على حالة القراءة القديمة فقط للمعرّفات المشمولة
+        // بالقراءة التلقائية في الجلسة الحالية (تبقى نقاط التمييز حتى الإغلاق).
+        // الإشعارات الجديدة غير المشمولة تتبع is_read الذي أعاده الخادم.
         const existingReadById = new Map(currentItems.map(item => [item.id, item.is_read]));
-        const displayedRows = replace
-          ? rows.map(item => {
-              const existingRead = existingReadById.get(item.id);
-              return existingRead !== undefined && existingRead !== item.is_read
-                ? { ...item, is_read: existingRead }
-                : item;
-            })
-          : rows;
-        const merged = replace
-          ? displayedRows
-          : [...currentItems, ...rows.filter(item => !existingIds.has(item.id))];
-        merged.sort((left, right) => (
+        const displayedRows = rows.map(item => {
+          if (isSessionAutoRead(item.id) && existingReadById.has(item.id)) {
+            const existingRead = existingReadById.get(item.id);
+            return existingRead !== undefined && existingRead !== item.is_read
+              ? { ...item, is_read: existingRead }
+              : item;
+          }
+          return item;
+        });
+        const rowIds = new Set(displayedRows.map(item => item.id));
+        // تحديث الصفحة الأولى لا يُسقط الصفحات المحمّلة سابقاً ولا ترتيبها:
+        // تُضاف العناصر المحفوظة غير الموجودة في نتيجة الخادم ثم يُعاد الترتيب.
+        const displayedMerged = replace
+          ? [...displayedRows, ...currentItems.filter(item => !rowIds.has(item.id))]
+          : [...currentItems, ...displayedRows.filter(item => !existingIds.has(item.id))];
+        displayedMerged.sort((left, right) => (
           (Date.parse(right.created_at) || 0) - (Date.parse(left.created_at) || 0)
           || right.id.localeCompare(left.id)
         ));
-        replaceItems(merged);
-        nextOffset = replace
-          ? offset + (data || []).length
-          : Math.max(nextOffset, offset + (data || []).length);
+        replaceItems(displayedMerged);
+        nextOffset = Math.max(nextOffset, offset + (data || []).length);
         canLoadMore = (data || []).length === PAGE_SIZE;
         // مؤشرات الترقيم تُحدَّث بعد كل جلب ناجح كي تستمر «المزيد» من المكان الصحيح.
         notificationOffsetRef.current = nextOffset;
         notificationHasMoreRef.current = canLoadMore;
         setHasMore(canLoadMore);
+        // نسخة الكاش مفصولة عن نسخة العرض: تُبنى من بيانات الخادم والصفحات
+        // المحفوظة، ثم تفرض writeNotificationsCache أقفال القراءة التلقائية
+        // (فتبقى is_read=true للمقفول، وتأخذ الجديدة قيمة الخادم).
+        const savedCache = readNotificationsCache<NotificationEntry>(currentUserId);
+        const cacheById = new Map<string, NotificationEntry>();
+        const cacheSeed = replace
+          ? [...(savedCache?.items ?? []), ...currentItems]
+          : currentItems;
+        for (const item of cacheSeed) cacheById.set(item.id, item);
+        for (const item of rows) {
+          const previous = cacheById.get(item.id);
+          cacheById.set(item.id, previous ? { ...previous, ...item } : item);
+        }
+        const cacheMerged = Array.from(cacheById.values());
+        cacheMerged.sort((left, right) => (
+          (Date.parse(right.created_at) || 0) - (Date.parse(left.created_at) || 0)
+          || right.id.localeCompare(left.id)
+        ));
         writeNotificationsCache<NotificationEntry>(currentUserId, {
-          items: merged,
+          items: cacheMerged,
           offset: nextOffset,
           hasMore: canLoadMore,
         }, Date.now(), { readGenerationAtStart });
+        // الجاهزية للقراءة التلقائية تتحقق فقط بعد نجاح جلب الصفحة الأولى،
+        // لا في finally ولا عند فشل الجلب بلا كاش أو جلسة مستعادة.
+        if (replace && offset === 0) setAutoReadReady(true);
       } catch (loadError) {
         if (active) setError(loadError instanceof Error ? loadError.message : 'تعذر تحميل الإشعارات.');
       } finally {
         pageRequestInProgress = false;
         if (active) {
-          if (replace && offset === 0) setAutoReadReady(true);
           setLoading(false);
           setLoadingMore(false);
           if (realtimeRefreshPending) {
@@ -925,9 +955,11 @@ export default function NotificationsModal({
       }, payload => {
         const updated = payload.new as { id?: unknown; is_read?: unknown };
         if (typeof updated.id !== 'string' || typeof updated.is_read !== 'boolean') return;
-        // أثناء جلسة القراءة التلقائية: لا تُمحَ نقاط التمييز من أحداث القاعدة
-        // — تختفي عند الإغلاق وإعادة الفتح كما هو مطلوب
-        if (autoMarkedRef.current) return;
+        // إشعار مشمول بالقراءة التلقائية في هذه الجلسة: لا تتغير حالته المعروضة
+        // حتى إغلاق النافذة، والكاش يحتفظ بقيمته الصحيحة المقفولة (is_read=true).
+        if (isSessionAutoRead(updated.id)) return;
+        // إشعار جديد غير مشمول (أو لم تنجح قراءته التلقائية): يصل تحديث الخادم
+        // إلى العرض والكاش كما هو.
         const merged = applyNotificationReadUpdate(itemsRef.current, updated.id, updated.is_read);
         replaceItems(merged);
         writeNotificationsCache<NotificationEntry>(currentUserId, {
@@ -976,7 +1008,14 @@ export default function NotificationsModal({
   useEffect(() => {
     if (!isOpen || !supabaseConfigured || !currentUserId || !autoReadReady) return undefined;
     let active = true;
-    autoMarkedRef.current = false;
+    // لقطة معرفات القراءة التلقائية قبل أول await: المعروض حالياً + كاش الحساب
+    // الحالي. أي INSERT يصل أثناء انتظار RPC لا يدخل المجموعة فلا يُعلَّم مقروءاً.
+    const currentCache = readNotificationsCache<NotificationEntry>(currentUserId);
+    const includedIds = new Set<string>([
+      ...itemsRef.current.map(item => item.id),
+      ...(currentCache?.items.map(item => item.id) ?? []),
+    ]);
+    autoReadSessionRef.current = { userId: currentUserId, ids: includedIds };
     void (async () => {
       let marked = false;
       try {
@@ -998,12 +1037,12 @@ export default function NotificationsModal({
         }
       }
       if (!active || !marked) return;
-      autoMarkedRef.current = true;
       // الكاش وحده: لا replaceItems ولا itemsRef هنا، فتبقى نقاط الجلسة حتى الإغلاق.
-      markNotificationsCacheRead(currentUserId);
+      // تُعلَّم العناصر المشمولة في اللقطة وحدها.
+      markNotificationsCacheRead(currentUserId, Array.from(includedIds));
       setReadError('');
     })();
-    return () => { active = false; autoMarkedRef.current = false; };
+    return () => { active = false; };
   }, [isOpen, currentUserId, autoReadReady]);
 
   /**
@@ -1401,6 +1440,9 @@ export default function NotificationsModal({
 
   const markNotificationRead = async (item: NotificationEntry) => {
     if (item.is_read) return;
+    // جيل القراءة التلقائية وقت بدء التحديث الفردي: إن نجحت قراءة تلقائية
+    // أحدث أثناء الطلب فلا يرجع العنصر إلى false عند فشل التحديث الفردي.
+    const readGenerationAtStart = getNotificationsReadGeneration(currentUserId);
     const markRead = (isRead: boolean) => {
       const merged = applyNotificationReadUpdate(itemsRef.current, item.id, isRead);
       replaceItems(merged);
@@ -1421,7 +1463,9 @@ export default function NotificationsModal({
       .eq('id', item.id)
       .eq('user_id', currentUserId);
     if (updateError) {
-      markRead(false);
+      if (getNotificationsReadGeneration(currentUserId) === readGenerationAtStart) {
+        markRead(false);
+      }
       setReadError('تعذر حفظ حالة الإشعار كمقروء. حاول مرة أخرى.');
     }
   };

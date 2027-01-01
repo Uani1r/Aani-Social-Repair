@@ -133,8 +133,10 @@ test('المحادثة: B المحظور يرى شريط «هذا الحساب �
   await expect(bar).toContainText('هذا الحساب غير متوفر');
   await expect(page.locator('form.messages-composer')).toHaveCount(0);
   await expect(page.locator('textarea')).toHaveCount(0);
-  // السجل القديم محفوظ ولا يُحذف
-  await expect(page.getByText('رسالة قديمة قبل الحظر')).toBeVisible();
+  // السجل القديم محفوظ ولا يُحذف. الفحص على فقاعة الرسالة الظاهرة نفسها:
+  // في WebKit قد يعيد span النص الداخلي (inline) صندوقاً بارتفاع صفر رغم
+  // أن الفقاعة والنص ظاهران فعلاً.
+  await expect(page.locator('.messages-bubble', { hasText: 'رسالة قديمة قبل الحظر' }).first()).toBeVisible();
 });
 
 test('المحادثة: A الحاظر يرى زر إلغاء الحظر مكان المحرر ويفتح المحرر بعد الضغط', async ({ page }) => {
@@ -237,7 +239,7 @@ test('المحادثة: الحظر من خيارات المحادثة يبدّل
   const unblockButton = page.getByTestId('messages-unblock-button');
   await expect(unblockButton).toBeVisible();
   await expect(page.locator('form.messages-composer')).toHaveCount(0);
-  await expect(page.getByText('رسالة قديمة قبل الحظر')).toBeVisible();
+  await expect(page.locator('.messages-bubble', { hasText: 'رسالة قديمة قبل الحظر' }).first()).toBeVisible();
 
   await unblockButton.click();
   await expect(page.locator('form.messages-composer textarea')).toBeVisible();

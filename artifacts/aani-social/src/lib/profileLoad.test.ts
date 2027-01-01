@@ -364,6 +364,13 @@ test('الخطاف يحدث مرجع الحالة متزامناً قبل أي a
   const loadStart = source.slice(loadStartIndex, source.indexOf('try {', loadStartIndex));
   assert.match(loadStart, /setProfileStateSynced\('loading'\);/);
   assert.doesNotMatch(loadStart, /\bawait\b/, 'تحديث loading يسبق أي await');
+  // عند وجود ملف صالح للحساب نفسه: المرجع وحده يصبح loading، وحالة React
+  // المرئية تبقى ready فلا تختفي OfflinePreviewScreen أثناء إعادة التحقق.
+  assert.match(
+    loadStart,
+    /if \(sameIdentityProfile\) \{\s*profileStateRef\.current = 'loading';\s*\} else \{\s*setProfileStateSynced\('loading'\);\s*\}/,
+    'ملف صالح للحساب نفسه يجب أن يبقي حالة العرض ready',
+  );
   // isCurrent يتحقق من رقم الطلب ومن هوية الحساب الحالية.
   assert.match(source, /isProfileLoadResultCurrent\(\{/);
   assert.match(source, /requestUserId,/);

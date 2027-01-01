@@ -261,7 +261,13 @@ export default function useAppSession() {
     }
     // الطلب جارٍ الآن للحساب الحالي: يُحدَّث المرجع فوراً قبل أي عملية غير
     // متزامنة حتى لا يبدأ حدث online طلباً ثانياً لحساب طلبه ما زال جارياً.
-    setProfileStateSynced('loading');
+    // عند وجود ملف صالح للحساب نفسه تبقى حالة العرض visible (ready) والمعاينة
+    // المحلية ظاهرة أثناء إعادة التحقق، فلا تختفي OfflinePreviewScreen.
+    if (sameIdentityProfile) {
+      profileStateRef.current = 'loading';
+    } else {
+      setProfileStateSynced('loading');
+    }
 
     const validName = (value: unknown): string | null => {
       if (typeof value !== 'string') return null;

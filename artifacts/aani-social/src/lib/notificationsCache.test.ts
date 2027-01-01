@@ -146,107 +146,281 @@ test('إبطال الصلاحية يحتفظ بالعناصر وoffset وhasMore
   clearNotificationsCache();
 });
 
-test('نسخة القراءة التلقائية: العرض يبقى is_read=false والكاش يصبح true والترقيم وTTL لا يتغيران', () => {
-  clearNotificationsCache();
-  const displayed = [row('a', '2026-01-02T00:00:00Z', false), row('b', '2026-01-01T00:00:00Z', false)];
-  const originalItemsRef = displayed;
-  writeNotificationsCache('u1', { items: displayed, offset: 2, hasMore: true }, 1000);
-  writeNotificationsCache('u2', { items: [row('x', '2026-01-01T00:00:00Z', false)], offset: 1, hasMore: false }, 1000);
+// ============================================================================
+// القراءة التلقائية: لقطة المعرّفات، الأقفال، التمييز، الأجيال والتراجع
+// ============================================================================
 
-  const copy = markNotificationsReadCopy(displayed);
-  assert.notEqual(copy, originalItemsRef, 'نسخة جديدة لا تعدل المصفوفة المعروضة');
-  assert.equal(copy.every(item => item.is_read === true), true);
-  assert.equal(displayed.every(item => item.is_read === false), true, 'العناصر المعروضة تبقى كما هي');
-  assert.notEqual(copy[0], displayed[0], 'عناصر النسخة جديدة لا مشتركة');
-
-  const generationBefore = getNotificationsReadGeneration('u1');
-  const generation = markNotificationsCacheRead('u1');
-  assert.equal(generation, generationBefore + 1, 'جيل القراءة يتقدم');
-  const cached = readNotificationsCache<Row>('u1', 1000)!;
-  assert.equal(cached.items.every(item => item.is_read === true), true, 'الكاش أصبح is_read=true');
-  assert.equal(cached.offset, 2, 'offset لا يتغير');
-  assert.equal(cached.hasMore, true, 'hasMore لا يتغير');
-  assert.equal(displayed.every(item => item.is_read === false), true, 'العرض لم يتغير');
-  // TTL الأصلي لم يُمَدَّ: يظل محسوباً من وقت الكتابة الأصلي 1000.
-  assert.equal(readNotificationsCache('u1', 1000 + NOTIFICATIONS_CACHE_TTL_MS - 1)!.fresh, true);
-  assert.equal(readNotificationsCache('u1', 1000 + NOTIFICATIONS_CACHE_TTL_MS)!.fresh, false);
-  // كاش حساب آخر لم يتأثر.
-  const other = readNotificationsCache<Row>('u2', 1000)!;
-  assert.equal(other.items[0].is_read, false);
-  assert.equal(getNotificationsReadGeneration('u2'), 0);
-  // إعادة الفتح تقرأ is_read=true من الكاش.
-  assert.equal(readNotificationsCache<Row>('u1', 1000)!.items.every(item => item.is_read === true), true);
+test('1+2: القراءة التلقائية تعلّم IDs الموجودة عند بداية العملية فقط وINSERT أثناء RPC لا يصبح مقروءاً', () => {
   clearNotificationsCache();
-});
-
-test('جلب بدأ قبل القراءة التلقائية لا يعيد is_read=false فوق الكاش ولا يعلّم إشعاراً جديداً مقروءاً', () => {
-  clearNotificationsCache();
-  const fetchStartedGeneration = getNotificationsReadGeneration('u1');
   writeNotificationsCache('u1', {
     items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
     offset: 2,
     hasMore: true,
   }, 1000);
-  // القراءة التلقائية تنجح أثناء الجلب.
-  markNotificationsCacheRead('u1');
-  // وصلت نتيجة الجلب المتأخرة: العنصران القديمان false من الخادم وعنصر جديد c false.
+  // اللقطة تُؤخذ قبل أول await: المعروض + كاش الحساب.
+  const snapshotIds = ['a', 'b'];
+  // إشعار INSERT وصل أثناء انتظار RPC وكُتب في الكاش via Realtime (is_read=false).
+  writeNotificationsCache('u1', {
+    items: [row('c', '2026-01-04T00:00:00Z', false), row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
+    offset: 3,
+    hasMore: true,
+  }, 1500);
+  // نجاح RPC: تُعلَّم العناصر المشمولة في اللقطة وحدها.
+  markNotificationsCacheRead('u1', snapshotIds);
+  const cached = readNotificationsCache<Row>('u1', 1500)!;
+  const byId = new Map(cached.items.map(item => [item.id, item]));
+  assert.equal(byId.get('a')!.is_read, true, 'العنصر الموجود عند بدء RPC أصبح مقروءاً');
+  assert.equal(byId.get('b')!.is_read, true);
+  assert.equal(byId.get('c')!.is_read, false, 'INSERT أثناء RPC لا يصبح مقروءاً تلقائياً');
+  // وحتى كتابة عادية لاحقة لا تحوّل c إلى true لأنه غير مقفول.
+  writeNotificationsCache('u1', { items: cached.items, offset: 3, hasMore: true }, 1600);
+  const again = new Map(readNotificationsCache<Row>('u1', 1600)!.items.map(item => [item.id, item]));
+  assert.equal(again.get('c')!.is_read, false);
+  clearNotificationsCache();
+});
+
+test('3: INSERT بقيمة خادم is_read=true يحتفظ بها، وغير المقفول لا يُحوَّل إلى true', () => {
+  clearNotificationsCache();
+  writeNotificationsCache('u1', { items: [row('a', '2026-01-01T00:00:00Z', false)], offset: 1, hasMore: false }, 1000);
+  markNotificationsCacheRead('u1', ['a']);
+  // إشعار جديد من الخادم بقيمة true.
+  writeNotificationsCache('u1', {
+    items: [row('d', '2026-01-05T00:00:00Z', true), row('a', '2026-01-01T00:00:00Z', false)],
+    offset: 2,
+    hasMore: false,
+  }, 2000);
+  const byId = new Map(readNotificationsCache<Row>('u1', 2000)!.items.map(item => [item.id, item]));
+  assert.equal(byId.get('d')!.is_read, true, 'قيمة الخادم true محفوظة');
+  assert.equal(byId.get('a')!.is_read, true, 'المقفول يبقى true');
+  // إشعار جديد بقيمة false يبقى false.
+  writeNotificationsCache('u1', {
+    items: [row('e', '2026-01-06T00:00:00Z', false), row('a', '2026-01-01T00:00:00Z', false)],
+    offset: 2,
+    hasMore: false,
+  }, 2500);
+  const second = new Map(readNotificationsCache<Row>('u1', 2500)!.items.map(item => [item.id, item]));
+  assert.equal(second.get('e')!.is_read, false, 'الإشعار الجديد غير المقفول لا يتحول إلى true');
+  assert.equal(second.get('a')!.is_read, true);
+  clearNotificationsCache();
+});
+
+test('4+5: جلب بدأ قبل القراءة أو بعدها بنفس الجيل لا يعيد العناصر المقفولة إلى false', () => {
+  clearNotificationsCache();
+  // 4: جلب بدأ قبل نجاح القراءة.
+  const startedBefore = getNotificationsReadGeneration('u1');
+  writeNotificationsCache('u1', {
+    items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
+    offset: 2,
+    hasMore: true,
+  }, 1000);
+  markNotificationsCacheRead('u1', ['a', 'b']);
   writeNotificationsCache('u1', {
     items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false), row('c', '2026-01-04T00:00:00Z', false)],
     offset: 2,
     hasMore: true,
-  }, 2000, { readGenerationAtStart: fetchStartedGeneration });
-  const cached = readNotificationsCache<Row>('u1', 2000)!;
-  const byId = new Map(cached.items.map(item => [item.id, item]));
-  assert.equal(byId.get('a')!.is_read, true, 'جلب متأخر لا يرجع is_read=false فوق عنصر علّمته القراءة');
-  assert.equal(byId.get('b')!.is_read, true);
-  assert.equal(byId.get('c')!.is_read, false, 'الإشعار الجديد لا يصبح مقروءاً بلا أن تشمله القراءة');
-  assert.equal(cached.offset, 2);
-  assert.equal(cached.hasMore, true);
-  // كتابة Realtime (بلا رقم جيل) تحمي أيضاً العناصر المقفلة من الرجوع إلى false.
-  writeNotificationsCache('u1', {
-    items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false), row('d', '2026-01-05T00:00:00Z', false)],
+  }, 2000, { readGenerationAtStart: startedBefore });
+  const afterOldFetch = new Map(readNotificationsCache<Row>('u1', 2000)!.items.map(item => [item.id, item]));
+  assert.equal(afterOldFetch.get('a')!.is_read, true, 'جلب بدأ قبل القراءة لا يرجع false');
+  assert.equal(afterOldFetch.get('b')!.is_read, true);
+  assert.equal(afterOldFetch.get('c')!.is_read, false, 'العنصر الجديد يتبع الخادم');
+
+  // 5+6: جلب بدأ بعد نجاح القراءة وكتابة تحمل الجيل نفسه.
+  const startedAfter = getNotificationsReadGeneration('u1');
+  clearNotificationsCache();
+  writeNotificationsCache('u2', { items: [row('x', '2026-01-03T00:00:00Z', false)], offset: 1, hasMore: true }, 1000);
+  markNotificationsCacheRead('u2', ['x']);
+  const generationAtStart = getNotificationsReadGeneration('u2');
+  assert.equal(startedAfter, 1, 'جيل الحساب الأول تقدم مرة واحدة');
+  assert.equal(generationAtStart, 1, 'جيل الحساب الثاني مستقل' + ' عن الأول');
+  writeNotificationsCache('u2', {
+    items: [row('x', '2026-01-03T00:00:00Z', false), row('y', '2026-01-04T00:00:00Z', false)],
     offset: 2,
     hasMore: true,
-  }, 2500);
-  const afterRealtime = new Map(readNotificationsCache<Row>('u1', 2500)!.items.map(item => [item.id, item]));
-  assert.equal(afterRealtime.get('a')!.is_read, true);
-  assert.equal(afterRealtime.get('b')!.is_read, true);
-  assert.equal(afterRealtime.get('d')!.is_read, false, 'إشعار Realtime جديد يبقى غير مقروء');
-  // تراجع القراءة الفردية الفاشلة يحرر قفل العنصر نفسه فقط.
+  }, 2000, { readGenerationAtStart: generationAtStart });
+  const afterNewFetch = new Map(readNotificationsCache<Row>('u2', 2000)!.items.map(item => [item.id, item]));
+  assert.equal(afterNewFetch.get('x')!.is_read, true, 'جلب بدأ بعد القراءة بنفس الجيل لا يرجع false');
+  assert.equal(afterNewFetch.get('y')!.is_read, false, 'الجديد غير المقفول يبقى false');
+  clearNotificationsCache();
+});
+
+test('7+8: UPDATE عادي لا يعيد عنصراً مقفولاً إلى false ولا يحوّل الجديد إلى true', () => {
+  clearNotificationsCache();
+  writeNotificationsCache('u1', {
+    items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
+    offset: 2,
+    hasMore: true,
+  }, 1000);
+  markNotificationsCacheRead('u1', ['a', 'b']);
+  const cached = readNotificationsCache<Row>('u1', 1000)!;
+  // تحديث Realtime عادي يقول a غير مقروء (قيمة خادم قديمة أو متأخرة).
+  const updated = applyNotificationReadUpdate(cached.items, 'a', false);
+  writeNotificationsCache('u1', { items: updated, offset: 2, hasMore: true }, 2000);
+  const after = new Map(readNotificationsCache<Row>('u1', 2000)!.items.map(item => [item.id, item]));
+  assert.equal(after.get('a')!.is_read, true, 'UPDATE عادي لا يتغلب على القفل');
+  assert.equal(after.get('b')!.is_read, true);
+  // إشعار جديد غير مقفول يصل UPDATE بـtrue: يُحترم.
+  const withNew = mergeNotificationInsert(updated, row('n', '2026-01-05T00:00:00Z', false));
+  writeNotificationsCache('u1', { items: withNew, offset: 3, hasMore: true }, 2500);
+  const newUpdated = applyNotificationReadUpdate(readNotificationsCache<Row>('u1', 2500)!.items, 'n', true);
+  writeNotificationsCache('u1', { items: newUpdated, offset: 3, hasMore: true }, 3000);
+  const finalMap = new Map(readNotificationsCache<Row>('u1', 3000)!.items.map(item => [item.id, item]));
+  assert.equal(finalMap.get('n')!.is_read, true, 'تحديث إشعار جديد يصل إلى الكاش');
+  assert.equal(finalMap.get('a')!.is_read, true);
+  clearNotificationsCache();
+});
+
+test('9: rollback فردي يحرر قفل العنصر نفسه فقط', () => {
+  clearNotificationsCache();
+  writeNotificationsCache('u1', {
+    items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
+    offset: 2,
+    hasMore: true,
+  }, 1000);
+  markNotificationsCacheRead('u1', ['a', 'b']);
   releaseNotificationsCacheReadLock('u1', 'a');
   writeNotificationsCache('u1', {
     items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
     offset: 2,
     hasMore: true,
-  }, 3000, { releaseReadLockIds: ['a'] });
-  const afterRollback = new Map(readNotificationsCache<Row>('u1', 3000)!.items.map(item => [item.id, item]));
-  assert.equal(afterRollback.get('a')!.is_read, false, 'العنصر المتراجع يعود false');
-  assert.equal(afterRollback.get('b')!.is_read, true, 'بقية العناصر تبقى مقروءة');
+  }, 2000, { releaseReadLockIds: ['a'] });
+  const byId = new Map(readNotificationsCache<Row>('u1', 2000)!.items.map(item => [item.id, item]));
+  assert.equal(byId.get('a')!.is_read, false, 'العنصر المتراجع يعود false');
+  assert.equal(byId.get('b')!.is_read, true, 'بقية العناصر تبقى مقروءة');
+  // كتابة لاحقة لا تحرر a تلقائياً، لكن الـrollback الثاني بنجاح قراءة تلقائية يبقى.
+  assert.equal(requireLockCount('u1'), 1);
   clearNotificationsCache();
 });
 
-test('النافذة تستعمل إبطال الكاش عند رفع الحظر ومزامنة القراءة التلقائية وحماية الجلب المتأخر', () => {
+function requireLockCount(_userId: string): number {
+  // لا واجهة لكشف عدد الأقفال؛ نتحقق سلوكياً: كتابة false لاحقة لـa تبقى false.
+  writeNotificationsCache('u1', {
+    items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
+    offset: 2,
+    hasMore: true,
+  }, 2500);
+  const byId = new Map(readNotificationsCache<Row>('u1', 2500)!.items.map(item => [item.id, item]));
+  return byId.get('a')!.is_read === false && byId.get('b')!.is_read === true ? 1 : 0;
+}
+
+test('10: rollback فردي لا يتغلب على نجاح قراءة تلقائية أحدث', () => {
+  clearNotificationsCache();
+  writeNotificationsCache('u1', {
+    items: [row('a', '2026-01-03T00:00:00Z', false), row('b', '2026-01-02T00:00:00Z', false)],
+    offset: 2,
+    hasMore: true,
+  }, 1000);
+  // تحديث فردي بدأ في الجيل 0.
+  const readGenerationAtStart = getNotificationsReadGeneration('u1');
+  // نجحت القراءة التلقائية أثناءه (الجيل تقدم وقُفل العنصران).
+  markNotificationsCacheRead('u1', ['a', 'b']);
+  assert.notEqual(getNotificationsReadGeneration('u1'), readGenerationAtStart);
+  // فشل التحديث الفردي: لا rollback لأن قراءة أحدث نجحت.
+  if (getNotificationsReadGeneration('u1') === readGenerationAtStart) {
+    releaseNotificationsCacheReadLock('u1', 'a');
+    writeNotificationsCache('u1', { items: [row('a', '2026-01-03T00:00:00Z', false)], offset: 2, hasMore: true }, 2000, { releaseReadLockIds: ['a'] });
+  }
+  const byId = new Map(readNotificationsCache<Row>('u1', 2000)!.items.map(item => [item.id, item]));
+  assert.equal(byId.get('a')!.is_read, true, 'rollback لا يتغلب على نجاح القراءة التلقائية الأحدث');
+  assert.equal(byId.get('b')!.is_read, true);
+  clearNotificationsCache();
+});
+
+test('11+12: العرض يبقى كما هو في الجلسة بينما الكاش صحيح، وإعادة الفتح تستعيد الحالة الصحيحة', () => {
+  clearNotificationsCache();
+  const displayed = [row('a', '2026-01-02T00:00:00Z', false), row('b', '2026-01-01T00:00:00Z', false)];
+  writeNotificationsCache('u1', { items: displayed, offset: 2, hasMore: true }, 1000);
+  writeNotificationsCache('u2', { items: [row('x', '2026-01-01T00:00:00Z', false)], offset: 1, hasMore: false }, 1000);
+
+  const copy = markNotificationsReadCopy(displayed);
+  assert.notEqual(copy, displayed, 'نسخة جديدة لا تعدل المصفوفة المعروضة');
+  assert.equal(copy.every(item => item.is_read === true), true);
+  const generation = markNotificationsCacheRead('u1', displayed.map(item => item.id));
+  assert.equal(generation, 1, 'جيل القراءة يتقدم');
+  // العرض الحالي لم يتغير (نقاط التمييز باقية).
+  assert.equal(displayed.every(item => item.is_read === false), true, 'العرض لم يتغير');
+  // الكاش أصبح مقروءاً ومقفولاً.
+  const cached = readNotificationsCache<Row>('u1', 1000)!;
+  assert.equal(cached.items.every(item => item.is_read === true), true, 'الكاش أصبح is_read=true');
+  assert.equal(cached.offset, 2, 'offset لا يتغير');
+  assert.equal(cached.hasMore, true, 'hasMore لا يتغير');
+  // 12: إعادة الفتح تقرأ is_read=true من الكاش.
+  assert.equal(readNotificationsCache<Row>('u1', 1000)!.items.every(item => item.is_read === true), true);
+  // 13: TTL الأصلي لم يُمَدَّ: يظل محسوباً من وقت الكتابة الأصلي 1000.
+  assert.equal(readNotificationsCache('u1', 1000 + NOTIFICATIONS_CACHE_TTL_MS - 1)!.fresh, true);
+  assert.equal(readNotificationsCache('u1', 1000 + NOTIFICATIONS_CACHE_TTL_MS)!.fresh, false);
+  // 14: offset وhasMore لم يتغيرا.
+  assert.equal(readNotificationsCache('u1', 1000 + NOTIFICATIONS_CACHE_TTL_MS)!.offset, 2);
+  assert.equal(readNotificationsCache('u1', 1000 + NOTIFICATIONS_CACHE_TTL_MS)!.hasMore, true);
+  // 15: كاش حساب آخر لم يتأثر.
+  const other = readNotificationsCache<Row>('u2', 1000)!;
+  assert.equal(other.items[0].is_read, false);
+  assert.equal(getNotificationsReadGeneration('u2'), 0);
+  clearNotificationsCache();
+});
+
+test('15: قراءة تلقائية لحساب لا تتسرب إلى حساب آخر', () => {
+  clearNotificationsCache();
+  writeNotificationsCache('u1', { items: [row('a', '2026-01-01T00:00:00Z', false)], offset: 1, hasMore: false }, 1000);
+  writeNotificationsCache('u2', { items: [row('z', '2026-01-01T00:00:00Z', false)], offset: 1, hasMore: false }, 1000);
+  markNotificationsCacheRead('u1', ['a']);
+  const other = readNotificationsCache<Row>('u2', 1000)!;
+  assert.equal(other.items[0].is_read, false, 'كاش الحساب الآخر لم يتأثر');
+  assert.equal(getNotificationsReadGeneration('u2'), 0);
+  // كتابة بـis_read=false على u2 لا تُقفل من قفل u1.
+  writeNotificationsCache('u2', { items: [row('z', '2026-01-01T00:00:00Z', false)], offset: 1, hasMore: false }, 1500);
+  assert.equal(readNotificationsCache<Row>('u2', 1500)!.items[0].is_read, false);
+  clearNotificationsCache();
+});
+
+test('النافذة: اللقطة قبل await، أقفال بالأقفال، فصل العرض عن الكاش، وجاهزية بعد النجاح فقط', () => {
   const source = readFileSync(new URL('../components/NotificationsModal.tsx', import.meta.url), 'utf8');
-  // رفع الحظر: إبطال كاش الحساب ثم زيادة blockRefreshToken بلا جلب مباشر.
+  // لا متغير عام يمنع تحديث كل الإشعارات.
+  assert.doesNotMatch(source, /autoMarkedRef/, 'ما زال هناك متغير عام للقراءة التلقائية');
+  assert.match(source, /const autoReadSessionRef = useRef<\{ userId: string; ids: Set<string> \} \| null>\(null\);/);
+  assert.match(source, /const isSessionAutoRead = \(id: string\): boolean => \{/);
+  assert.match(source, /setAutoReadReady\(false\);\s*autoReadSessionRef\.current = null;/, 'مجموعة الجلسة تُلغى عند الإغلاق أو تبديل الحساب');
+  // اللقطة تُؤخذ قبل أول await وأن RPC يُستدعى بعدها.
+  const autoReadStart = source.indexOf("supabase.rpc('mark_all_notifications_as_read')");
+  const snapshotIndex = source.lastIndexOf('autoReadSessionRef.current = { userId: currentUserId, ids: includedIds };', autoReadStart);
+  assert.ok(snapshotIndex > -1, 'لقطة معرفات الجلسة غير موجودة');
+  const between = source.slice(snapshotIndex, autoReadStart);
+  assert.doesNotMatch(between, /await\s+supabase/, 'اللقطة يجب أن تؤخذ قبل أول await');
+  const autoReadEffect = source.slice(snapshotIndex, source.indexOf('جلب صفحة اقتراحات واحدة', autoReadStart));
+  assert.match(autoReadEffect, /markNotificationsCacheRead\(currentUserId, Array\.from\(includedIds\)\);/);
+  assert.match(autoReadEffect, /marked = true;\s*\} catch \{/, 'نجاح المسار الاحتياطي يعامل مثل نجاح RPC');
+  assert.doesNotMatch(autoReadEffect, /replaceItems\(|itemsRef\.current\s*=|setItems\(/, 'القراءة التلقائية لا تغير العرض الحالي');
+  // رفع الحظر: إبطال الكاش ثم زيادة blockRefreshToken بلا جلب مباشر.
   const blockStart = source.indexOf('subscribeBlockChanged');
   const blockEnd = source.indexOf('setAutoReadReady(false)', blockStart);
   const blockListener = source.slice(blockStart, blockEnd);
   assert.match(blockListener, /invalidateNotificationsCache\(currentUserId\);[\s\S]*setBlockRefreshToken\(token => token \+ 1\);/);
   assert.doesNotMatch(blockListener, /fetchPage\(/, 'مستمع الحظر لا يستدعي fetchPage مباشرة');
-  // القراءة التلقائية تنتظر جاهزية أول عرض ولا تمس العناصر المعروضة.
+  // القراءة التلقائية تنتظر جاهزية أول عرض.
   assert.match(source, /if \(!isOpen \|\| !supabaseConfigured \|\| !currentUserId \|\| !autoReadReady\) return undefined;/);
   assert.match(source, /\}, \[isOpen, currentUserId, autoReadReady\]\);/);
-  const autoReadStart = source.indexOf('supabase.rpc(\'mark_all_notifications_as_read\')');
-  const autoReadEnd = source.indexOf('جلب صفحة اقتراحات واحدة', autoReadStart);
-  const autoReadEffect = source.slice(autoReadStart, autoReadEnd);
-  assert.match(autoReadEffect, /markNotificationsCacheRead\(currentUserId\);/);
-  assert.match(autoReadEffect, /marked = true;\s*\} catch \{/, 'نجاح المسار الاحتياطي يعامل مثل نجاح RPC');
-  assert.doesNotMatch(autoReadEffect, /replaceItems\(|itemsRef\.current\s*=|setItems\(/, 'القراءة التلقائية لا تغير العرض الحالي');
-  // الجلب يحمل رقم جيل القراءة ويكتبه مع الكاش، ويعرض حالة القراءة الحالية للعناصر الموجودة.
-  assert.match(source, /const readGenerationAtStart = getNotificationsReadGeneration\(currentUserId\);/);
-  assert.match(source, /\}, Date\.now\(\), \{ readGenerationAtStart \}\);/);
-  assert.match(source, /const existingReadById = new Map\(currentItems\.map\(item => \[item\.id, item\.is_read\]\)\);/);
-  // التراجع الفردي يحرر قفل العنصر نفسه.
-  assert.match(source, /releaseNotificationsCacheReadLock\(currentUserId, item\.id\);/);
-  assert.match(source, /isRead \? \{\} : \{ releaseReadLockIds: \[item\.id\] \}/);
+  // الجاهزية تُفعَّل بعد نجاح جلب الصفحة الأولى وليس في finally.
+  const fetchStart = source.indexOf('fetchPage = async');
+  const fetchEnd = source.indexOf('const loadMore = () =>', fetchStart);
+  const fetchBody = source.slice(fetchStart, fetchEnd);
+  assert.doesNotMatch(fetchBody, /finally\s*\{[\s\S]*setAutoReadReady\(true\)/, 'جاهزية القراءة التلقائية ما زالت في finally');
+  assert.match(fetchBody, /if \(replace && offset === 0\) setAutoReadReady\(true\);/);
+  // فصل نسخة العرض عن نسخة الكاش: العرض يحفظ حالة الجلسة للمشمولين فقط،
+  // والكاش يُبنى من بيانات الخادم والصفحات المحفوظة.
+  assert.match(fetchBody, /if \(isSessionAutoRead\(item\.id\) && existingReadById\.has\(item\.id\)\)/);
+  assert.match(fetchBody, /const savedCache = readNotificationsCache<NotificationEntry>\(currentUserId\);/);
+  assert.match(fetchBody, /for \(const item of rows\) \{[\s\S]*cacheById\.set\(item\.id/);
+  assert.match(fetchBody, /replaceItems\(displayedMerged\);/);
+  assert.match(fetchBody, /writeNotificationsCache<NotificationEntry>\(currentUserId, \{\s*items: cacheMerged,/);
+  // أحداث UPDATE: المشمول بالجلسة يبقى بلا تغيير في العرض، وغير المشمول يصل للعرض والكاش.
+  const updateStart = source.indexOf("event: 'UPDATE',\n        schema: 'public',\n        table: 'notifications'");
+  const updateBody = source.slice(updateStart, updateStart + 1400);
+  assert.match(updateBody, /if \(isSessionAutoRead\(updated\.id\)\) return;/);
+  assert.match(updateBody, /applyNotificationReadUpdate\(itemsRef\.current, updated\.id, updated\.is_read\)/);
+  // القراءة الفردية: جيل عند البداية وحارس عند الفشل.
+  const singleStart = source.indexOf('const markNotificationRead = async');
+  const singleBody = source.slice(singleStart, singleStart + 1500);
+  assert.match(singleBody, /const readGenerationAtStart = getNotificationsReadGeneration\(currentUserId\);/);
+  assert.match(singleBody, /if \(getNotificationsReadGeneration\(currentUserId\) === readGenerationAtStart\) \{\s*markRead\(false\);/);
+  assert.match(singleBody, /releaseNotificationsCacheReadLock\(currentUserId, item\.id\);/);
+  assert.match(singleBody, /isRead \? \{\} : \{ releaseReadLockIds: \[item\.id\] \}/);
 });

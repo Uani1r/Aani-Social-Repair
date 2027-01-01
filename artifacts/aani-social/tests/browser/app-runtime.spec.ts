@@ -598,16 +598,32 @@ test.describe('تشغيل التطبيق الحقيقي', () => {
 
     // عودة الاتصال: لا تُغادر المعاينة لمجرد الحدث، بل بعد نجاح قراءة الملف
     // من الخادم فعلاً. نؤخر نجاح probe قليلاً ونثبت بقاء المعاينة أثناء الطلب.
+    const probeAttemptsBeforeOnline = await cold.evaluate(() =>
+      (window as unknown as { __aaniProfileProbeAttempts?: number }).__aaniProfileProbeAttempts ?? 0);
     await cold.evaluate(() => {
       (window as unknown as { __aaniProfileProbeDelayMs?: number }).__aaniProfileProbeDelayMs = 600;
     });
     await context.setOffline(false);
     await expect.poll(() => cold.evaluate(() => navigator.onLine), { timeout: 10_000 }).toBe(true);
-    await cold.evaluate(() => window.dispatchEvent(new Event('online')));
+    // حدثا online متقاربان: الثاني لا يبدأ طلب ملف ثانياً لأن المرجع أصبح loading متزامناً.
+    await cold.evaluate(() => {
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('online'));
+    });
     await cold.waitForTimeout(200);
     await expect(preview, 'المعاينة باقية أثناء طلب إعادة التحقق بعد عودة الاتصال').toBeVisible();
     await expect(cold.locator('[data-testid="offline-preview-name"]')).toHaveText('Account A');
+    // لا واجهة كاملة قبل نجاح التحقق.
+    await expect(cold.locator(APP_CONTENT)).toHaveCount(0);
+    await expect(cold.locator(BOTTOM_NAV)).toHaveCount(0);
     await waitForFeed(cold);
+    const probeAttemptsAfterOnline = await cold.evaluate(() =>
+      (window as unknown as { __aaniProfileProbeAttempts?: number }).__aaniProfileProbeAttempts ?? 0);
+    // طلب واحد فقط: قراءة الملف + قراءة الشارة = محاولتان، وليس أربعاً بسبب الحدثين.
+    expect(
+      probeAttemptsAfterOnline - probeAttemptsBeforeOnline,
+      'حدثا online متقاربان لا يكرران طلب تحميل الملف',
+    ).toBe(2);
     await expect(preview).toHaveCount(0);
     await expect(cold.locator(BOTTOM_NAV)).toBeVisible();
     await expect.poll(

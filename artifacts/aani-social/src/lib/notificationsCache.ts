@@ -62,7 +62,7 @@ export function readNotificationsCache<T extends CacheableNotification>(
 }
 
 export type NotificationsCacheWriteOptions = {
-  /** رقم جيل القراءة التلقائية وقت بدء الجلب: نتيجة الجلب الأقدم لا تُرجع حالة القراءة. */
+  /** رقم جيل القراءة التلقائية وقت بدء الجلب (يبقى للتتبع؛ الحماية الفعلية بالأقفال). */
   readGenerationAtStart?: number;
   /** معرّفات يُسمح بإرجاعها إلى is_read=false صراحةً (تراجع القراءة الفردية فقط). */
   releaseReadLockIds?: string[];
@@ -79,13 +79,11 @@ export function writeNotificationsCache<T extends CacheableNotification>(
   const existing = cacheByUser.get(userId);
   const lockedIds = new Set<string>(existing?.readLockedIds ?? []);
   for (const id of options.releaseReadLockIds ?? []) lockedIds.delete(id);
-  // نتيجة جلب بدأ قبل نجاح القراءة التلقائية (أو أي كتابة لا تحمل رقم جيل):
-  // تحافظ على is_read=true للعناصر التي علّمتها القراءة التلقائية وحدها.
-  const preserveLockedRead = existing !== undefined
-    && (options.readGenerationAtStart === undefined
-      || existing.readGeneration > options.readGenerationAtStart);
+  // الحماية الفعلية لكل عنصر مقفول: أي كتابة عادية للكاش تحافظ على
+  // is_read=true للمعرّفات المقفولة، بغض النظر عن وقت بدء الجلب أو رقم الجيل.
+  // لا يُحرَّر القفل إلا بتراجع فردي صريح عبر releaseReadLockIds/الدالة أدناه.
   const items = snapshot.items.map(item => {
-    if (preserveLockedRead && item.is_read !== true && lockedIds.has(item.id)) {
+    if (item.is_read !== true && lockedIds.has(item.id)) {
       return { ...item, is_read: true };
     }
     return item;
@@ -119,21 +117,23 @@ export function markNotificationsReadCopy<T extends CacheableNotification>(items
 }
 
 /**
- * مزامنة كاش القراءة التلقائية: كل عناصر كاش الحساب تصبح is_read=true، مع
- * الحفاظ على offset وhasMore وupdatedAt (لا تُمدَّد صلاحية TTL بلا جلب جديد).
- * تُرجع رقم الجيل الجديد.
+ * مزامنة كاش القراءة التلقائية للعناصر المشمولة في العملية وحدها (لقطة
+ * المعرّفات المأخوذة قبل بدء RPC): تصبح is_read=true وتُقفل، مع الحفاظ على
+ * offset وhasMore وupdatedAt (لا تُمدَّد صلاحية TTL بلا جلب جديد).
+ * أي إشعار INSERT وصل بعد بدء العملية لا يُشمَل فلا يتغيّر. تُرجع رقم الجيل الجديد.
  */
-export function markNotificationsCacheRead(userId: string): number {
+export function markNotificationsCacheRead(userId: string, ids: Iterable<string>): number {
   if (!userId) return 0;
   const nextGeneration = getNotificationsReadGeneration(userId) + 1;
   readGenerationByUser.set(userId, nextGeneration);
+  const includedIds = new Set(ids);
   const entry = cacheByUser.get(userId);
   if (entry) {
     const lockedIds = new Set(entry.readLockedIds);
-    entry.items = entry.items.map(item => {
-      lockedIds.add(item.id);
-      return { ...item, is_read: true };
-    });
+    for (const id of includedIds) lockedIds.add(id);
+    entry.items = entry.items.map(item => (
+      includedIds.has(item.id) ? { ...item, is_read: true } : item
+    ));
     entry.readLockedIds = lockedIds;
     entry.readGeneration = nextGeneration;
   }
