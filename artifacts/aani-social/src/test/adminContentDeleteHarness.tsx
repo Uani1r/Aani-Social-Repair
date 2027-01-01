@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import CommentItem from '@/components/CommentItem';
@@ -66,23 +66,27 @@ const comment = {
 const noop = () => undefined;
 
 function Harness() {
+  const [storyMenuOpen, setStoryMenuOpen] = useState(false);
   return (
     <div dir="rtl" className="min-h-screen bg-zinc-950 p-4 text-white">
-      <div data-testid="story-harness">
+      <div data-testid="story-harness" className="relative mb-4 h-44">
         <StoryHeader
           currentStory={story}
           originalStoryAuthor={null}
           userId={ADMIN_ID}
           showUI
-          showMenu
-          onMenuChange={noop}
-          onReportStory={noop}
-          onDeleteStory={() => { state.storyDeleted += 1; }}
+          showMenu={storyMenuOpen}
+          onMenuChange={setStoryMenuOpen}
+          onReportStory={() => setStoryMenuOpen(false)}
+          onDeleteStory={() => {
+            state.storyDeleted += 1;
+            setStoryMenuOpen(false);
+          }}
           canAdminDeleteStory={canAdminDelete}
           onCloseViewer={noop}
         />
       </div>
-      <div data-testid="comment-harness">
+      <div data-testid="comment-harness" className="relative">
         <CommentItem
           comment={comment}
           currentUserId={ADMIN_ID}
