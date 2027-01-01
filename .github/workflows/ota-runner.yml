@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           pnpm exec cap sync
-          git -C ../../.. status --porcelain
+          git status --porcelain
 
       - name: Restore Capgo-only native registration
         run: |
@@ -80,9 +80,11 @@ jobs:
           fi
 
       - name: Android native build
-        working-directory: artifacts/aani-social/android
+        working-directory: artifacts/aani-social
         run: |
           set -euo pipefail
+          pnpm exec cap sync android
+          cd android
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
           test -f app/build/outputs/apk/debug/app-debug.apk
