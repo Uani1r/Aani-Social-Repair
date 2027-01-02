@@ -2762,7 +2762,21 @@ export default function MessagesPage({
         realtimeHandlersRef.current.applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('INSERT', payload));
         realtimeHandlersRef.current.scheduleMessageRefresh(false);
       })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, payload => {
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'messages',
+        filter: `recipient_id=eq.${currentUserId}`,
+      }, payload => {
+        realtimeHandlersRef.current.applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('UPDATE', payload));
+        realtimeHandlersRef.current.scheduleMessageRefresh(false);
+      })
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'messages',
+        filter: `sender_id=eq.${currentUserId}`,
+      }, payload => {
         realtimeHandlersRef.current.applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('UPDATE', payload));
         realtimeHandlersRef.current.scheduleMessageRefresh(false);
       })
@@ -2779,6 +2793,13 @@ export default function MessagesPage({
         event: '*',
         schema: 'public',
         table: 'message_conversation_requests',
+        filter: `participant_one_id=eq.${currentUserId}`,
+      }, () => realtimeHandlersRef.current.scheduleMessageRefresh(false))
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'message_conversation_requests',
+        filter: `participant_two_id=eq.${currentUserId}`,
       }, () => realtimeHandlersRef.current.scheduleMessageRefresh(false))
       .subscribe((status, statusError) => {
         // SUBSCRIBED هو تأكيد binding postgres_changes، ويطلق مزامنة لسد فجوة
@@ -2887,16 +2908,66 @@ export default function MessagesPage({
     const token = realtimeChannelsRef.current.beginChannel('thread');
       // الـepoch في اسم القناة يضمن قناة جديدة عند إعادة إنشاء الاشتراك.
       const channel = supabase.channel(`realtime-msgs-${currentUserId}-${selectedId}-${realtimeEpoch}`)
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, payload => {
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `sender_id=eq.${selectedId}`,
+        }, payload => {
           realtimeHandlersRef.current.applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('INSERT', payload));
           realtimeHandlersRef.current.scheduleMessageRefresh(true);
         })
-        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, payload => {
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `recipient_id=eq.${selectedId}`,
+        }, payload => {
+          realtimeHandlersRef.current.applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('INSERT', payload));
+          realtimeHandlersRef.current.scheduleMessageRefresh(true);
+        })
+        .on('postgres_changes', {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `sender_id=eq.${selectedId}`,
+        }, payload => {
           realtimeHandlersRef.current.applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('UPDATE', payload));
           realtimeHandlersRef.current.scheduleMessageRefresh(true);
         })
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reactions' }, () => realtimeHandlersRef.current.scheduleMessageRefresh(true))
-        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'message_reactions' }, () => realtimeHandlersRef.current.scheduleMessageRefresh(true))
+        .on('postgres_changes', {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `recipient_id=eq.${selectedId}`,
+        }, payload => {
+          realtimeHandlersRef.current.applyRealtimeMessageEvent(messagesRealtimeEventFromPayload('UPDATE', payload));
+          realtimeHandlersRef.current.scheduleMessageRefresh(true);
+        })
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'message_reactions',
+          filter: `user_id=eq.${currentUserId}`,
+        }, () => realtimeHandlersRef.current.scheduleMessageRefresh(true))
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'message_reactions',
+          filter: `user_id=eq.${selectedId}`,
+        }, () => realtimeHandlersRef.current.scheduleMessageRefresh(true))
+        .on('postgres_changes', {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'message_reactions',
+          filter: `user_id=eq.${currentUserId}`,
+        }, () => realtimeHandlersRef.current.scheduleMessageRefresh(true))
+        .on('postgres_changes', {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'message_reactions',
+          filter: `user_id=eq.${selectedId}`,
+        }, () => realtimeHandlersRef.current.scheduleMessageRefresh(true))
         .on('postgres_changes', {
           event: 'INSERT',
           schema: 'public',
