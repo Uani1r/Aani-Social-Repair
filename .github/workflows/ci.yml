@@ -2975,6 +2975,10 @@ jobs:
         working-directory: artifacts/aani-social
         run: pnpm exec playwright install --with-deps chromium webkit
 
+      - name: Run the admin content delete browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/admin-content-delete.spec.ts --project=chromium --project=webkit
+
       # إثبات عرض وسائط الستوري وأبرز القصص في متصفح حقيقي (Chromium + WebKit):
       # المكوّنات الحقيقية مع SignedImage/SignedVideo الحقيقيين وصور محلية،
       # وقياس الحاوية وصندوق الوسيط والمستطيل المرئي وobject-fit والتحويلات
@@ -4727,11 +4731,12 @@ jobs:
       - name: Re-apply the effective suspension state restore migration (idempotency)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280206000000_aani_restore_effective_suspension_state.sql
 
-      - name: Apply the three migrations under test
+      - name: Apply the migrations under test
         run: |
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280201000000_aani_admin_delete_post.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280201000001_aani_user_suggestions_add_verified.sql
           psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280201000002_aani_admin_console_verified_identities.sql
+          psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/migrations/20280214000000_aani_admin_delete_story_and_comment.sql
 
       - name: Run the SQL proof (delete RPC, audit, media trigger, suggestions, verified identities)
         run: psql -v ON_ERROR_STOP=1 -f artifacts/aani-social/supabase/tests/aani_admin_post_delete_verified_identities.test.sql

@@ -57,7 +57,9 @@ create table if not exists public.comments (
   id uuid primary key default gen_random_uuid(),
   post_id uuid not null references public.posts (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
+  parent_id uuid references public.comments (id) on delete set null,
   content text not null default '',
+  image_url text,
   created_at timestamptz not null default now()
 );
 

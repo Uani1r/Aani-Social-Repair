@@ -22,6 +22,7 @@ type StoryHeaderProps = Pick<
   | 'onMenuChange'
   | 'onReportStory'
   | 'onDeleteStory'
+  | 'canAdminDeleteStory'
   | 'onCloseViewer'
 >;
 
@@ -62,6 +63,7 @@ export default function StoryHeader({
   onMenuChange,
   onReportStory,
   onDeleteStory,
+  canAdminDeleteStory = false,
   onCloseViewer,
 }: StoryHeaderProps) {
   const [, navigate] = useLocation();
@@ -241,9 +243,20 @@ export default function StoryHeader({
               <Trash2 size={14} /> حذف الستوري
             </button>
           ) : (
-            <button onClick={onReportStory} className="p-2 w-full text-zinc-300 hover:bg-zinc-800 rounded-lg">
-              إبلاغ عن الستوري
-            </button>
+            <>
+              <button onClick={onReportStory} className="p-2 w-full text-zinc-300 hover:bg-zinc-800 rounded-lg">
+                إبلاغ عن الستوري
+              </button>
+              {canAdminDeleteStory && currentStory.user_id !== userId && (
+                <button
+                  type="button"
+                  onClick={onDeleteStory}
+                  className="flex items-center gap-2 rounded-lg bg-white p-2 w-full text-black hover:bg-zinc-200"
+                >
+                  <Trash2 size={14} className="text-black" /> حذف*
+                </button>
+              )}
+            </>
           )}
         </div>
       )}

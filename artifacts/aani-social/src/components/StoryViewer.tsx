@@ -53,6 +53,7 @@ export default function StoryViewer({
   onMenuChange,
   onReportStory,
   onDeleteStory,
+  canAdminDeleteStory = false,
   onCloseViewer,
   onNextStory,
   onPreviousStory,
@@ -379,6 +380,7 @@ export default function StoryViewer({
           onMenuChange={onMenuChange}
           onReportStory={onReportStory}
           onDeleteStory={onDeleteStory}
+          canAdminDeleteStory={canAdminDeleteStory}
           onCloseViewer={onCloseViewer}
         />
 

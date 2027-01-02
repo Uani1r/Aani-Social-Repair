@@ -125,16 +125,20 @@ export default function AaniRefreshIndicator({
 
   // الموضع يُقاس فعلياً من العنصر الظاهر (شعار Ani/صف الهيدر)، في useLayoutEffect
   // ليُطبَّق قبل الرسم الأول (بلا وميض في موضع CSS البديل يختلف بين المتصفحات)،
-  // ويُعاد قياسه مع تغيّر حجم الشاشة أو موضع الهيدر أو visualViewport بلا حلقة
-  // قياس مستمرة وبلا تغيير التخطيط.
+  // ويُعاد قياسه في كل إطار أثناء التحديث: Safari iOS يحرّك الهيدر/الشعار أثناء
+  // الارتداد المطاطي للسحب دون أن يطلق حدث scroll موثوقاً، فقياس واحد عند البدء
+  // يترك إحداثيات قديمة فينزلق المؤشر عن الشعار. إطار واحد معلّق دائماً حتى
+  // ينتهي التحديث، ولا تغيير للتخطيط ولا إزاحة ثابتة.
   useLayoutEffect(() => {
     if (!active || !belowHeader) {
       setPlacement(null);
       return undefined;
     }
     let frame = 0;
-    const measure = () => {
+    let stopped = false;
+    function measure() {
       frame = 0;
+      if (stopped) return;
       const next = measureBelowContent(anchorMode);
       setPlacement(previous => {
         if (previous === next) return previous;
@@ -145,20 +149,26 @@ export default function AaniRefreshIndicator({
         ) return previous;
         return next;
       });
-    };
-    const schedule = () => {
-      if (frame) return;
+      schedule();
+    }
+    function schedule() {
+      if (stopped || frame) return;
       frame = window.requestAnimationFrame(measure);
-    };
+    }
     measure();
     window.addEventListener('resize', schedule);
     window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('touchmove', schedule, { passive: true });
+    window.addEventListener('touchend', schedule, { passive: true });
     const visualViewport = window.visualViewport ?? null;
     visualViewport?.addEventListener('resize', schedule);
     visualViewport?.addEventListener('scroll', schedule);
     return () => {
+      stopped = true;
       window.removeEventListener('resize', schedule);
       window.removeEventListener('scroll', schedule);
+      window.removeEventListener('touchmove', schedule);
+      window.removeEventListener('touchend', schedule);
       visualViewport?.removeEventListener('resize', schedule);
       visualViewport?.removeEventListener('scroll', schedule);
       if (frame) window.cancelAnimationFrame(frame);

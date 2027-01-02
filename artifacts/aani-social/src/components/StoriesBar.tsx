@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { toast } from 'sonner';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { adminDeleteStory, hasPermissionServer } from '@/features/admin-panel/services/rpc';
 import { USE_SOUND_EVENT, type StorySound } from '@/lib/sounds';
 import { isInstantAutoplayRejection, pauseInstant, playInstant, resumeInstant, stopInstant } from '@/lib/instantAudio';
 import { forgetMediaFailure, resolveMediaUrl } from '@/lib/mediaAccess';
@@ -304,6 +305,7 @@ export default function StoriesBar({
   const [storyViewsError, setStoryViewsError] = useState(false);
   const [storyViewsCount, setStoryViewsCount] = useState(0);
   const [storyViewers, setStoryViewers] = useState<StoryViewerEntry[]>([]);
+  const [canAdminDeleteStory, setCanAdminDeleteStory] = useState(false);
 
   const [viewerActionBusyId, setViewerActionBusyId] = useState<string | null>(null);
   const [viewerReportTarget, setViewerReportTarget] = useState<StoryViewerEntry | null>(null);
@@ -1551,6 +1553,27 @@ export default function StoriesBar({
   const currentStory = activeStories[activeStoryIndex] || null;
   currentStoryRef.current = currentStory;
   const isStoryOwner = Boolean(currentStory && currentStory.user_id === userId);
+
+  // زر حذف الستوري الإداري: يظهر فقط بعد تحقق خادمي ناجح من admin.content.moderate،
+  // ولا يظهر لصاحب القصة ولا عند فشل التحقق/عدم توفر الاتصال (fail-closed).
+  useEffect(() => {
+    if (!currentStory || isStoryOwner || !userId) {
+      setCanAdminDeleteStory(false);
+      return undefined;
+    }
+    let active = true;
+    setCanAdminDeleteStory(false);
+    void hasPermissionServer('admin.content.moderate')
+      .then((allowed) => {
+        if (active) setCanAdminDeleteStory(allowed === true);
+      })
+      .catch(() => {
+        if (active) setCanAdminDeleteStory(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentStory?.id, currentStory?.user_id, isStoryOwner, userId]);
   const storedStoryDuration = Number(currentStory?.duration_seconds);
   // المدة الافتراضية للقصة الجديدة 60 ثانية؛ القصص المحفوظة بمدة تبقى كما هي.
   const storyDisplayDuration = Number.isFinite(storedStoryDuration) && storedStoryDuration > 0
@@ -2137,18 +2160,28 @@ export default function StoriesBar({
 
   const handleDeleteStory = async () => {
     if (!supabaseConfigured || !currentStory) return;
-    if (currentStory.user_id !== userId) return;
+    const isOwner = currentStory.user_id === userId;
+    const isAdminDelete = !isOwner && canAdminDeleteStory;
+    if (!isOwner && !isAdminDelete) return;
     if (!confirm('هل أنت متأكد من رغبتك في حذف هذه الستوري؟')) return;
-    // حذف الصف فقط: Trigger جدول media_deletion_jobs يسجّل رابط الوسائط
-    // وWorker الخادم يحذف ملف ImageKit بعد فحص المراجع الحية.
-    const { error } = await supabase
-      .from('stories')
-      .delete()
-      .eq('id', currentStory.id)
-      .eq('user_id', userId);
-    if (error) {
-      alert(error.message);
-      return;
+    if (isAdminDelete) {
+      const result = await adminDeleteStory({ storyId: currentStory.id });
+      if (!result.ok || result.data?.ok !== true) {
+        alert(result.ok ? (result.data?.error || 'delete_failed') : result.error);
+        return;
+      }
+    } else {
+      // حذف الصف فقط: Trigger جدول media_deletion_jobs يسجّل رابط الوسائط
+      // وWorker الخادم يحذف ملف ImageKit بعد فحص المراجع الحية.
+      const { error } = await supabase
+        .from('stories')
+        .delete()
+        .eq('id', currentStory.id)
+        .eq('user_id', userId);
+      if (error) {
+        alert(error.message);
+        return;
+      }
     }
     setShowMenu(false);
     if (archiveViewerOpen) {
@@ -2570,6 +2603,7 @@ export default function StoriesBar({
           onMenuChange={setShowMenu}
           onReportStory={() => { void handleReportStory(); }}
           onDeleteStory={() => void handleDeleteStory()}
+          canAdminDeleteStory={canAdminDeleteStory && !isStoryOwner}
           onCloseViewer={() => {
             // المشاهدة سُجّلت عند ظهور القصة؛ الإغلاق لا يضيف تسجيلاً جديداً.
             setArchiveViewerOpen(false);

@@ -582,6 +582,101 @@ async function readLayout(page: Page) {
   }, { topBarSelector: TOP_BAR, navSelector: BOTTOM_NAV, storiesSelector: STORY_STRIP });
 }
 
+/** إرسال لمسة واحدة (start/move/end) على الشريط العلوي لتغذية مستمعي Shell. */
+async function dispatchPullTouch(page: Page, type: 'touchstart' | 'touchmove' | 'touchend', y: number): Promise<void> {
+  await page.evaluate(({ eventType, clientY }) => {
+    const target = document.querySelector<HTMLElement>('.unified-top-bar');
+    if (!target) throw new Error('missing top bar');
+    const makeTouch = (): Touch => {
+      try {
+        if (typeof Touch === 'function') return new Touch({ identifier: 1, target, clientX: 180, clientY });
+      } catch {
+        // WebKit: كائن بالحقول نفسها.
+      }
+      return { identifier: 1, target, clientX: 180, clientY } as unknown as Touch;
+    };
+    const touch = makeTouch();
+    const active = eventType !== 'touchend';
+    const touches = active ? [touch] : [];
+    let event: Event;
+    try {
+      event = new TouchEvent(eventType, {
+        bubbles: true,
+        cancelable: true,
+        touches,
+        targetTouches: touches,
+        changedTouches: [touch],
+      });
+    } catch {
+      event = new Event(eventType, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'touches', { value: touches });
+      Object.defineProperty(event, 'targetTouches', { value: touches });
+      Object.defineProperty(event, 'changedTouches', { value: [touch] });
+    }
+    target.dispatchEvent(event);
+  }, { eventType: type, clientY: y });
+}
+
+type RefreshGeometrySample = {
+  logoTop: number | null;
+  logoBottom: number | null;
+  indicatorTop: number | null;
+  indicatorBottom: number | null;
+  gap: number | null;
+  storiesTop: number | null;
+  storiesBottom: number | null;
+  firstPostTop: number | null;
+  refreshing: boolean;
+  scrollerId: string | null;
+  scrollerScrollTop: number | null;
+  windowScrollY: number;
+  visualViewportOffsetTop: number;
+};
+
+/** لقطة قياس واحدة لموضع الشعار والمؤشر والقصص وأول منشور ومصدر التمرير. */
+async function readRefreshGeometry(page: Page): Promise<RefreshGeometrySample> {
+  return page.evaluate(() => {
+    const rectOf = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    };
+    const logo = rectOf('.unified-top-header .unified-wordmark-logo');
+    const indicator = rectOf('.aani-refresh-indicator');
+    const stories = rectOf('.unified-story-strip');
+    const post = rectOf('.post-card');
+    const root = document.getElementById('root');
+    return {
+      logoTop: logo?.top ?? null,
+      logoBottom: logo?.bottom ?? null,
+      indicatorTop: indicator?.top ?? null,
+      indicatorBottom: indicator?.bottom ?? null,
+      gap: logo && indicator ? indicator.top - logo.bottom : null,
+      storiesTop: stories?.top ?? null,
+      storiesBottom: stories?.bottom ?? null,
+      firstPostTop: post?.top ?? null,
+      refreshing: Boolean(indicator),
+      scrollerId: root ? root.id : null,
+      scrollerScrollTop: root ? root.scrollTop : null,
+      windowScrollY: window.scrollY,
+      visualViewportOffsetTop: window.visualViewport?.offsetTop ?? 0,
+    };
+  });
+}
+
+/** انتظار عودة المسافة إلى 6px (±1.5) بعد تغيّر موضع الهيدر/الشعار دون حدث scroll. */
+async function expectIndicatorGap6(page: Page): Promise<number> {
+  await expect.poll(
+    async () => {
+      const sample = await readRefreshGeometry(page);
+      return sample.gap === null ? null : Math.abs(sample.gap - 6);
+    },
+    { timeout: 5_000 },
+  ).toBeLessThanOrEqual(1.5);
+  return (await readRefreshGeometry(page)).gap ?? -1;
+}
+
 test.describe('مؤشر تحديث Ani الموحّد', () => {
   test('الرئيسية: السحب على منشورات المحتوى عند أعلى الصفحة يحدّث المحتوى من أي منطقة', async ({ page }) => {
     const errors = collectPageErrors(page);
@@ -2051,6 +2146,169 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await releaseRefresh(page);
     await expectIndicatorHidden(page);
     expect(errors).toEqual([]);
+  });
+
+  test('السحب التدريجي من أعلى الرئيسية: قياس كل مرحلة والمسافة 6px ثابتة تحت الشعار حتى أثناء التحديث', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await openApp(page, '/feed', { feedPosts: 14 });
+    await expect(page.locator('.new-view .posts-list')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.post-card p.post-content:not([aria-hidden="true"])', { hasText: /^منشور الرئيسية 1$/ })).toBeVisible({ timeout: 30_000 });
+    await installRefreshGate(page);
+    await expect(page.locator(INDICATOR)).toHaveCount(0);
+
+    const measurements: Array<{ stage: string; sample: RefreshGeometrySample }> = [];
+    const record = async (stage: string) => {
+      const sample = await readRefreshGeometry(page);
+      measurements.push({ stage, sample });
+      return sample;
+    };
+
+    await holdRefresh(page);
+    await dispatchPullTouch(page, 'touchstart', 140);
+    const dragOffsets = [0, 8, 16, 24, 32, 40];
+    const dragPositions = [160, 185, 210, 235, 260, 280];
+    for (let index = 0; index < dragPositions.length; index += 1) {
+      // محاكاة حركة المحتوى/الهيدر المطاطية في Safari أثناء السحب: الهيدر والقصص
+      // يتحركان مع الشعار بدون حدث scroll، والمؤشر غير ظاهر بعد (contentRefreshing=false).
+      await page.evaluate((offset) => {
+        const bar = document.querySelector<HTMLElement>('.unified-top-bar');
+        if (bar) bar.style.transform = `translate3d(0, ${offset}px, 0)`;
+      }, dragOffsets[index]);
+      await dispatchPullTouch(page, 'touchmove', dragPositions[index]);
+      const sample = await record(`drag-${index + 1}`);
+      expect(sample.refreshing, 'المؤشر لا يظهر قبل بدء التحديث الفعلي').toBe(false);
+      expect(sample.indicatorTop, 'لا مؤشر أثناء السحب قبل اكتمال العتبة').toBeNull();
+      expect(sample.scrollerId, 'مصدر التمرير الفعلي #root').toBe('root');
+      expect(sample.scrollerScrollTop, 'السحب من أعلى #root').toBe(0);
+    }
+
+    // رفع الإصبع بعد العتبة يبدأ التحديث الفعلي والمؤشر؛ الهيدر ما زال في إزاحة السحب المطاطية.
+    await dispatchPullTouch(page, 'touchend', 280);
+    await expectIndicatorVisible(page);
+    const duringStart = await record('refresh-start');
+    expect(duringStart.refreshing, 'contentRefreshing فعّالة أثناء الجلب').toBe(true);
+    expect(duringStart.gap, 'المؤشر تحت الشعار مباشرة أثناء بدء التحديث')
+      .toBeGreaterThanOrEqual(4.5);
+    expect(duringStart.gap, 'المؤشر تحت الشعار مباشرة أثناء بدء التحديث')
+      .toBeLessThanOrEqual(7.5);
+    const position = await readIndicatorPosition(page);
+    expect(position, 'المؤشر وشعار الهيدر مرسومان').not.toBeNull();
+    expect(position!.logo, 'شعار الهيدر مرسوم').not.toBeNull();
+    expect(position!.stories, 'شريط القصص مرسوم').not.toBeNull();
+    expect(position!.storyItems.length, 'عناصر القصص مرسومة').toBeGreaterThan(0);
+    for (const item of position!.storyItems) {
+      expect(rectsOverlap(position!.box, item), 'المؤشر لا يظهر فوق القصص أو داخلها').toBe(false);
+    }
+    const firstPost = await readFullyVisible(page, '.post-card');
+    expect(firstPost, 'أول منشور مرسوم').not.toBeNull();
+    expect(firstPost!.top, 'المؤشر لا يغطي بطاقة المنشور').toBeGreaterThan(position!.box.top);
+
+    // عودة الارتداد المطاطي تدريجياً بدون حدث scroll: يجب أن يعاد القياس في كل إطار ويبقى 6px.
+    for (const offset of [32, 24, 16, 8, 0]) {
+      await page.evaluate((value) => {
+        const bar = document.querySelector<HTMLElement>('.unified-top-bar');
+        if (bar) bar.style.transform = value === 0 ? '' : `translate3d(0, ${value}px, 0)`;
+      }, offset);
+      await expectIndicatorGap6(page);
+      const sample = await record(`bounce-${offset}`);
+      expect(sample.refreshing, 'التحديث ما زال جارياً أثناء عودة الارتداد').toBe(true);
+      expect(sample.firstPostTop, 'أول منشور مرئي').not.toBeNull();
+    }
+    const settled = await record('refresh-settled');
+    expect(settled.gap, 'المسافة النهائية 6px').toBeGreaterThanOrEqual(4.5);
+    expect(settled.gap, 'المسافة النهائية 6px').toBeLessThanOrEqual(7.5);
+    expect(settled.indicatorTop, 'المؤشر تحت الشعار لا في القصص').toBeLessThan(position!.stories!.bottom);
+
+    // إثبات أن المسارات المقاسة فعلاً مسجّلة في سجل الاختبار.
+    expect(measurements.length, 'سُجّلت كل مراحل السحب والارتداد').toBe(dragPositions.length + 1 + 5 + 1);
+    expect(new Set(measurements.map(item => item.sample.logoBottom)).size, 'موضع الشعار تغيّر أثناء السحب')
+      .toBeGreaterThan(1);
+    expect(measurements.every(item => item.sample.scrollerId === 'root'), 'كل القياسات من مصدر التمرير #root')
+      .toBe(true);
+    console.log('[refresh-geometry]', JSON.stringify(measurements));
+
+    await releaseRefresh(page);
+    await expectIndicatorHidden(page);
+    expect(errors).toEqual([]);
+  });
+
+  test('زر «المزيد» في قائمة النشر معطّل بلا أي إجراء وزر (+) وخيارات النشر الثلاثة تعمل', async ({ page }) => {
+    await openApp(page, '/feed');
+    await page.evaluate(() => {
+      const state = window as unknown as { __moreComposerEvents?: number };
+      state.__moreComposerEvents = 0;
+      window.addEventListener('aani:open-story-composer', () => {
+        state.__moreComposerEvents = (state.__moreComposerEvents ?? 0) + 1;
+      });
+    });
+
+    const openPublishSheet = async () => {
+      await page.locator('.unified-add-button').click();
+      const sheet = page.locator('[aria-label="ماذا تريد أن تنشر؟"]');
+      await expect(sheet).toBeVisible();
+      return sheet;
+    };
+
+    // 1) «المزيد»: ظاهر بنفس الحجم والشكل، لكنه لا يستجيب للمس ولا للضغط ولا يغيّر أي حالة.
+    let sheet = await openPublishSheet();
+    const more = sheet.locator('[data-publish-option="more"]');
+    await expect(more).toBeVisible();
+    await expect(more).toContainText('المزيد');
+    await expect(more).toBeDisabled();
+    await expect(more).toHaveAttribute('aria-disabled', 'true');
+    const box = await more.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height };
+    });
+    expect(box.width, 'حجم زر المزيد محفوظ').toBeGreaterThan(40);
+    expect(box.height, 'حجم زر المزيد محفوظ').toBeGreaterThan(70);
+    await more.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true, button: 0 });
+    await more.dispatchEvent('pointerup', { pointerId: 1, isPrimary: true, button: 0 });
+    await more.dispatchEvent('touchstart');
+    await more.dispatchEvent('touchend');
+    await more.dispatchEvent('click');
+    await page.waitForTimeout(350);
+    await expect(page.locator('[aria-label="ماذا تريد أن تنشر؟"]')).toHaveAttribute('aria-hidden', 'false');
+    expect(await page.evaluate(() => (window as unknown as { __moreComposerEvents?: number }).__moreComposerEvents), 'onOpenMore لم يُنفَّذ')
+      .toBe(0);
+
+    // 2) زر (+) يفتح القائمة، ونشر النص يفتح نافذة الإنشاء.
+    sheet = page.locator('[aria-label="ماذا تريد أن تنشر؟"]');
+    await sheet.locator('[data-publish-option="text"]').click();
+    await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toBeVisible({ timeout: 15_000 });
+    await page.locator('[role="dialog"][aria-label="إنشاء منشور"] button[aria-label="إغلاق إنشاء المنشور"]').evaluate((element: HTMLElement) => element.click());
+    await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toHaveCount(0, { timeout: 10_000 });
+    // إعادة فتح التطبيق بعد إغلاق النافذة: إغلاق تراكب النشر يستعيد مدخل التاريخ،
+    // فلا نعتمد على بقاء الصفحة نفسها قبل اختبار المسار التالي.
+    await openApp(page, '/feed');
+
+    // 3) نشر الصور: زر «صورة» يفتح منتقي الملفات ثم معاينة الصور.
+    await openPublishSheet();
+    const imageChooserPromise = page.waitForEvent('filechooser');
+    await sheet.locator('[data-publish-option="image"]').click();
+    const imageChooser = await imageChooserPromise;
+    await imageChooser.setFiles({
+      name: 'publish-option.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
+    });
+    await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('textarea[aria-label="اكتب وصفاً للمنشور"]')).toBeVisible({ timeout: 15_000 });
+    await page.locator('[aria-label="إلغاء إنشاء المنشور"]').evaluate((element: HTMLElement) => element.click());
+    await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toHaveCount(0, { timeout: 10_000 });
+    await openApp(page, '/feed');
+
+    // 4) نشر الفيديو: زر «فيديو» يفتح منتقي الملفات ثم معاينة الفيديو.
+    await openPublishSheet();
+    const videoChooserPromise = page.waitForEvent('filechooser');
+    await sheet.locator('[data-publish-option="video"]').click();
+    const videoChooser = await videoChooserPromise;
+    await videoChooser.setFiles({
+      name: 'publish-option.webm',
+      mimeType: 'video/webm',
+      buffer: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
+    });
+    await expect(page.locator('[role="dialog"][aria-label="معاينة الفيديو المختار"]')).toBeVisible({ timeout: 15_000 });
   });
 
   test.describe('تقليل الحركة', () => {
