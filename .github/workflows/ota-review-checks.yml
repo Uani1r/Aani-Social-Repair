@@ -40,10 +40,11 @@ jobs:
       - name: OTA publisher tests
         run: |
           set +e
-          pnpm --filter @workspace/aani-social run test:ota > "$RUNNER_TEMP/ota.log" 2>&1
+          cd artifacts/aani-social
+          node --test scripts/tests/publish-ota.test.mjs > "$RUNNER_TEMP/ota.log" 2>&1
           rc=$?
-          grep -n -A 80 "^not ok" "$RUNNER_TEMP/ota.log" | head -160 || true
-          tail -n 40 "$RUNNER_TEMP/ota.log" || true
+          grep -n -m1 "^not ok" "$RUNNER_TEMP/ota.log" || true
+          grep -n -A 25 -m1 "^not ok" "$RUNNER_TEMP/ota.log" | cut -c1-300 || true
           exit $rc
 
       - name: Set up Deno 2
