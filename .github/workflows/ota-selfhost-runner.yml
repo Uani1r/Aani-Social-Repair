@@ -1,4 +1,5 @@
 name: OTA self-hosted verification
+# Temporary branch-only workflow (not part of the PR).
 
 on:
   push:
