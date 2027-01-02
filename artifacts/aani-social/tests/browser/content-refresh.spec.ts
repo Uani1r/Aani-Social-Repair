@@ -2277,7 +2277,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     sheet = page.locator('[aria-label="ماذا تريد أن تنشر؟"]');
     await sheet.locator('[data-publish-option="text"]').click();
     await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toBeVisible({ timeout: 15_000 });
-    await page.locator('[aria-label="إغلاق إنشاء المنشور"]').first().click();
+    await page.locator('[role="dialog"][aria-label="إنشاء منشور"] button[aria-label="إغلاق إنشاء المنشور"]').click();
     await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toHaveCount(0, { timeout: 10_000 });
 
     // 3) نشر الصور: زر «صورة» يفتح منتقي الملفات ثم معاينة الصور.
