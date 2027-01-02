@@ -16,6 +16,7 @@ import {
   readLocalInteractionRevisions,
   snapshotFromPost,
   stateOf,
+  subscribe,
   type LocalInteractionRevisions,
 } from "./store";
 
@@ -338,21 +339,8 @@ function countByPost(rows: unknown): Map<string, number> {
   return counts;
 }
 
-function applySummary(
-  summary: Summary,
-  userId: string,
-  revisions?: LocalInteractionRevisions,
-): void {
-  if (!summary.postId) return;
-  if (isPending(summary.postId, userId)) return;
-
-  const local = readLocalFlags(userId)[summary.postId] ?? {};
-  const current = stateOf(summary.postId, userId);
-  const currentRevisions = readLocalInteractionRevisions(summary.postId, userId);
-  const protectedLike = revisions !== undefined && currentRevisions.like !== revisions.like;
-  const protectedRepost = revisions !== undefined && currentRevisions.repost !== revisions.repost;
-  const protectedSave = revisions !== undefined && currentRevisions.save !== revisions.save;
-  const hasFreshData =
+function hasFreshSummaryData(summary: Summary): boolean {
+  return (
     summary.likes !== undefined ||
     summary.comments !== undefined ||
     summary.reposts !== undefined ||
@@ -362,7 +350,31 @@ function applySummary(
     summary.bookmarked !== undefined ||
     summary.reposted !== undefined ||
     summary.shared !== undefined ||
-    summary.feedback !== undefined;
+    summary.feedback !== undefined
+  );
+}
+
+function applySummary(
+  summary: Summary,
+  userId: string,
+  revisions?: LocalInteractionRevisions,
+  options: { deferWhilePending?: boolean } = {},
+): void {
+  if (!summary.postId) return;
+  const hasFreshData = hasFreshSummaryData(summary);
+  if (isPending(summary.postId, userId)) {
+    if (options.deferWhilePending && hasFreshData) {
+      deferPendingHydration(summary.postId, userId);
+    }
+    return;
+  }
+
+  const local = readLocalFlags(userId)[summary.postId] ?? {};
+  const current = stateOf(summary.postId, userId);
+  const currentRevisions = readLocalInteractionRevisions(summary.postId, userId);
+  const protectedLike = revisions !== undefined && currentRevisions.like !== revisions.like;
+  const protectedRepost = revisions !== undefined && currentRevisions.repost !== revisions.repost;
+  const protectedSave = revisions !== undefined && currentRevisions.save !== revisions.save;
 
   patchCache(summary.postId, userId, {
     likes: protectedLike ? current.likes : summary.likes ?? current.likes,
@@ -519,6 +531,41 @@ interface UserHydrationState {
 }
 
 const hydrationStates = new Map<string, UserHydrationState>();
+const deferredPendingHydrations = new Map<string, Set<string>>();
+let deferredListenerRegistered = false;
+
+function flushDeferredPendingHydrations(): void {
+  if (deferredPendingHydrations.size === 0) return;
+
+  const ready: Array<{ userId: string; ids: string[] }> = [];
+  for (const [userId, postIds] of Array.from(deferredPendingHydrations)) {
+    const ids: string[] = [];
+    for (const postId of postIds) {
+      if (isPending(postId, userId)) continue;
+      postIds.delete(postId);
+      ids.push(postId);
+    }
+    if (postIds.size === 0) deferredPendingHydrations.delete(userId);
+    if (ids.length > 0) ready.push({ userId, ids });
+  }
+
+  ready.forEach(({ userId, ids }) => {
+    void requestHydrationSummaries(ids, userId, { trailInFlight: true });
+  });
+}
+
+function deferPendingHydration(postId: string, userId: string): void {
+  let postIds = deferredPendingHydrations.get(userId);
+  if (!postIds) {
+    postIds = new Set();
+    deferredPendingHydrations.set(userId, postIds);
+  }
+  postIds.add(postId);
+  if (!deferredListenerRegistered) {
+    deferredListenerRegistered = true;
+    subscribe(flushDeferredPendingHydrations);
+  }
+}
 
 function getUserHydrationState(userId: string): UserHydrationState {
   let state = hydrationStates.get(userId);
@@ -547,10 +594,11 @@ function applyBatchSummary(
   summary: Summary,
   userId: string,
   revisions?: Map<string, LocalInteractionRevisions>,
+  options: { deferWhilePending?: boolean } = {},
 ): void {
   try {
     const snapshot = revisions?.get(summary.postId);
-    applySummary(summary, userId, snapshot);
+    applySummary(summary, userId, snapshot, options);
   } catch (error) {
     console.warn("[interactions] post hydration apply failed:", error);
   }
@@ -564,7 +612,9 @@ async function runHydrationFetch(
   try {
     const summaries = await fetchSummaries(ids, userId);
     summaries?.forEach((summary) => {
-      applyBatchSummary(summary, userId, revisions);
+      applyBatchSummary(summary, userId, revisions, {
+        deferWhilePending: true,
+      });
     });
     return summaries ?? null;
   } catch (error) {
