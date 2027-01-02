@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { useLocation } from 'wouter';
 
 import { supabase, supabaseConfigured } from '@/lib/supabase';
-import { resolveMediaUrl } from '@/lib/mediaAccess';
+import { SignedImage, SignedVideo } from '@/components/SignedMedia';
 import { postShareUrl } from '@/lib/interactions';
 import { displayName, normalizePostMetadata, type PostMetadataTag, type Profile } from '@/lib/types';
 import PostMetadataChips from '@/components/PostMetadataChips';
@@ -25,8 +25,8 @@ type SharedPostInfo = {
 };
 
 // بيانات المعاينة تُحفظ مؤقتاً حتى لا تعود البطاقة لحالة التحميل عند إعادة
-// فتح المحادثة، فتُعرض بأبعادها النهائية مباشرة من أول تركيب. مدة الصلاحية
-// أقصر من هامش تجديد الروابط الموقّعة (5 دقائق) فلا يُعرض رابط منتهٍ من الكاش.
+// فتح المحادثة، فتُعرض بأبعادها النهائية مباشرة من أول تركيب. يُخزَّن المصادر
+// الأصلية فقط (لا روابط موقّعة قد تنتهي صلاحيتها)، فلا يُبرَّر TTL بهامش تجديد.
 const sharedPostInfoCache = new Map<string, { info: SharedPostInfo; expiresAt: number }>();
 const SHARED_POST_INFO_TTL_MS = 4 * 60 * 1000;
 
@@ -113,10 +113,9 @@ export default function SharedPostPreview({
         const rawMediaUrls = (Array.isArray(raw.media_urls) ? raw.media_urls.filter((url): url is string => typeof url === 'string' && Boolean(url)) : []);
         if (!rawMediaUrls.length && raw.media_url) rawMediaUrls.push(raw.media_url);
 
-        // التوقيع عند الجلب: كل ما يُعرض لاحقاً (فيديو/صورة/غلاف) رابط موقّع،
-        // وفشل التوقيع يُسقط الوسيط بدل طلب الرابط العام.
-        const mediaUrls = (await Promise.all(rawMediaUrls.map(url => resolveMediaUrl(url))))
-          .filter((url): url is string => Boolean(url));
+        // لا توقيع جماعي مبكر: يُخزَّن المصادر الأصلية (strings غير فارغة) كما هي،
+        // والتوقيع (والفشل) يُعالَجان عند العرض عبر مكوّنات الوسائط الموقّعة.
+        const mediaUrls = rawMediaUrls;
 
         if (!active) return;
 
@@ -174,9 +173,9 @@ export default function SharedPostPreview({
         {loading ? (
           <SkeletonBlock className="absolute inset-2 rounded-xl" />
         ) : hasMedia && isGalleryVideo ? (
-          <video src={info?.media} muted playsInline preload="metadata" aria-hidden="true" />
+          <SignedVideo src={info?.media || ''} muted playsInline preload="metadata" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />
         ) : hasMedia ? (
-          <img src={info?.media} alt="معاينة منشور مشترك" loading="lazy" />
+          <SignedImage src={info?.media} alt="معاينة منشور مشترك" loading="lazy" decoding="async" deferUntilVisible className="absolute inset-0 h-full w-full object-cover" />
         ) : (
           <span className="messages-shared-post-tile-text">{info?.text || caption || 'منشور نصي على آني'}</span>
         )}
@@ -234,9 +233,9 @@ export default function SharedPostPreview({
             {info.mediaUrls.length > 0 && (
               <div className="messages-shared-post-preview-media">
                 {info.mediaUrls.map((url, index) => isGalleryVideo ? (
-                  <video key={`${url}-${index}`} src={url} controls playsInline preload="metadata" aria-label="فيديو من المشاركة" />
+                  <SignedVideo key={`${url}-${index}`} src={url} controls playsInline preload="metadata" aria-label="فيديو من المشاركة" />
                 ) : (
-                  <img key={`${url}-${index}`} src={url} alt="صورة من المشاركة" />
+                  <SignedImage key={`${url}-${index}`} src={url} alt="صورة من المشاركة" deferUntilVisible />
                 ))}
               </div>
             )}

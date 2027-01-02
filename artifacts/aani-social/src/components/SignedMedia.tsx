@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ImgHTMLAttributes, type Ref, type VideoHTMLAttributes } from 'react';
 
+import { useDeferredVisibility } from '@/hooks/useDeferredVisibility';
 import { forgetMediaFailure, imageKitSignatureState, mediaDisplayState, useMediaUrlState } from '@/lib/mediaAccess';
 import { reportSignedImageLoadError } from '@/lib/mediaSignDiagnostics';
 import { probeMediaFailureOnce } from '@/lib/mediaProbe';
@@ -41,6 +42,8 @@ type SignedImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & DataA
   onFinalError?: ImgHTMLAttributes<HTMLImageElement>['onError'];
   /** يُستدعى عند فشل التوقيع نفسه (لا يوجد عنصر صورة ليرسل حدث خطأ). */
   onUnavailable?: () => void;
+  /** تأجيل بدء التوقيع حتى دخول العنصر مجال العرض (اختياري، افتراضي false). */
+  deferUntilVisible?: boolean;
 };
 
 type SignedVideoProps = Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src' | 'poster'> & DataAttributes & {
@@ -61,7 +64,7 @@ type SignedVideoProps = Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src' | 'pos
  * + ضغط واحد لإعادة المحاولة، فلا يبقى بكسل شفاف يوهم بأن الصورة وصلت.
  * تُستخدم داخل الخرائط (map) حيث لا يصح استدعاء الخطافات مباشرة.
  */
-export function SignedImage({ src, onFinalError, onUnavailable, ...rest }: SignedImageProps) {
+function SignedImageImmediate({ src, onFinalError, onUnavailable, ...rest }: SignedImageProps) {
   const [nonce, setNonce] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   // إعادة تحميل تلقائية واحدة لصورة فشل تحميل رابطها الموقّع (رابط انتهى أو
@@ -165,6 +168,38 @@ export function SignedImage({ src, onFinalError, onUnavailable, ...rest }: Signe
       }}
     />
   );
+}
+
+export function SignedImage(props: SignedImageProps) {
+  const { deferUntilVisible, ...restProps } = props;
+  if (!deferUntilVisible) {
+    return <SignedImageImmediate {...props} />;
+  }
+  return <SignedImageDeferred {...restProps} deferUntilVisible />;
+}
+
+function SignedImageDeferred(props: Omit<SignedImageProps, 'deferUntilVisible'> & { deferUntilVisible?: boolean }) {
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const visible = useDeferredVisibility(
+    hostRef as unknown as { current: HTMLElement | null },
+    true,
+    props.src,
+  );
+  if (!visible) {
+    return (
+      <span ref={hostRef} className="relative inline-block">
+        <img
+          {...props}
+          src={MEDIA_PENDING_PLACEHOLDER}
+          alt={props.alt ?? ''}
+          aria-busy
+          data-aani-media-state="pending"
+          data-aani-media-pending=""
+        />
+      </span>
+    );
+  }
+  return <SignedImageImmediate {...props} deferUntilVisible={false} />;
 }
 
 export function SignedVideo({

@@ -476,12 +476,15 @@ export const CommentItem: React.FC<CommentItemProps> = ({
             <button
               type="button"
               onClick={() => setExpandedImage(comment.image_url || null)}
-              className="mt-2 block overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900"
+              className="mt-2 block aspect-video w-full max-h-64 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900"
             >
               <SignedImage
                 src={comment.image_url}
                 alt="مرفق التعليق"
-                className="max-h-64 w-full object-cover transition hover:scale-[1.01]"
+                loading="lazy"
+                decoding="async"
+                deferUntilVisible
+                className="h-full w-full object-contain transition hover:scale-[1.01]"
               />
             </button>
           )}
