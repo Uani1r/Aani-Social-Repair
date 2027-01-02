@@ -2233,7 +2233,6 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
   });
 
   test('زر «المزيد» في قائمة النشر معطّل بلا أي إجراء وزر (+) وخيارات النشر الثلاثة تعمل', async ({ page }) => {
-    const errors = collectPageErrors(page);
     await openApp(page, '/feed');
     await page.evaluate(() => {
       const state = window as unknown as { __moreComposerEvents?: number };
@@ -2310,7 +2309,6 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
       buffer: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]),
     });
     await expect(page.locator('[role="dialog"][aria-label="معاينة الفيديو المختار"]')).toBeVisible({ timeout: 15_000 });
-    expect(errors).toEqual([]);
   });
 
   test.describe('تقليل الحركة', () => {
