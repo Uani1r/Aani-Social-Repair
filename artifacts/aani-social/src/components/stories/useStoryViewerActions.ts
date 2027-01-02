@@ -6,10 +6,16 @@ import type {
   StoryViewerEntry,
 } from '@/lib/appShared';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { registerRealtimeReconnect } from '@/lib/realtimeReconnect';
 import { notifyBlockChanged } from '@/lib/blockState';
 import { pushGlobalError } from '@/lib/globalErrorStore';
 import { isImageStoryMediaType, sendStoryReplyMessage } from '@/lib/storyReplyMessages';
 import { displayName } from '@/lib/types';
+import {
+  createStoryViewerRefreshScheduler,
+  type StoryViewerRefreshScheduler,
+  type StoryViewerSupabaseLike,
+} from './storyViewerRefreshScheduler';
 import type { StoryRow } from './types';
 
 type StoryReportCategory = 'spam' | 'harassment' | 'hate' | 'fake_account' | 'other';
@@ -99,25 +105,30 @@ export function useStoryViewerActions({
 }: UseStoryViewerActionsOptions) {
   // قفل متزامن: يمنع استدعاء الإرسال مرتين قبل أن يحدّث React حالة isSendingReply.
   const replySendLockRef = useRef(false);
-  // تحديث دوري لقائمة المشاهدين أثناء فتحها، فلا يعتمد ظهور المشاهدة على حدث
-  // Realtime على story_views ولا على تفاعل آخر (لايك/رد).
-  const storyViewsPollRef = useRef<number | null>(null);
-  const storyViewsPollCleanupRef = useRef<(() => void) | null>(null);
+  const storyViewsSchedulerRef = useRef<StoryViewerRefreshScheduler | null>(null);
 
+  const disposeStoryViewsSession = () => {
+    const scheduler = storyViewsSchedulerRef.current;
+    storyViewsSchedulerRef.current = null;
+    scheduler?.dispose();
+    storyViewsChannelRef.current = null;
+  };
+
+  // إغلاق اللوحة أو تبديل القصة أو إزالة المكون يوقف كل موارد الجلسة.
   useEffect(() => () => {
-    storyViewsPollCleanupRef.current?.();
-  }, []);
+    disposeStoryViewsSession();
+  }, [currentStory?.id]);
 
   // إغلاق لوحة المشاهدين بأي طريق (خارجي أيضاً) يوقف التحديث الدوري.
   useEffect(() => {
-    if (!storyViewsOpen) storyViewsPollCleanupRef.current?.();
+    if (!storyViewsOpen) disposeStoryViewsSession();
   }, [storyViewsOpen]);
 
   const handleOpenStoryViews = async (wasPausedBeforeOpen = isPaused) => {
     if (!currentStory || !isStoryOwner || !supabaseConfigured || storyViewsOpen) return;
 
     const storyId = currentStory.id;
-    const requestId = ++storyViewsRequestRef.current;
+    disposeStoryViewsSession();
     storyViewsWasPausedRef.current = wasPausedBeforeOpen;
     storyVideoWasPlayingRef.current = Boolean(storyVideoRef.current && !storyVideoRef.current.paused);
     storyVideoRef.current?.pause();
@@ -127,93 +138,62 @@ export function useStoryViewerActions({
     setStoryViewsError(false);
     setStoryViewers([]);
 
-    if (storyViewsChannelRef.current) {
-      void supabase.removeChannel(storyViewsChannelRef.current);
-      storyViewsChannelRef.current = null;
-    }
-
-    try {
-      const rows = await loadStoryViewerEntries(storyId, requestId);
-      if (!rows || requestId !== storyViewsRequestRef.current) return;
-
-      const refreshStoryViewerEntries = () => {
-        const refreshRequestId = ++storyViewsRequestRef.current;
-        void loadStoryViewerEntries(storyId, refreshRequestId).catch(error => {
-          if (refreshRequestId !== storyViewsRequestRef.current) return;
+    const scheduler = createStoryViewerRefreshScheduler({
+      storyId,
+      requestRef: storyViewsRequestRef,
+      loadEntries: loadStoryViewerEntries,
+      supabaseClient: supabase as unknown as StoryViewerSupabaseLike,
+      registerReconnect: registerRealtimeReconnect,
+      documentRef: typeof document !== 'undefined' ? document : null,
+      onChannelChange: nextChannel => {
+        if (storyViewsSchedulerRef.current !== scheduler) return;
+        storyViewsChannelRef.current = nextChannel as unknown as ReturnType<typeof supabase.channel> | null;
+      },
+      onSuccess: () => {
+        if (storyViewsSchedulerRef.current !== scheduler) return;
+        setStoryViewsError(false);
+      },
+      onInitialSettled: () => {
+        if (storyViewsSchedulerRef.current !== scheduler) return;
+        setStoryViewsLoading(false);
+      },
+      onError: (error, { initial }) => {
+        if (storyViewsSchedulerRef.current !== scheduler) return;
+        if (!initial) {
           console.error('[story views] تعذر تحديث قائمة المشاهدين:', error);
           setStoryViewsError(true);
-        });
-      };
-
-      const channel = supabase
-        .channel(`story-viewers:${storyId}:${requestId}`)
-        .on('postgres_changes', {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'story_views',
-          filter: `story_id=eq.${storyId}`,
-        }, refreshStoryViewerEntries)
-        .on('postgres_changes', {
-          event: '*',
-          schema: 'public',
-          table: 'story_likes',
-          filter: `story_id=eq.${storyId}`,
-        }, refreshStoryViewerEntries)
-        .subscribe();
-      storyViewsChannelRef.current = channel;
-
-      // تحديث دوري احتياطي: تظهر المشاهدة الجديدة في القائمة حتى لو لم يصل حدث
-      // Realtime على story_views، بلا انتظار لايك أو رد أو أي تفاعل آخر.
-      storyViewsPollCleanupRef.current?.();
-      const refreshOnVisible = () => {
-        if (document.visibilityState === 'visible') refreshStoryViewerEntries();
-      };
-      document.addEventListener('visibilitychange', refreshOnVisible);
-      const pollId = window.setInterval(refreshStoryViewerEntries, 4000);
-      storyViewsPollRef.current = pollId;
-      storyViewsPollCleanupRef.current = () => {
-        if (storyViewsPollRef.current !== null) {
-          window.clearInterval(storyViewsPollRef.current);
-          storyViewsPollRef.current = null;
+          return;
         }
-        document.removeEventListener('visibilitychange', refreshOnVisible);
-        storyViewsPollCleanupRef.current = null;
-      };
-    } catch (error) {
-      if (requestId !== storyViewsRequestRef.current || currentStory?.id !== storyId) return;
-      console.error('[story views] تعذر تحميل قائمة المشاهدين:', error);
-      // نظام التشخيص الشامل: رمز الخطأ الحقيقي (PGRST*/42703/42501...) والرسالة
-      // الكاملة مع details/hint — بدل إخفائه خلف رسالة عامة
-      const errorInfo = error && typeof error === 'object'
-        ? error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown }
-        : null;
-      const rawMessage = error instanceof Error
-        ? error.message
-        : typeof errorInfo?.message === 'string' ? errorInfo.message : '';
-      pushGlobalError({
-        screen: 'StoryViewersSheet (المشاهدات والإعجابات)',
-        target: 'story_viewer_entries + story_likes (Supabase)',
-        error,
-        message: rawMessage || 'فشل تحميل قائمة المشاهدين',
-        details: typeof errorInfo?.details === 'string' ? errorInfo.details : undefined,
-        hint: typeof errorInfo?.hint === 'string' ? errorInfo.hint : undefined,
-      });
-      setStoryViewsError(true);
-      setStoryViewers([]);
-      setStoryViewsCount(0);
-      toast.error('تعذر تحميل المشاهدين والإعجابات الفعلية. تحقق من ترحيل بيانات مشاهدي الستوري.');
-    } finally {
-      if (currentStory?.id === storyId) setStoryViewsLoading(false);
-    }
+        console.error('[story views] تعذر تحميل قائمة المشاهدين:', error);
+        // نظام التشخيص الشامل: رمز الخطأ الحقيقي (PGRST*/42703/42501...) والرسالة
+        // الكاملة مع details/hint — بدل إخفائه خلف رسالة عامة
+        const errorInfo = error && typeof error === 'object'
+          ? error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown }
+          : null;
+        const rawMessage = error instanceof Error
+          ? error.message
+          : typeof errorInfo?.message === 'string' ? errorInfo.message : '';
+        pushGlobalError({
+          screen: 'StoryViewersSheet (المشاهدات والإعجابات)',
+          target: 'story_viewer_entries + story_likes (Supabase)',
+          error,
+          message: rawMessage || 'فشل تحميل قائمة المشاهدين',
+          details: typeof errorInfo?.details === 'string' ? errorInfo.details : undefined,
+          hint: typeof errorInfo?.hint === 'string' ? errorInfo.hint : undefined,
+        });
+        setStoryViewsError(true);
+        setStoryViewers([]);
+        setStoryViewsCount(0);
+        toast.error('تعذر تحميل المشاهدين والإعجابات الفعلية. تحقق من ترحيل بيانات مشاهدي الستوري.');
+      },
+    });
+    storyViewsSchedulerRef.current = scheduler;
+    scheduler.start();
   };
 
   const handleCloseStoryViews = () => {
-    storyViewsPollCleanupRef.current?.();
+    disposeStoryViewsSession();
     storyViewsRequestRef.current += 1;
-    if (storyViewsChannelRef.current) {
-      void supabase.removeChannel(storyViewsChannelRef.current);
-      storyViewsChannelRef.current = null;
-    }
     setStoryViewsOpen(false);
     setViewerRowMenuOpen(false);
     setViewerReportTarget(null);
