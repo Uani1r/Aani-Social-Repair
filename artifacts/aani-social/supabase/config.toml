@@ -68,3 +68,8 @@ verify_jwt = true
 # نفسها، والمنح من RPC خدمي وحده. لا منح من العميل.
 [functions.ad-reward-ssv]
 verify_jwt = false
+
+# فحص تحديثات OTA: تقرؤه إضافة Capgo دون جلسة مستخدم (POST فقط، قراءة من
+# حاوية aani-ota العامة). لا رفع ولا كتابة هنا، فلا JWT على البوابة.
+[functions.aani-ota-updates]
+verify_jwt = false

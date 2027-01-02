@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --config vite.config.ts --host 0.0.0.0",
     "build": "vite build --config vite.config.ts",
+    "package": "node scripts/publish-ota.mjs",
+    "test:ota": "node --test scripts/tests/publish-ota.test.mjs",
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:edge": "tsc -p supabase/functions/tsconfig.json",
@@ -22,6 +24,7 @@
     "test:ads": "tsx --test ./src/lib/ads/adFailureDiagnostics.test.ts ./src/lib/ads/adPlacementScenarios.test.ts ./src/lib/ads/adPlacementLifecycle.test.ts ./src/lib/ads/adRaceRegressions.test.ts ./src/lib/ads/adsIntegration.test.ts ./src/lib/ads/loadGate.test.ts ./src/lib/ads/admobUnits.test.ts ./src/lib/ads/androidAdMobSetup.test.ts ./src/lib/adRewardRules.test.ts ./src/lib/adRewardFlow.test.ts ./src/lib/adRewardUi.test.ts ./src/lib/walletBalanceStore.test.ts ./src/lib/earnFreeAdHosts.test.ts ./src/lib/ads/preload.test.ts ./src/lib/ads/popularitySlot.test.ts ./src/lib/ads/consentFlow.test.ts ./src/lib/ads/diagnostics.test.ts ./src/lib/ads/formats.test.ts ./src/lib/ads/nativeFeed.test.ts ./src/lib/ads/popularityBanner.test.ts ./src/lib/ads/reelsNativeAd.test.ts ./src/lib/ads/nativeSnapshot.test.ts ./src/lib/ads/rules.test.ts ./src/lib/ads/providerWeb.test.ts ./src/lib/ads/webRewarded.test.ts ./src/lib/androidPermissions.test.ts"
   },
   "devDependencies": {
+    "@capgo/cli": "8.116.0",
     "@hookform/resolvers": "^3.10.0",
     "@playwright/test": "^1.65.1",
     "@radix-ui/react-accordion": "^1.2.4",

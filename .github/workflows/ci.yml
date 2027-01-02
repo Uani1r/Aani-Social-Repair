@@ -241,6 +241,12 @@ jobs:
             echo "      its wiring is covered by src/lib/buildEnvContract.test.ts."
           fi
 
+      # اختبارات OTA المستضافة ذاتياً: مقارنة SemVer 2.0.0، ورفض الإصدار
+      # المكرر/الأقدم، وترتيب النشر الآمن (latest.json بعد الرفع والتحقق فقط)،
+      # وعدم كشف مفتاح الخدمة، وإنشاء ZIP فعلي بأمر Capgo CLI نفسه.
+      - name: OTA publisher tests @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run test:ota
+
       # Run focused unit tests; the wider test:unit script includes unrelated
       # mediaCompressor failures already present on main. messagesInbox covers
       # summary mapping and stale inbox requests; messagesThread covers pagination
@@ -2204,6 +2210,32 @@ jobs:
       - name: Deno tests (SSV, replay, HMAC binding, client session, concurrent sessions, Safari preflight)
         working-directory: artifacts/aani-social/supabase/functions
         run: deno test --allow-read tests/ad-rewards-ssv.test.ts tests/ad-reward-session-concurrency.test.ts tests/ad-reward-session-cors.test.ts
+
+  # دالة تحديثات OTA المستضافة ذاتياً على Deno: فحص الأنواع واختبارات
+  # بروتوكول Capgo (إصدار أحدث، لا تحديث، رفض app_id، HTTPS، checksum،
+  # preflight) ومقارنة SemVer 2.0.0 المشتركة مع سكربت النشر. بلا شبكة ولا
+  # Supabase ولا أسرار ولا نشر.
+  aani-ota-edge:
+    name: OTA updates Edge Function (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno 2
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check (aani-ota-updates)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check aani-ota-updates/index.ts
+
+      - name: Deno tests (OTA update check, SemVer and validation)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test --allow-read tests/aani-ota-updates.test.ts
 
   # أصول ويب تطبيق آني الفعلية تُبنى على Linux: pnpm-workspace.yaml يحذف
   # حزم darwin الاختيارية (rollup/esbuild/lightningcss/tailwind oxide) عبر
