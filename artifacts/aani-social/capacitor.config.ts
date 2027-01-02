@@ -24,6 +24,14 @@ const config: CapacitorConfig = {
       autoDeleteFailed: true,
       autoDeletePrevious: false,
       allowModifyUrl: false,
+      // Self-hosted OTA: our Supabase Edge Function + Storage bucket aani-ota.
+      updateUrl:
+        'https://auqqqwfjxrxizlmeweka.supabase.co/functions/v1/aani-ota-updates',
+      // Empty string disables Capgo Cloud stats reporting.
+      statsUrl: '',
+      // Empty string disables the default Capgo Cloud channel endpoint; no
+      // self-hosted channel endpoint exists yet, so nothing incomplete is set.
+      channelUrl: '',
     },
   },
 };
