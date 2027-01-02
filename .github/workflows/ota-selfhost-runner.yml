@@ -1,0 +1,70 @@
+name: OTA self-hosted verification
+
+on:
+  push:
+    branches: [chore/ota-selfhost-runner]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feat/capgo-self-hosted-ota
+          fetch-depth: 0
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies and update lockfile
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Commit lockfile update to feature branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- pnpm-lock.yaml; then
+            git add pnpm-lock.yaml
+            git commit -m "chore: update lockfile for OTA CLI"
+            git push origin HEAD:feat/capgo-self-hosted-ota
+          else
+            echo "lockfile already up to date"
+          fi
+
+      - name: Typecheck app
+        run: pnpm --filter @workspace/aani-social typecheck
+
+      - name: Edge function typecheck
+        run: pnpm --filter @workspace/aani-social typecheck:edge
+
+      - name: Build app
+        run: pnpm --filter @workspace/aani-social build
+
+      - name: OTA publish script and ZIP structure test
+        run: pnpm --filter @workspace/aani-social test:ota
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check OTA function
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check aani-ota-updates/index.ts
+
+      - name: Deno OTA function tests
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test --allow-read tests/aani-ota-updates.test.ts
