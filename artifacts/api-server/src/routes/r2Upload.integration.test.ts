@@ -177,11 +177,34 @@ test("رفض bucket أو objectKey أو userId أو مسار التخزين ال
     { objectKey: "../other/file.png" },
     { key: "public/posts/client.png" },
     { path: "/public/posts/client.png" },
+    { storagePath: "public/posts/client.png" },
+    { objectPath: "public/posts/client.png" },
     { userId: "11111111-1111-4111-8111-111111111111" },
     { user_id: "11111111-1111-4111-8111-111111111111" },
   ]) {
     const result = await requestAuth({ ...IMAGE_BODY, ...extra });
     assert.equal(result.status, 400, JSON.stringify(extra));
+    assert.equal(result.body["uploadUrl"], undefined);
+  }
+});
+
+test("رفض حقول التخزين القادمة من العميل ولو كانت فارغة أو null", async () => {
+  for (const field of [
+    "bucket",
+    "objectKey",
+    "key",
+    "path",
+    "storagePath",
+    "objectPath",
+    "userId",
+    "user_id",
+  ]) {
+    for (const value of ["", null]) {
+      const extra = { [field]: value };
+      const result = await requestAuth({ ...IMAGE_BODY, ...extra });
+      assert.equal(result.status, 400, JSON.stringify(extra));
+      assert.equal(result.body["uploadUrl"], undefined, JSON.stringify(extra));
+    }
   }
 });
 

@@ -102,12 +102,9 @@ async function checkCallerSuspension(
   }
 }
 
+/** وجود أي حقل تخزين من العميل يُرفض، ولو كانت قيمته null أو "" — لا قيمة منه تُستخدم. */
 function hasClientStorageField(body: Record<string, unknown>): boolean {
-  return CLIENT_STORAGE_FIELDS.some((field) => {
-    if (!Object.prototype.hasOwnProperty.call(body, field)) return false;
-    const value = body[field];
-    return value !== undefined && value !== null && value !== "";
-  });
+  return CLIENT_STORAGE_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(body, field));
 }
 
 function readExtension(body: Record<string, unknown>): string {

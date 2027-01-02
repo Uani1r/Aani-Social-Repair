@@ -123,13 +123,14 @@ export async function createSignedPrivateGetUrl(
   return getSignedUrl(client, command, { expiresIn });
 }
 
+/** الحذف في هذه المرحلة محصور في الحاوية العامة؛ لا يختار المستدعي الحاوية. */
 export async function deleteR2Object(
   config: R2Config,
-  options: { objectKey: string; bucket?: string },
+  options: { objectKey: string },
 ): Promise<void> {
   const client = createR2Client(config);
   await client.send(new DeleteObjectCommand({
-    Bucket: options.bucket ?? config.publicBucket,
+    Bucket: config.publicBucket,
     Key: options.objectKey,
   }));
 }
