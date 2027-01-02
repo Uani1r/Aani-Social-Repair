@@ -6,8 +6,8 @@ import { defineConfig, devices } from '@playwright/test';
 // suites keep their isolated stub server.
 export default defineConfig({
   testDir: './tests/browser',
-  testMatch: /story-media-display\.spec\.ts/,
   timeout: 60_000,
+  testMatch: /story-media-display\.spec\.ts|deferred-media-wait-dimensions\.spec\.ts/,
   fullyParallel: false,
   reporter: [['list']],
   use: {

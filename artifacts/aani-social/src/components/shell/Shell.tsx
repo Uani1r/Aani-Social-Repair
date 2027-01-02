@@ -3,7 +3,6 @@ import { useLocation } from 'wouter';
 
 import ShellBottomNav from './ShellBottomNav';
 import { isAdminPanelPath } from '@/features/admin-panel/console/navigation';
-import { ADMIN_BROADCAST_TYPE } from '@/modules/admin-broadcast/adminBroadcast';
 import ShellOverlayControls from './ShellOverlayControls';
 import UnifiedTopBar from './UnifiedTopBar';
 import AaniRefreshIndicator from './AaniRefreshIndicator';
@@ -1349,7 +1348,7 @@ export default function Shell({
           const notificationType = String(notification.type || '');
           // الإشعارات القديمة للرسائل/المكالمات لا تُحتسب في شارة القائمة
           // العامة ولا تُنبّه؛ مسار الرسائل/المكالمات يبقى كما هو.
-          if (!isLegacyMessageCallNotification(notificationType) && notificationType !== ADMIN_BROADCAST_TYPE) {
+          if (!isLegacyMessageCallNotification(notificationType)) {
             if (['message', 'new_message'].includes(notificationType)
               && notificationMessagesEnabledRef.current) playMessageChime();
             // زيادة فورية للشارة قبل وصول نتيجة الاستعلام المضاد
