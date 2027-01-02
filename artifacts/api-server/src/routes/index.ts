@@ -8,6 +8,7 @@ import mediaProcessingRouter from "./mediaProcessing";
 import mediaUploadRouter from "./mediaUpload";
 import mediaVoiceRouter from "./mediaVoice";
 import pushNotificationsRouter from "./pushNotifications";
+import r2UploadRouter from "./r2Upload";
 import supportRouter from "./support";
 
 const router: IRouter = Router();
@@ -21,6 +22,7 @@ router.use(mediaProcessingRouter);
 router.use(mediaUploadRouter);
 router.use(mediaVoiceRouter);
 router.use(pushNotificationsRouter);
+router.use(r2UploadRouter);
 router.use(supportRouter);
 
 /**
