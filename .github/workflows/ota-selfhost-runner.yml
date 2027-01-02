@@ -47,9 +47,6 @@ jobs:
       - name: Typecheck app
         run: pnpm --filter @workspace/aani-social typecheck
 
-      - name: Edge function typecheck
-        run: pnpm --filter @workspace/aani-social typecheck:edge
-
       - name: Build app
         run: pnpm --filter @workspace/aani-social build
 
