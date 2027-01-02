@@ -1,0 +1,54 @@
+name: OTA review checks
+
+# Temporary branch-only workflow for PR 379 review checks (not part of the PR).
+on:
+  push:
+    branches: [feat/capgo-self-hosted-ota]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ota-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm 10.33.3
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run typecheck
+
+      - name: Build @workspace/aani-social
+        run: pnpm --filter @workspace/aani-social run build
+
+      - name: OTA publisher tests
+        run: pnpm --filter @workspace/aani-social run test:ota
+
+      - name: Set up Deno 2
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Deno check (aani-ota-updates)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno check aani-ota-updates/index.ts
+
+      - name: Deno tests (aani-ota-updates)
+        working-directory: artifacts/aani-social/supabase/functions
+        run: deno test --allow-read tests/aani-ota-updates.test.ts
