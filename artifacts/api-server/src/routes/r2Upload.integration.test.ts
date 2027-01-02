@@ -7,6 +7,7 @@ import app from "../app";
 import { createSignedPrivateGetUrl, readR2Config } from "../lib/r2";
 
 const ACCESS_TOKEN = "r2-upload-access-token";
+const USER_ID = "a0000000-0000-4000-8000-000000000011";
 const SERVICE_ROLE_KEY = "r2-upload-service-role-key";
 const R2_ACCOUNT_ID = "r2-test-account";
 const R2_ACCESS_KEY_ID = "r2-test-access-key";
@@ -83,7 +84,7 @@ before(async () => {
       if (!state.userValid || authorization !== `Bearer ${ACCESS_TOKEN}`) {
         return json(res, 401, { message: "invalid session" });
       }
-      return json(res, 200, { id: "a0000000-0000-4000-8000-000000000011" });
+      return json(res, 200, { id: USER_ID });
     }
     if (url.pathname === "/rest/v1/rpc/aani_current_account_suspended") {
       state.suspensionAuthorization = String(req.headers["authorization"] ?? "");
@@ -119,8 +120,8 @@ after(async () => {
   await new Promise<void>(resolve => fakeSupabase.close(() => resolve()));
 });
 
-const IMAGE_BODY = { category: "image", mimeType: "image/png", extension: "png" };
-const VIDEO_BODY = { category: "video", mimeType: "video/mp4", extension: "mp4" };
+const IMAGE_BODY = { category: "posts", mimeType: "image/png", extension: "png" };
+const VIDEO_BODY = { category: "posts", mimeType: "video/mp4", extension: "mp4" };
 
 test("طلب غير مصادق عليه: 401 بلا رابط رفع", async () => {
   const missing = await requestAuth(IMAGE_BODY, null);
@@ -152,11 +153,16 @@ test("فشل التحقق من التعطيل (404/500/جسم غير Boolean): 5
 
 test("رفض الفئات وأنواع MIME والامتدادات غير المسموحة", async () => {
   const badBodies = [
+    { category: "image", mimeType: "image/png", extension: "png" },
+    { category: "video", mimeType: "video/mp4", extension: "mp4" },
     { category: "audio", mimeType: "audio/mpeg", extension: "mp3" },
-    { category: "image", mimeType: "image/svg+xml", extension: "svg" },
-    { category: "image", mimeType: "image/png", extension: "jpg" },
-    { category: "video", mimeType: "video/mp4", extension: "webm" },
-    { category: "image", mimeType: "image/png", extension: "" },
+    { category: "posts", mimeType: "image/svg+xml", extension: "svg" },
+    { category: "posts", mimeType: "image/png", extension: "jpg" },
+    { category: "posts", mimeType: "video/mp4", extension: "webm" },
+    { category: "posts", mimeType: "image/png", extension: "" },
+    { category: "avatars", mimeType: "video/mp4", extension: "mp4" },
+    { category: "covers", mimeType: "video/webm", extension: "webm" },
+    { category: "avatars", mimeType: "video/quicktime", extension: "mov" },
   ];
   for (const body of badBodies) {
     const result = await requestAuth(body);
@@ -165,31 +171,37 @@ test("رفض الفئات وأنواع MIME والامتدادات غير الم
   }
 });
 
-test("رفض bucket أو objectKey أو مسار التخزين القادم من العميل", async () => {
+test("رفض bucket أو objectKey أو userId أو مسار التخزين القادم من العميل", async () => {
   for (const extra of [
     { bucket: "attacker-bucket" },
     { objectKey: "../other/file.png" },
-    { key: "image/client.png" },
-    { path: "/image/client.png" },
+    { key: "public/posts/client.png" },
+    { path: "/public/posts/client.png" },
+    { userId: "11111111-1111-4111-8111-111111111111" },
+    { user_id: "11111111-1111-4111-8111-111111111111" },
   ]) {
     const result = await requestAuth({ ...IMAGE_BODY, ...extra });
     assert.equal(result.status, 400, JSON.stringify(extra));
   }
 });
 
-test("إصدار رابط PUT موقّع للصور والفيديو بمفتاح كائن من الخادم", async () => {
+test("إصدار رابط PUT موقّع للفئات الأربع والفيديو في posts وstories فقط", async () => {
   const image = await requestAuth(IMAGE_BODY);
   assert.equal(image.status, 200);
   assert.equal(image.body["success"], true);
   assert.equal(image.body["method"], "PUT");
   assert.equal(image.body["contentType"], "image/png");
-  assert.match(String(image.body["objectKey"]), /^image\/[0-9a-f-]{36}\.png$/);
+  assert.match(
+    String(image.body["objectKey"]),
+    new RegExp(`^public/posts/${USER_ID}/[0-9a-f-]{36}\\.png$`),
+  );
   assert.equal(image.body["publicUrl"], `${R2_PUBLIC_URL}/${String(image.body["objectKey"])}`);
   assert.equal(image.body["expiresIn"], 300);
   assert.ok(Number.isFinite(Number(image.body["maxBytes"])));
   const uploadUrl = String(image.body["uploadUrl"]);
   assert.ok(uploadUrl.startsWith(`https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/`));
   assert.ok(uploadUrl.includes(String(image.body["objectKey"])));
+  assert.ok(uploadUrl.includes(`/public/posts/${USER_ID}/`));
   assert.match(uploadUrl, /X-Amz-Expires=300/);
   assert.match(uploadUrl, /X-Amz-Signature=/);
   assert.deepEqual(image.body["headers"], { "Content-Type": "image/png" });
@@ -198,12 +210,27 @@ test("إصدار رابط PUT موقّع للصور والفيديو بمفتا�
   assert.equal(state.suspensionAuthorization, `Bearer ${ACCESS_TOKEN}`);
   assert.equal(state.suspensionApiKey, SERVICE_ROLE_KEY);
 
+  for (const category of ["stories", "avatars", "covers"] as const) {
+    const result = await requestAuth({ category, mimeType: "image/jpeg", extension: "jpg" });
+    assert.equal(result.status, 200, category);
+    assert.match(
+      String(result.body["objectKey"]),
+      new RegExp(`^public/${category}/${USER_ID}/[0-9a-f-]{36}\\.jpg$`),
+    );
+  }
+
   const video = await requestAuth(VIDEO_BODY);
   assert.equal(video.status, 200);
   assert.equal(video.body["contentType"], "video/mp4");
-  assert.match(String(video.body["objectKey"]), /^video\/[0-9a-f-]{36}\.mp4$/);
+  assert.match(String(video.body["objectKey"]), new RegExp(`^public/posts/${USER_ID}/[0-9a-f-]{36}\\.mp4$`));
   assert.equal(video.body["method"], "PUT");
-  assert.equal(state.suspensionCalls, 2);
+
+  const storyVideo = await requestAuth({ category: "stories", mimeType: "video/mp4", extension: "mp4" });
+  assert.equal(storyVideo.status, 200);
+  assert.match(
+    String(storyVideo.body["objectKey"]),
+    new RegExp(`^public/stories/${USER_ID}/[0-9a-f-]{36}\\.mp4$`),
+  );
 });
 
 test("R2 غير مهيّأ: 503 بلا رابط", async () => {
