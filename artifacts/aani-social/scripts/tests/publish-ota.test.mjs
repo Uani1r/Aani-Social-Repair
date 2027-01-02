@@ -48,7 +48,7 @@ test('SemVer: beta.10 أحدث من beta.2 وalpha أقدم من beta والمس
 test('SemVer: نتائج المقارنة تطابق الحالات المشتركة بين السكربت والدالة', () => {
   for (const { a, b, expected } of semverCases) {
     assert.equal(compareVersions(a, b), expected, `${a} vs ${b}`);
-    assert.equal(compareVersions(b, a), -expected, `${b} vs ${a}`);
+    assert.equal(compareVersions(b, a), expected === 0 ? 0 : -expected, `${b} vs ${a}`);
   }
 });
 

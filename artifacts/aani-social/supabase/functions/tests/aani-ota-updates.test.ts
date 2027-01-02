@@ -97,7 +97,7 @@ Deno.test("OTA: مقارنة SemVer 2.0.0 للـprerelease مطابقة لسكر
   assert(cases.length > 0);
   for (const { a, b, expected } of cases) {
     assertEquals(compare(a, b), expected, `${a} vs ${b}`);
-    assertEquals(compare(b, a), -expected, `${b} vs ${a}`);
+    assertEquals(compare(b, a), expected === 0 ? 0 : -expected, `${b} vs ${a}`);
   }
 });
 
