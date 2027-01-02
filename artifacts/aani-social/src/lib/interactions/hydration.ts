@@ -395,17 +395,23 @@ export async function hydratePostRows(
 
   const ids = Array.from(new Set(posts.map((post) => post.id).filter(Boolean)));
   const pendingPostIds = new Set(ids.filter((id) => isPending(id, userId)));
-  const revisions = captureLocalInteractionRevisions(ids, userId);
   ids.forEach((id) => markDirectHydration(id, userId));
 
   try {
-    const loadSummaries = deps.fetchSummaries ?? fetchSummaries;
-    const summaries = await loadSummaries(ids, userId);
+    let summaries: Map<string, Summary> | null;
+    if (deps.fetchSummaries) {
+      // Test seam: custom fetchers keep their own independent request path.
+      const revisions = captureLocalInteractionRevisions(ids, userId);
+      summaries = await deps.fetchSummaries(ids, userId);
+      summaries?.forEach((summary) =>
+        applyBatchSummary(summary, userId, revisions),
+      );
+    } else {
+      summaries = await requestHydrationSummaries(ids, userId, {
+        trailInFlight: false,
+      });
+    }
     if (!summaries) return posts;
-
-    summaries.forEach((summary) =>
-      applySummary(summary, userId, revisions.get(summary.postId)),
-    );
 
     // جلب ملخصات التفاعل لمنشور حُسم للتوّ (بعد حدث Realtime أو إعادة نشر مستخدم)
     // لا يستبدل ما يكتبه المستخدم بنفسه في اللحظة نفسها: نُبقي الحقول المحلية
@@ -473,14 +479,12 @@ export async function hydratePosts(
 
   if (ids.length === 0) return;
 
-  const revisions = captureLocalInteractionRevisions(ids, userId);
   ids.forEach((id) => markDirectHydration(id, userId));
 
   try {
-    const summaries = await fetchSummaries(ids, userId);
-    summaries?.forEach((summary) =>
-      applySummary(summary, userId, revisions.get(summary.postId)),
-    );
+    await requestHydrationSummaries(ids, userId, {
+      trailInFlight: options.force === true,
+    });
   } catch (error) {
     console.warn("[interactions] post hydration failed:", error);
   }
@@ -491,14 +495,27 @@ const HYDRATION_BATCH_WINDOW_MS = 25;
 interface PendingHydrationBatch {
   ids: Set<string>;
   revisions: Map<string, LocalInteractionRevisions>;
-  promise: Promise<void>;
-  resolve: () => void;
+  promise: Promise<Map<string, Summary> | null>;
+  resolve: (summaries: Map<string, Summary> | null) => void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+interface HydrationFlight {
+  token: symbol;
+  promise: Promise<Map<string, Summary> | null>;
+}
+
+interface TrailingHydrationBatch {
+  ids: Set<string>;
+  revisions: Map<string, LocalInteractionRevisions>;
+  promise: Promise<Map<string, Summary> | null>;
+  resolve: (summaries: Map<string, Summary> | null) => void;
 }
 
 interface UserHydrationState {
   pending: PendingHydrationBatch | null;
-  inFlight: Map<string, Promise<void>>;
+  inFlight: Map<string, HydrationFlight>;
+  trailing: TrailingHydrationBatch | null;
 }
 
 const hydrationStates = new Map<string, UserHydrationState>();
@@ -506,7 +523,7 @@ const hydrationStates = new Map<string, UserHydrationState>();
 function getUserHydrationState(userId: string): UserHydrationState {
   let state = hydrationStates.get(userId);
   if (!state) {
-    state = { pending: null, inFlight: new Map() };
+    state = { pending: null, inFlight: new Map(), trailing: null };
     hydrationStates.set(userId, state);
   }
   return state;
@@ -518,6 +535,7 @@ function removeIdleHydrationState(
 ): void {
   if (
     state.pending === null &&
+    state.trailing === null &&
     state.inFlight.size === 0 &&
     hydrationStates.get(userId) === state
   ) {
@@ -528,13 +546,63 @@ function removeIdleHydrationState(
 function applyBatchSummary(
   summary: Summary,
   userId: string,
-  revisions?: LocalInteractionRevisions,
+  revisions?: Map<string, LocalInteractionRevisions>,
 ): void {
   try {
-    applySummary(summary, userId, revisions);
+    const snapshot = revisions?.get(summary.postId);
+    applySummary(summary, userId, snapshot);
   } catch (error) {
     console.warn("[interactions] post hydration apply failed:", error);
   }
+}
+
+async function runHydrationFetch(
+  userId: string,
+  ids: string[],
+  revisions: Map<string, LocalInteractionRevisions>,
+): Promise<Map<string, Summary> | null> {
+  try {
+    const summaries = await fetchSummaries(ids, userId);
+    summaries?.forEach((summary) => {
+      applyBatchSummary(summary, userId, revisions);
+    });
+    return summaries ?? null;
+  } catch (error) {
+    console.warn("[interactions] post hydration failed:", error);
+    return null;
+  }
+}
+
+function flushTrailingIfReady(
+  userId: string,
+  state: UserHydrationState,
+): void {
+  const trailing = state.trailing;
+  if (!trailing || trailing.ids.size === 0) return;
+
+  for (const id of trailing.ids) {
+    if (state.inFlight.has(id)) return;
+  }
+
+  state.trailing = null;
+  const ids = Array.from(trailing.ids);
+  const token = Symbol(`hydration-trailing:${userId}`);
+  const flight: HydrationFlight = { token, promise: trailing.promise };
+  ids.forEach((id) => {
+    state.inFlight.set(id, flight);
+  });
+
+  void (async () => {
+    const summaries = await runHydrationFetch(userId, ids, trailing.revisions);
+    ids.forEach((id) => {
+      if (state.inFlight.get(id) === flight) {
+        state.inFlight.delete(id);
+      }
+    });
+    trailing.resolve(summaries);
+    flushTrailingIfReady(userId, state);
+    removeIdleHydrationState(userId, state);
+  })();
 }
 
 async function dispatchHydrationBatch(
@@ -544,42 +612,149 @@ async function dispatchHydrationBatch(
   clearTimeout(batch.timer);
   const state = hydrationStates.get(userId);
   if (!state || state.pending !== batch) {
-    batch.resolve();
+    batch.resolve(null);
     return;
   }
 
   state.pending = null;
   const ids = Array.from(batch.ids);
   if (ids.length === 0) {
-    batch.resolve();
+    batch.resolve(null);
     removeIdleHydrationState(userId, state);
     return;
   }
 
+  const token = Symbol(`hydration-flight:${userId}`);
+  const flight: HydrationFlight = { token, promise: batch.promise };
   ids.forEach((id) => {
-    state.inFlight.set(id, batch.promise);
+    state.inFlight.set(id, flight);
   });
 
+  let summaries: Map<string, Summary> | null = null;
   try {
-    const summaries = await fetchSummaries(ids, userId);
-    summaries?.forEach((summary) => {
-      applyBatchSummary(
-        summary,
-        userId,
-        batch.revisions.get(summary.postId),
-      );
-    });
-  } catch (error) {
-    console.warn("[interactions] post hydration failed:", error);
+    summaries = await runHydrationFetch(userId, ids, batch.revisions);
   } finally {
     ids.forEach((id) => {
-      if (state.inFlight.get(id) === batch.promise) {
+      if (state.inFlight.get(id) === flight) {
         state.inFlight.delete(id);
       }
     });
-    batch.resolve();
+    batch.resolve(summaries);
+    flushTrailingIfReady(userId, state);
     removeIdleHydrationState(userId, state);
   }
+}
+
+function addRevisions(
+  target: Map<string, LocalInteractionRevisions>,
+  id: string,
+  revisions: Map<string, LocalInteractionRevisions>,
+): void {
+  if (target.has(id)) return;
+  const snapshot = revisions.get(id);
+  if (snapshot) target.set(id, snapshot);
+}
+
+async function requestHydrationSummaries(
+  rawIds: string[],
+  userId: string,
+  options: { trailInFlight: boolean },
+): Promise<Map<string, Summary> | null> {
+  if (!supabaseConfigured || !userId || rawIds.length === 0) return null;
+
+  const ids = Array.from(new Set(rawIds)).filter(Boolean);
+  if (ids.length === 0) return null;
+
+  const state = getUserHydrationState(userId);
+  const revisions = captureLocalInteractionRevisions(ids, userId);
+  const waits = new Set<Promise<Map<string, Summary> | null>>();
+  const newIds: string[] = [];
+  const trailingIds: string[] = [];
+
+  ids.forEach((id) => {
+    const flight = state.inFlight.get(id);
+    if (flight) {
+      if (options.trailInFlight) {
+        trailingIds.push(id);
+      } else {
+        waits.add(flight.promise);
+      }
+      return;
+    }
+    if (state.trailing?.ids.has(id)) {
+      addRevisions(state.trailing.revisions, id, revisions);
+      waits.add(state.trailing.promise);
+      return;
+    }
+    if (state.pending?.ids.has(id)) {
+      waits.add(state.pending.promise);
+      return;
+    }
+    newIds.push(id);
+  });
+
+  if (trailingIds.length > 0) {
+    let trailing = state.trailing;
+    if (!trailing) {
+      let resolveTrailing: (summaries: Map<string, Summary> | null) => void =
+        () => {};
+      const promise = new Promise<Map<string, Summary> | null>((resolve) => {
+        resolveTrailing = resolve;
+      });
+      trailing = {
+        ids: new Set(),
+        revisions: new Map(),
+        promise,
+        resolve: resolveTrailing,
+      };
+      state.trailing = trailing;
+    }
+    trailingIds.forEach((id) => {
+      trailing!.ids.add(id);
+      addRevisions(trailing!.revisions, id, revisions);
+    });
+    waits.add(trailing.promise);
+  }
+
+  if (newIds.length > 0) {
+    let batch = state.pending;
+    if (!batch) {
+      let resolveBatch: (summaries: Map<string, Summary> | null) => void =
+        () => {};
+      const promise = new Promise<Map<string, Summary> | null>((resolve) => {
+        resolveBatch = resolve;
+      });
+      const created: PendingHydrationBatch = {
+        ids: new Set(),
+        revisions: new Map(),
+        promise,
+        resolve: resolveBatch,
+        timer: setTimeout(() => {
+          void dispatchHydrationBatch(userId, created);
+        }, HYDRATION_BATCH_WINDOW_MS),
+      };
+      state.pending = created;
+      batch = created;
+    }
+
+    newIds.forEach((id) => {
+      batch!.ids.add(id);
+      addRevisions(batch!.revisions, id, revisions);
+    });
+    waits.add(batch.promise);
+  }
+
+  flushTrailingIfReady(userId, state);
+
+  if (waits.size === 0) return null;
+  const results = await Promise.all(Array.from(waits));
+  const combined = new Map<string, Summary>();
+  results.forEach((summaries) => {
+    summaries?.forEach((summary, postId) => {
+      combined.set(postId, summary);
+    });
+  });
+  return combined.size > 0 ? combined : null;
 }
 
 export async function hydratePostIds(
@@ -601,11 +776,7 @@ export async function hydratePostIds(
     try {
       const summaries = await options.fetchSummaries(ids, userId);
       summaries?.forEach((summary) =>
-        applyBatchSummary(
-          summary,
-          userId,
-          revisions.get(summary.postId),
-        ),
+        applyBatchSummary(summary, userId, revisions),
       );
     } catch (error) {
       console.warn("[interactions] post hydration failed:", error);
@@ -613,57 +784,9 @@ export async function hydratePostIds(
     return;
   }
 
-  const state = getUserHydrationState(userId);
-  const waits = new Set<Promise<void>>();
-  const newIds: string[] = [];
-
-  ids.forEach((id) => {
-    const inFlight = state.inFlight.get(id);
-    if (inFlight) {
-      waits.add(inFlight);
-      return;
-    }
-    if (state.pending?.ids.has(id)) {
-      waits.add(state.pending.promise);
-      return;
-    }
-    newIds.push(id);
+  await requestHydrationSummaries(ids, userId, {
+    trailInFlight: true,
   });
-
-  if (newIds.length > 0) {
-    let batch = state.pending;
-    if (!batch) {
-      let resolveBatch: () => void = () => {};
-      const promise = new Promise<void>((resolve) => {
-        resolveBatch = resolve;
-      });
-      const created: PendingHydrationBatch = {
-        ids: new Set(),
-        revisions: new Map(),
-        promise,
-        resolve: resolveBatch,
-        timer: setTimeout(() => {
-          void dispatchHydrationBatch(userId, created);
-        }, HYDRATION_BATCH_WINDOW_MS),
-      };
-      state.pending = created;
-      batch = created;
-    }
-
-    const revisions = captureLocalInteractionRevisions(newIds, userId);
-    newIds.forEach((id) => {
-      batch.ids.add(id);
-      const snapshot = revisions.get(id);
-      if (snapshot) batch.revisions.set(id, snapshot);
-    });
-    waits.add(batch.promise);
-  }
-
-  try {
-    await Promise.all(Array.from(waits));
-  } catch (error) {
-    console.warn("[interactions] post hydration failed:", error);
-  }
 }
 
 export async function decoratePosts(

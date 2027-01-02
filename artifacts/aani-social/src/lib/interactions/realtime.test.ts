@@ -14,7 +14,7 @@ import {
 } from '../reelsBatches';
 import { supabase } from '../supabase';
 import type { Post } from '../types';
-import { decoratePost, hydratePostIds, hydratePostRows } from './hydration';
+import { decoratePost, hydratePostIds, hydratePostRows, hydratePosts } from './hydration';
 import { toggleBookmark, toggleLike, toggleRepost } from './mutations';
 import {
   buildChannel,
@@ -1968,7 +1968,7 @@ function hydrationSummaryRow(postId: string, likes: number): RawRow {
   };
 }
 
-test('mutation and realtime hydration share one in-flight post_interaction_summaries request', async () => {
+test('mutation hydration and realtime invalidation coalesce into one trailing refresh without dropping the realtime update', async () => {
   const userId = 'shared-inflight-user';
   const postId = 'shared-inflight-post';
   const rpcPostIds: string[][] = [];
@@ -2057,14 +2057,15 @@ test('mutation and realtime hydration share one in-flight post_interaction_summa
     releaseRpc([hydrationSummaryRow(postId, 7)]);
     await Promise.all([mutationPromise, realtimeHydration]);
 
-    assert.equal(rpcPostIds.length, 1);
+    assert.equal(rpcPostIds.length, 2);
     assert.deepEqual(rpcPostIds[0], [postId]);
-    assert.equal(readCache(postId, userId)?.likes, 7);
+    assert.deepEqual(rpcPostIds[1], [postId]);
+    assert.equal(readCache(postId, userId)?.likes, 12);
     assert.equal(readCache(postId, userId)?.liked, true);
 
     await hydratePostIds([postId], userId, { force: true });
-    assert.equal(rpcPostIds.length, 2);
-    assert.deepEqual(rpcPostIds[1], [postId]);
+    assert.equal(rpcPostIds.length, 3);
+    assert.deepEqual(rpcPostIds[2], [postId]);
     assert.equal(readCache(postId, userId)?.likes, 12);
   } finally {
     releaseRpc([hydrationSummaryRow(postId, 7)]);
@@ -2177,6 +2178,576 @@ test('failed hydration batch clears in-flight state and allows a later request f
     assert.equal(rpcCalls.length, 2);
     assert.deepEqual(rpcCalls[1], [postId]);
     assert.equal(readCache(postId, userId)?.likes, 12);
+  } finally {
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+    (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
+  }
+});
+
+function createDeferredRpcMock(postId: string) {
+  const rpcCalls: string[][] = [];
+  const resolveById: Array<(value: { data: RawRow[] | null; error: unknown }) => void> = [];
+  const rejectById: Array<(reason: unknown) => void> = [];
+  const startedWaiters = new Map<number, () => void>();
+
+  const rpc = ((
+    name: string,
+    args?: { post_ids?: string[] },
+  ) => {
+    if (name !== 'post_interaction_summaries') {
+      return Promise.resolve({ data: [], error: null });
+    }
+    const ids = [...(args?.post_ids ?? [])];
+    const index = rpcCalls.length;
+    rpcCalls.push(ids);
+    startedWaiters.get(index)?.();
+    const pending = new Promise<{ data: RawRow[] | null; error: unknown }>(
+      (resolve, reject) => {
+        resolveById[index] = resolve;
+        rejectById[index] = reject;
+      },
+    );
+    void postId;
+    return pending;
+  }) as unknown as typeof supabase.rpc;
+
+  const waitForStart = (index: number): Promise<void> => {
+    if (rpcCalls.length > index) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      startedWaiters.set(index, resolve);
+    });
+  };
+
+  const resolveCall = (index: number, data: RawRow[] | null, error: unknown = null) => {
+    resolveById[index]?.({ data, error });
+  };
+
+  const rejectCall = (index: number, reason: unknown) => {
+    rejectById[index]?.(reason);
+  };
+
+  return { rpc, rpcCalls, waitForStart, resolveCall, rejectCall };
+}
+
+test('toggleLike mutation hydration and an independent realtime event from another user are not dropped', async () => {
+  const userId = 'mutation-realtime-user';
+  const postId = 'mutation-realtime-post';
+  const mock = createDeferredRpcMock(postId);
+  const originalRpc = supabase.rpc;
+  const originalFrom = supabase.from;
+  const timers: Array<{ id: number; fn: () => void; cleared: boolean }> = [];
+  let timerId = 0;
+  let realtimeHydration: Promise<void> | undefined;
+
+  const processor = createRealtimeChangeProcessor({
+    userId,
+    hydratePostIds: (ids, uid, options) => {
+      const promise = hydratePostIds(ids, uid, options);
+      realtimeHydration = promise;
+      return promise;
+    },
+    hydrateSavesCount: async () => {},
+    patchCache,
+    dispatchEvent: () => {},
+    setTimer: (fn) => {
+      const entry = { id: ++timerId, fn, cleared: false };
+      timers.push(entry);
+      return entry.id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: (handle) => {
+      const entry = timers.find(item => item.id === (handle as unknown as number));
+      if (entry) entry.cleared = true;
+    },
+  });
+
+  const runTimers = () => {
+    const pending = timers.splice(0);
+    for (const entry of pending) {
+      if (!entry.cleared) entry.fn();
+    }
+  };
+
+  try {
+    (supabase as unknown as { from: typeof supabase.from }).from = ((
+      table: string,
+    ) => {
+      if (table === 'likes') {
+        return { insert: async () => ({ data: null, error: null }) };
+      }
+      throw new Error(`unexpected table ${table}`);
+    }) as unknown as typeof supabase.from;
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = mock.rpc;
+
+    const firstStarted = mock.waitForStart(0);
+    const mutationPromise = toggleLike(
+      makePost(postId, { likes_count: 0, liked_by_me: false }),
+      userId,
+    );
+    await firstStarted;
+
+    assert.equal(mock.rpcCalls.length, 1);
+    assert.deepEqual(mock.rpcCalls[0], [postId]);
+    assert.equal(readCache(postId, userId)?.likes, 1);
+    assert.equal(readCache(postId, userId)?.liked, true);
+
+    const secondStarted = mock.waitForStart(1);
+    processor.handleChange(
+      {
+        eventType: 'INSERT',
+        new: { post_id: postId, user_id: 'another-user' },
+      },
+      'likes',
+    );
+    runTimers();
+
+    assert.equal(mock.rpcCalls.length, 1);
+
+    mock.resolveCall(0, [hydrationSummaryRow(postId, 1)]);
+    await secondStarted;
+    assert.equal(mock.rpcCalls.length, 2);
+    assert.deepEqual(mock.rpcCalls[1], [postId]);
+
+    mock.resolveCall(1, [hydrationSummaryRow(postId, 5)]);
+    await Promise.all([mutationPromise, realtimeHydration]);
+
+    assert.equal(readCache(postId, userId)?.likes, 5);
+    assert.equal(readCache(postId, userId)?.liked, true);
+  } finally {
+    processor.dispose();
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+    (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
+  }
+});
+
+test('multiple independent realtime events during one in-flight hydration coalesce into one trailing refresh', async () => {
+  const userId = 'multi-event-user';
+  const postId = 'multi-event-post';
+  const mock = createDeferredRpcMock(postId);
+  const originalRpc = supabase.rpc;
+  const originalFrom = supabase.from;
+  const timers: Array<{ id: number; fn: () => void; cleared: boolean }> = [];
+  let timerId = 0;
+  const realtimeHydrations: Promise<void>[] = [];
+
+  const processor = createRealtimeChangeProcessor({
+    userId,
+    hydratePostIds: (ids, uid, options) => {
+      const promise = hydratePostIds(ids, uid, options);
+      realtimeHydrations.push(promise);
+      return promise;
+    },
+    hydrateSavesCount: async () => {},
+    patchCache,
+    dispatchEvent: () => {},
+    setTimer: (fn) => {
+      const entry = { id: ++timerId, fn, cleared: false };
+      timers.push(entry);
+      return entry.id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: (handle) => {
+      const entry = timers.find(item => item.id === (handle as unknown as number));
+      if (entry) entry.cleared = true;
+    },
+  });
+
+  const runTimers = () => {
+    const pending = timers.splice(0);
+    for (const entry of pending) {
+      if (!entry.cleared) entry.fn();
+    }
+  };
+
+  try {
+    (supabase as unknown as { from: typeof supabase.from }).from = ((
+      table: string,
+    ) => {
+      if (table === 'bookmarks') {
+        const chain = {
+          select: () => chain,
+          in: () => chain,
+          limit: () => chain,
+          then: (resolve: (value: { data: unknown[]; error: null }) => void) =>
+            Promise.resolve({ data: [], error: null }).then(resolve),
+        };
+        return chain;
+      }
+      throw new Error(`unexpected table ${table}`);
+    }) as unknown as typeof supabase.from;
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = mock.rpc;
+
+    const firstStarted = mock.waitForStart(0);
+    const initial = hydratePostIds([postId], userId, { force: true });
+    await firstStarted;
+
+    const secondStarted = mock.waitForStart(1);
+    processor.handleChange(
+      { eventType: 'INSERT', new: { post_id: postId, user_id: 'other-1' } },
+      'likes',
+    );
+    runTimers();
+    processor.handleChange(
+      { eventType: 'INSERT', new: { post_id: postId, user_id: 'other-2' } },
+      'comments',
+    );
+    runTimers();
+    processor.handleChange(
+      { eventType: 'INSERT', new: { post_id: postId, user_id: 'other-3' } },
+      'bookmarks',
+    );
+    runTimers();
+
+    assert.equal(mock.rpcCalls.length, 1);
+    assert.equal(realtimeHydrations.length, 3);
+
+    mock.resolveCall(0, [hydrationSummaryRow(postId, 1)]);
+    await secondStarted;
+    assert.equal(mock.rpcCalls.length, 2);
+    assert.deepEqual(mock.rpcCalls[1], [postId]);
+
+    mock.resolveCall(1, [hydrationSummaryRow(postId, 9)]);
+    await Promise.all([initial, ...realtimeHydrations]);
+
+    assert.equal(mock.rpcCalls.length, 2);
+    assert.equal(readCache(postId, userId)?.likes, 9);
+    assert.equal(readCache(postId, userId)?.liked, true);
+  } finally {
+    processor.dispose();
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+    (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
+  }
+});
+
+test('mutation race: stale summary during pending/committed local state does not overwrite it and trailing refresh applies newer server data', async () => {
+  const userId = 'pending-race-user';
+  const postId = 'pending-race-post';
+  const mock = createDeferredRpcMock(postId);
+  const originalRpc = supabase.rpc;
+  const originalFrom = supabase.from;
+  const post = makePost(postId, {
+    likes_count: 0,
+    comments_count: 0,
+    reposts_count: 0,
+    shares_count: 0,
+    liked_by_me: false,
+    saved_by_me: false,
+    reposted_by_me: false,
+  });
+  patchCache(postId, userId, {
+    likes: 0,
+    comments: 0,
+    reposts: 0,
+    shares: 0,
+    saves: 0,
+    liked: false,
+    bookmarked: false,
+    reposted: false,
+    shared: false,
+    hydrated: false,
+  });
+
+  try {
+    (supabase as unknown as { from: typeof supabase.from }).from = ((
+      table: string,
+    ) => {
+      if (table === 'likes') {
+        return { insert: async () => ({ data: null, error: null }) };
+      }
+      throw new Error(`unexpected table ${table}`);
+    }) as unknown as typeof supabase.from;
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = mock.rpc;
+
+    const firstStarted = mock.waitForStart(0);
+    const staleRequest = hydratePostIds([postId], userId, { force: true });
+    await firstStarted;
+
+    const secondStarted = mock.waitForStart(1);
+    const mutationPromise = toggleLike(post, userId);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(readCache(postId, userId)?.likes, 1);
+    assert.equal(readCache(postId, userId)?.liked, true);
+    assert.equal(mock.rpcCalls.length, 1);
+
+    mock.resolveCall(0, [
+      {
+        post_id: postId,
+        likes_count: 0,
+        comments_count: 0,
+        reposts_count: 0,
+        shares_count: 0,
+        liked_by_me: false,
+        saved_by_me: false,
+        reposted_by_me: false,
+        shared_by_me: false,
+        feedback_by_me: null,
+      },
+    ]);
+    await staleRequest;
+
+    assert.equal(readCache(postId, userId)?.likes, 1);
+    assert.equal(readCache(postId, userId)?.liked, true);
+
+    await secondStarted;
+    assert.equal(mock.rpcCalls.length, 2);
+    assert.deepEqual(mock.rpcCalls[1], [postId]);
+
+    mock.resolveCall(1, [
+      {
+        post_id: postId,
+        likes_count: 7,
+        comments_count: 3,
+        reposts_count: 0,
+        shares_count: 0,
+        liked_by_me: true,
+        saved_by_me: false,
+        reposted_by_me: false,
+        shared_by_me: false,
+        feedback_by_me: null,
+      },
+    ]);
+    await mutationPromise;
+
+    const finalState = readCache(postId, userId);
+    assert.equal(finalState?.likes, 7);
+    assert.equal(finalState?.liked, true);
+    assert.equal(finalState?.comments, 3);
+    assert.equal(finalState?.hydrated, true);
+  } finally {
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+    (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
+  }
+});
+
+test('hydratePosts, hydratePostRows, and hydratePostIds share one coordinator request and hydratePostRows still returns summaries', async () => {
+  const userId = 'overlap-user';
+  const postId = 'overlap-post';
+  const rpcCalls: string[][] = [];
+  const originalRpc = supabase.rpc;
+  const post = makePost(postId, {
+    likes_count: 0,
+    comments_count: 0,
+    reposts_count: 0,
+    shares_count: 0,
+    liked_by_me: false,
+  });
+
+  try {
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = (async (
+      name: string,
+      args?: { post_ids?: string[] },
+    ) => {
+      if (name !== 'post_interaction_summaries') {
+        return { data: [], error: null };
+      }
+      const ids = [...(args?.post_ids ?? [])];
+      rpcCalls.push(ids);
+      return {
+        data: ids.map(id => hydrationSummaryRow(id, 6)),
+        error: null,
+      };
+    }) as typeof supabase.rpc;
+
+    const postsPromise = hydratePosts([post], userId, { force: true });
+    const rowsPromise = hydratePostRows([post], userId);
+    const idsPromise = hydratePostIds([postId], userId, { force: true });
+    const [, rows] = await Promise.all([postsPromise, rowsPromise, idsPromise]);
+
+    assert.equal(rpcCalls.length, 1);
+    assert.deepEqual(rpcCalls[0], [postId]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.likes_count, 6);
+    assert.equal(rows[0]?.liked_by_me, true);
+    assert.equal(readCache(postId, userId)?.likes, 6);
+  } finally {
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+  }
+});
+
+test('failed trailing hydration resolves waiters, clears state, and allows a later retry', async () => {
+  const userId = 'failed-trailing-user';
+  const postId = 'failed-trailing-post';
+  const rpcCalls: string[][] = [];
+  const resolveFirst: Array<(value: { data: unknown; error: unknown }) => void> = [];
+  const rejectFirst: Array<(reason: unknown) => void> = [];
+  const originalRpc = supabase.rpc;
+  const originalFrom = supabase.from;
+
+  try {
+    (supabase as unknown as { from: typeof supabase.from }).from = ((
+      _table: string,
+    ) => {
+      const result = { data: [], error: null };
+      const chain = {
+        select: () => chain,
+        in: () => chain,
+        limit: () => chain,
+        eq: () => chain,
+        then: (
+          resolve: (value: { data: unknown[]; error: null }) => void,
+          reject?: (reason: unknown) => void,
+        ) => Promise.resolve(result).then(resolve, reject),
+      };
+      return chain;
+    }) as unknown as typeof supabase.from;
+
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = ((
+      name: string,
+      args?: { post_ids?: string[] },
+    ) => {
+      if (name !== 'post_interaction_summaries') {
+        return Promise.resolve({ data: [], error: null });
+      }
+      const index = rpcCalls.length;
+      rpcCalls.push([...(args?.post_ids ?? [])]);
+      if (index === 0) {
+        return new Promise<{ data: unknown; error: unknown }>((resolve, reject) => {
+          resolveFirst[index] = resolve;
+          rejectFirst[index] = reject;
+        });
+      }
+      if (index === 1) {
+        return Promise.reject(new Error('trailing refresh failed'));
+      }
+      return Promise.resolve({
+        data: [hydrationSummaryRow(postId, 12)],
+        error: null,
+      });
+    }) as typeof supabase.rpc;
+
+    const firstStarted = new Promise<void>((resolve) => {
+      const check = () => {
+        if (rpcCalls.length > 0) resolve();
+        else setTimeout(check, 1);
+      };
+      check();
+    });
+    const first = hydratePostIds([postId], userId, { force: true });
+    await firstStarted;
+
+    const trailing = hydratePostIds([postId], userId, { force: true });
+    assert.equal(rpcCalls.length, 1);
+
+    rejectFirst[0]?.(new Error('first refresh failed'));
+    await Promise.all([first, trailing]);
+    assert.equal(rpcCalls.length, 2);
+
+    await hydratePostIds([postId], userId, { force: true });
+    assert.equal(rpcCalls.length, 3);
+    assert.deepEqual(rpcCalls[2], [postId]);
+    assert.equal(readCache(postId, userId)?.likes, 12);
+  } finally {
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
+    (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
+  }
+});
+
+test('a summary that throws during apply does not block other summaries or leave hydration pending', async () => {
+  const userId = 'apply-error-user';
+  const badPostId = 'apply-error-bad';
+  const goodPostId = 'apply-error-good';
+  type SummaryLike = {
+    postId: string;
+    likes?: number;
+    comments?: number;
+    reposts?: number;
+    shares?: number;
+    saves?: number;
+    liked?: boolean;
+    bookmarked?: boolean;
+    reposted?: boolean;
+    shared?: boolean;
+    feedback?: Post['feedback_by_me'];
+  };
+  const badSummary = {
+    get postId(): string {
+      throw new Error('summary apply failed');
+    },
+  } as unknown as SummaryLike;
+  const goodSummary: SummaryLike = {
+    postId: goodPostId,
+    likes: 4,
+    comments: 2,
+    reposts: 1,
+    shares: 0,
+    saves: 0,
+    liked: false,
+    bookmarked: false,
+    reposted: false,
+    shared: false,
+    feedback: null,
+  };
+  const summaries = new Map<string, SummaryLike>([
+    [badPostId, badSummary],
+    [goodPostId, goodSummary],
+  ]);
+
+  await hydratePostIds([badPostId, goodPostId], userId, {
+    fetchSummaries: async () => summaries,
+  });
+
+  assert.equal(readCache(goodPostId, userId)?.likes, 4);
+  assert.equal(readCache(goodPostId, userId)?.comments, 2);
+});
+
+test('partial RPC response with a failed fallback resolves without hanging and a later request refreshes normally', async () => {
+  const userId = 'partial-fallback-user';
+  const postId = 'partial-fallback-post';
+  const rpcCalls: string[][] = [];
+  const originalRpc = supabase.rpc;
+  const originalFrom = supabase.from;
+
+  try {
+    (supabase as unknown as { from: typeof supabase.from }).from = ((
+      _table: string,
+    ) => {
+      const chain = {
+        select: () => chain,
+        in: () => chain,
+        limit: () => chain,
+        eq: () => chain,
+        then: (
+          resolve: (value: unknown) => void,
+          reject: (reason: unknown) => void,
+        ) => Promise.reject(new Error('fallback query failed')).then(resolve, reject),
+      };
+      return chain;
+    }) as unknown as typeof supabase.from;
+
+    (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = (async (
+      name: string,
+      args?: { post_ids?: string[] },
+    ) => {
+      if (name !== 'post_interaction_summaries') {
+        return { data: [], error: null };
+      }
+      const ids = [...(args?.post_ids ?? [])];
+      rpcCalls.push(ids);
+      if (rpcCalls.length === 1) {
+        return {
+          data: [
+            {
+              post_id: postId,
+              likes_count: 4,
+            },
+          ],
+          error: null,
+        };
+      }
+      return {
+        data: [hydrationSummaryRow(postId, 9)],
+        error: null,
+      };
+    }) as typeof supabase.rpc;
+
+    await hydratePostIds([postId], userId, { force: true });
+    assert.equal(rpcCalls.length, 1);
+    assert.equal(readCache(postId, userId)?.likes, 4);
+
+    await hydratePostIds([postId], userId, { force: true });
+    assert.equal(rpcCalls.length, 2);
+    assert.deepEqual(rpcCalls[1], [postId]);
+    assert.equal(readCache(postId, userId)?.likes, 9);
+    assert.equal(readCache(postId, userId)?.comments, 2);
   } finally {
     (supabase as unknown as { rpc: typeof supabase.rpc }).rpc = originalRpc;
     (supabase as unknown as { from: typeof supabase.from }).from = originalFrom;
