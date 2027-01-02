@@ -8,6 +8,7 @@
  * - الهاتف يبقى وسيلة دخول إضافية بلا SMS ولا OTP (إدارته في إعدادات الملف).
  */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { Link } from 'wouter';
 
 import {
@@ -62,21 +63,30 @@ export default function AccountSettingsPanel() {
   const [busy, setBusy] = useState<string>('');
   const [notice, setNotice] = useState<Notice>(null);
 
-  const loadMfa = useCallback(async () => {
-    const [levelResult, factorsResult, userResult] = await Promise.all([
+  const loadMfa = useCallback(async (preloadedUser?: User) => {
+    const userPromise = preloadedUser
+      ? Promise.resolve(preloadedUser)
+      : supabase.auth.getUser().then(({ data }) => data.user);
+    const [levelResult, factorsResult, currentUser] = await Promise.all([
       supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
       supabase.auth.mfa.listFactors(),
-      supabase.auth.getUser(),
+      userPromise,
     ]);
     const current = levelResult.data?.currentLevel;
     setMfaLevel(current === 'aal2' ? 'aal2' : current === 'aal1' ? 'aal1' : 'unknown');
-    const appMetadata = userResult.data?.user?.app_metadata as { mfa_enabled?: unknown } | undefined;
+    const appMetadata = currentUser?.app_metadata as { mfa_enabled?: unknown } | undefined;
     setMfaEnabled(appMetadata?.mfa_enabled === true);
     const all = (factorsResult.data as { all?: unknown } | undefined)?.all;
     const list = Array.isArray(all) ? all : [];
     setMfaFactors(list.flatMap(item => {
       if (!item || typeof item !== 'object') return [];
-      const record = item as { id?: unknown; factor_type?: unknown; status?: unknown; friendly_name?: unknown; created_at?: unknown };
+      const record = item as {
+        id?: unknown;
+        factor_type?: unknown;
+        status?: unknown;
+        friendly_name?: unknown;
+        created_at?: unknown;
+      };
       if (typeof record.id !== 'string') return [];
       return [{
         id: record.id,
@@ -111,12 +121,18 @@ export default function AccountSettingsPanel() {
     (async () => {
       const { data } = await supabase.auth.getUser();
       if (!active) return;
-      setUserId(data.user?.id ?? '');
-      setEmail(data.user?.email ?? '');
-      await Promise.all([loadMfa(), loadSessions()]);
+      const currentUser = data.user ?? undefined;
+      setUserId(currentUser?.id ?? '');
+      setEmail(currentUser?.email ?? '');
+      await Promise.all([
+        loadMfa(currentUser),
+        loadSessions(),
+      ]);
       if (active) setLoading(false);
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [loadMfa, loadSessions]);
 
   const run = async (key: string, action: () => Promise<Notice>) => {
