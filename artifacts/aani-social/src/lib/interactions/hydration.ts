@@ -486,6 +486,102 @@ export async function hydratePosts(
   }
 }
 
+const HYDRATION_BATCH_WINDOW_MS = 25;
+
+interface PendingHydrationBatch {
+  ids: Set<string>;
+  revisions: Map<string, LocalInteractionRevisions>;
+  promise: Promise<void>;
+  resolve: () => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface UserHydrationState {
+  pending: PendingHydrationBatch | null;
+  inFlight: Map<string, Promise<void>>;
+}
+
+const hydrationStates = new Map<string, UserHydrationState>();
+
+function getUserHydrationState(userId: string): UserHydrationState {
+  let state = hydrationStates.get(userId);
+  if (!state) {
+    state = { pending: null, inFlight: new Map() };
+    hydrationStates.set(userId, state);
+  }
+  return state;
+}
+
+function removeIdleHydrationState(
+  userId: string,
+  state: UserHydrationState,
+): void {
+  if (
+    state.pending === null &&
+    state.inFlight.size === 0 &&
+    hydrationStates.get(userId) === state
+  ) {
+    hydrationStates.delete(userId);
+  }
+}
+
+function applyBatchSummary(
+  summary: Summary,
+  userId: string,
+  revisions?: LocalInteractionRevisions,
+): void {
+  try {
+    applySummary(summary, userId, revisions);
+  } catch (error) {
+    console.warn("[interactions] post hydration apply failed:", error);
+  }
+}
+
+async function dispatchHydrationBatch(
+  userId: string,
+  batch: PendingHydrationBatch,
+): Promise<void> {
+  clearTimeout(batch.timer);
+  const state = hydrationStates.get(userId);
+  if (!state || state.pending !== batch) {
+    batch.resolve();
+    return;
+  }
+
+  state.pending = null;
+  const ids = Array.from(batch.ids);
+  if (ids.length === 0) {
+    batch.resolve();
+    removeIdleHydrationState(userId, state);
+    return;
+  }
+
+  ids.forEach((id) => {
+    state.inFlight.set(id, batch.promise);
+  });
+
+  try {
+    const summaries = await fetchSummaries(ids, userId);
+    summaries?.forEach((summary) => {
+      applyBatchSummary(
+        summary,
+        userId,
+        batch.revisions.get(summary.postId),
+      );
+    });
+  } catch (error) {
+    console.warn("[interactions] post hydration failed:", error);
+  } finally {
+    ids.forEach((id) => {
+      if (state.inFlight.get(id) === batch.promise) {
+        state.inFlight.delete(id);
+      }
+    });
+    batch.resolve();
+    removeIdleHydrationState(userId, state);
+  }
+}
+
 export async function hydratePostIds(
   postIds: string[],
   userId: string,
@@ -499,14 +595,72 @@ export async function hydratePostIds(
   const ids = Array.from(new Set(postIds)).filter(Boolean);
   if (ids.length === 0) return;
 
-  const revisions = captureLocalInteractionRevisions(ids, userId);
+  if (options.fetchSummaries) {
+    const revisions = captureLocalInteractionRevisions(ids, userId);
+
+    try {
+      const summaries = await options.fetchSummaries(ids, userId);
+      summaries?.forEach((summary) =>
+        applyBatchSummary(
+          summary,
+          userId,
+          revisions.get(summary.postId),
+        ),
+      );
+    } catch (error) {
+      console.warn("[interactions] post hydration failed:", error);
+    }
+    return;
+  }
+
+  const state = getUserHydrationState(userId);
+  const waits = new Set<Promise<void>>();
+  const newIds: string[] = [];
+
+  ids.forEach((id) => {
+    const inFlight = state.inFlight.get(id);
+    if (inFlight) {
+      waits.add(inFlight);
+      return;
+    }
+    if (state.pending?.ids.has(id)) {
+      waits.add(state.pending.promise);
+      return;
+    }
+    newIds.push(id);
+  });
+
+  if (newIds.length > 0) {
+    let batch = state.pending;
+    if (!batch) {
+      let resolveBatch: () => void = () => {};
+      const promise = new Promise<void>((resolve) => {
+        resolveBatch = resolve;
+      });
+      const created: PendingHydrationBatch = {
+        ids: new Set(),
+        revisions: new Map(),
+        promise,
+        resolve: resolveBatch,
+        timer: setTimeout(() => {
+          void dispatchHydrationBatch(userId, created);
+        }, HYDRATION_BATCH_WINDOW_MS),
+      };
+      state.pending = created;
+      batch = created;
+    }
+
+    const revisions = captureLocalInteractionRevisions(newIds, userId);
+    newIds.forEach((id) => {
+      batch.ids.add(id);
+      const snapshot = revisions.get(id);
+      if (snapshot) batch.revisions.set(id, snapshot);
+    });
+    waits.add(batch.promise);
+  }
 
   try {
-    const loadSummaries = options.fetchSummaries ?? fetchSummaries;
-    const summaries = await loadSummaries(ids, userId);
-    summaries?.forEach((summary) =>
-      applySummary(summary, userId, revisions.get(summary.postId)),
-    );
+    await Promise.all(Array.from(waits));
   } catch (error) {
     console.warn("[interactions] post hydration failed:", error);
   }
