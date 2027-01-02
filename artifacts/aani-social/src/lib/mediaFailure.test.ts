@@ -48,7 +48,7 @@ test('نص الفشل: عربي واضح، ويحترم aria-label الممرَ�
 
 test('SignedVideo: البديل ظاهر والنص ليس مخفياً وإعادة المحاولة باقية', () => {
   const file = readFileSync(path.resolve(import.meta.dirname, '..', 'components', 'SignedMedia.tsx'), 'utf8');
-  const videoStart = file.indexOf('export function SignedVideo');
+  const videoStart = file.indexOf('function SignedVideoImmediate');
   assert.ok(videoStart > 0, 'SignedVideo موجودة في الملف');
   const failedStart = file.indexOf("if (state === 'failed' || !url", videoStart);
   const readyStart = file.indexOf('return <video', videoStart);

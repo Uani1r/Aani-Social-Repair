@@ -311,7 +311,7 @@ jobs:
       # واحدة بعد مسح الرابط الفاشل، وفيديو ImageKit يُجدّد توقيعه بعد الفشل،
       # وصوت القصة لا يعتبر رفض autoplay فشلاً في الرابط.
       - name: Unit tests @workspace/aani-social (media probe, signed retry and sign diagnostics)
-        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mediaProbe.test.ts ./src/lib/mediaSignedRetry.test.ts ./src/lib/mediaKitSignatureRefresh.test.ts ./src/lib/mediaSignDiagnostics.test.ts ./src/lib/storyMediaDisplay.test.ts
+        run: pnpm --filter @workspace/aani-social exec tsx --test ./src/lib/mediaProbe.test.ts ./src/lib/mediaSignedRetry.test.ts ./src/lib/mediaKitSignatureRefresh.test.ts ./src/lib/mediaSignDiagnostics.test.ts ./src/lib/storyMediaDisplay.test.ts ./src/lib/deferredMediaSigning.test.ts
 
       # انهيار المعاينة وإنشاء المنشور: كل setter في ImagePreviewModal معلن أو
       # مستورد (النداء المجهول يذهب إلى Error Boundary)، وصورة المنشور عند فشل
@@ -2993,6 +2993,10 @@ jobs:
       - name: Run the story and highlight media display browser tests
         working-directory: artifacts/aani-social
         run: pnpm exec playwright test tests/browser/story-media-display.spec.ts --config=playwright.story-media.config.ts --project=chromium --project=webkit
+
+      - name: Run the deferred media wait dimensions browser tests
+        working-directory: artifacts/aani-social
+        run: pnpm exec playwright test tests/browser/deferred-media-wait-dimensions.spec.ts --config=playwright.story-media.config.ts --project=chromium --project=webkit
 
       # شريط الصوت الموحد واستخدام الصوت من Feed/الفيديو/الريلز إلى CreatePostModal
       # (اختبارات post-rendering الجديدة): يُشغَّل مبكراً قبل الاختبارات المتفرقة

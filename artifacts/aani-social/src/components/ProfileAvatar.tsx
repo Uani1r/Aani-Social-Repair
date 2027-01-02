@@ -1,20 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { SignedImage } from '@/components/SignedMedia';
 import DefaultAvatar from '@/components/DefaultAvatar';
+import { useDeferredVisibility } from '@/hooks/useDeferredVisibility';
 
 type ProfileAvatarProps = {
   src?: string | null;
   alt?: string;
   className?: string;
+  deferUntilVisible?: boolean;
 };
 
-/**
- * صورة حساب موحدة: تُظهر الصورة الحقيقية عند وجودها، والـSVG الموحد
- * عند غيابها أو فشل توقيعها/تحميلها نهائياً (مع إعادة المحاولة مرة واحدة
- * داخل SignedImage).
- */
-export default function ProfileAvatar({ src, alt = '', className = '' }: ProfileAvatarProps) {
+export default function ProfileAvatar({ src, alt = '', className = '', deferUntilVisible = false }: ProfileAvatarProps) {
   const url = typeof src === 'string' ? src.trim() : '';
   const [failed, setFailed] = useState(false);
 
@@ -22,8 +19,19 @@ export default function ProfileAvatar({ src, alt = '', className = '' }: Profile
     setFailed(false);
   }, [url]);
 
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const visible = useDeferredVisibility(hostRef as unknown as { current: HTMLElement | null }, deferUntilVisible, url);
+
   if (!url || failed) {
     return <DefaultAvatar className={className} />;
+  }
+
+  if (deferUntilVisible && !visible) {
+    return (
+      <span ref={hostRef}>
+        <DefaultAvatar className={className} />
+      </span>
+    );
   }
 
   return (

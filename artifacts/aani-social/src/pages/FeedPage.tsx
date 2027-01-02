@@ -6,7 +6,7 @@ import { FeedSkeleton } from '@/components/Skeletons';
 import EmptyState from '@/components/EmptyState';
 import { fetchAdsSettings, planAdSlots } from '@/lib/ads';
 import type { AdsSettings } from '@/lib/ads/types';
-import { firstMediaUrlOfPost, preloadMediaList } from '@/lib/mediaPreload';
+
 import { requestContentRefresh } from '@/lib/contentRefresh';
 import { usePosts } from '@/hooks/usePosts';
 import { getPendingPosts, removePendingPost, retryPendingPost, subscribePendingPosts, type PendingPost } from '@/lib/pendingPosts';
@@ -168,17 +168,6 @@ export default function FeedPage({
     itemCount: visiblePosts.length,
   }), [adsSettings, visiblePosts.length]);
 
-  // تحميل مسبق لأول 9 وسائط في التغذية (صور + تهيئة الفيديوهات)
-  // حتى تفتح البطاقات فوراً من ذاكرة المتصفح بلا انتظار الشبكة.
-  const preloadSignatureRef = useRef('');
-  useEffect(() => {
-    if (loading) return;
-    const signature = visiblePosts.slice(0, 9).map(post => post.id).join(',');
-    if (preloadSignatureRef.current === signature) return;
-    preloadSignatureRef.current = signature;
-    preloadMediaList(visiblePosts.slice(0, 9).map(firstMediaUrlOfPost));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, visiblePosts]);
 
   const refreshFeed = useCallback(() => {
     if (loadingRef.current) return;

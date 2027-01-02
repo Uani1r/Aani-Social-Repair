@@ -7,6 +7,7 @@ import {
 
 import FollowRequestsSection from '@/components/FollowRequestsSection';
 import ProfileAvatar from '@/components/ProfileAvatar';
+import { SignedImage } from '@/components/SignedMedia';
 import FitSingleLineName from '@/components/FitSingleLineName';
 import VerifiedBadge from '@/components/VerifiedBadge';
 import { ListSkeleton, NotificationsSkeleton } from '@/components/Skeletons';
@@ -22,7 +23,6 @@ import {
 import { OPEN_INCOMING_CALL_EVENT } from '@/components/CallManager';
 import { useOverlayBack } from '@/hooks/useOverlayBack';
 import { releaseOverlayBackForNavigation } from '@/lib/overlayBack';
-import { useMediaUrl } from '@/lib/mediaAccess';
 import EmptyState from '@/components/EmptyState';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { subscribeBlockChanged } from '@/lib/blockState';
@@ -437,6 +437,7 @@ function NotificationAvatar({ item }: { item: NotificationEntry }) {
         src={item.actor?.avatar_url}
         alt=""
         className="w-11 h-11 rounded-full object-cover shrink-0"
+        deferUntilVisible
       />
       <ActionBadge item={item} />
     </span>
@@ -445,19 +446,22 @@ function NotificationAvatar({ item }: { item: NotificationEntry }) {
 
 function StoryNotificationThumbnail({ url }: { url: string | null }) {
   const [failed, setFailed] = useState(false);
-  // مصغّرة الستوري رابط ImageKit: تُوقَّع قبل العرض، وفشل التوقيع يعني عدم
-  // العرض بدل طلب الرابط العام.
-  const resolvedUrl = useMediaUrl(url);
-  if (!resolvedUrl || failed) return null;
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  if (!url || failed) return null;
   return (
     <span className="h-14 w-10 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-white/[0.04]">
-      <img
-        src={resolvedUrl}
+      <SignedImage
+        src={url}
         alt=""
         loading="lazy"
+        decoding="async"
         draggable={false}
+        deferUntilVisible
         className="h-full w-full object-cover"
-        onError={() => setFailed(true)}
+        onFinalError={() => setFailed(true)}
+        onUnavailable={() => setFailed(true)}
       />
     </span>
   );

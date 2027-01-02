@@ -90,7 +90,7 @@ import { fetchBlockRelationship, notifyBlockChanged, subscribeBlockChanged, type
 import { deviceSignOutDeps } from '@/lib/pushNotifications';
 import { endSessionAfterAccountDeletion, signOutThisDevice } from '@/lib/pushSignOut';
 import './ProfilePage.css';
-import { firstMediaUrlOfPost, preloadMediaList, thumbnailUrl } from '@/lib/mediaPreload';
+import { thumbnailUrl } from '@/lib/mediaPreload';
 import { USERNAME_HINT, describeUsernameClaimError, validateUsername } from '@/lib/usernameRules';
 import { createFollowCountsGate, type ProfileFollowCounts } from './profileFollowCounts';
 
@@ -993,24 +993,6 @@ export default function ProfilePage({
   const [taggedLoading, setTaggedLoading] = useState(false);
   const [taggedError, setTaggedError] = useState<string | null>(null);
 
-  // تحميل مسبق (Preload/Prebuffer) لأول 9 وسائط في القائمة المعروضة
-  // حتى يفتح النقر على البطاقة من ذاكرة المتصفح بلا انتظار شبكة.
-  const preloadSignatureRef = useRef('');
-  useEffect(() => {
-    const visibleList = profileContentTab === 'videos'
-      ? profileVideoPosts
-      : profileContentTab === 'reposts'
-        ? profileReposts
-        : profileContentTab === 'tagged'
-          ? (Array.isArray(taggedPosts) ? taggedPosts : [])
-          : profileContentTab === 'text-posts'
-            ? []
-            : displayProfilePosts;
-    const signature = `${profileContentTab}:${visibleList.length}:${visibleList.slice(0, 12).map(post => post.id).join(',')}`;
-    if (preloadSignatureRef.current === signature) return;
-    preloadSignatureRef.current = signature;
-    preloadMediaList(visibleList.slice(0, 9).map(firstMediaUrlOfPost));
-  }, [profileContentTab, profileVideoPosts, profileReposts, displayProfilePosts, taggedPosts]);
 
   // تبويب المنشورات المشار فيها: يُعاد الجلب في كل فتح للتبويب حتى
   // تظهر فوراً المنشورات المنشورة حديثاً التي فيها إشارة لصاحب الملف،
