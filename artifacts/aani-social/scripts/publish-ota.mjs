@@ -268,7 +268,11 @@ async function listBundleObjects(base, serviceKey) {
     const page = await response.json();
     if (!Array.isArray(page)) throw new Error('Unexpected object list response');
     for (const item of page) {
-      if (item && typeof item.name === 'string') names.push(item.name);
+      if (item && typeof item.name === 'string') {
+        // Supabase Storage يعيد الاسم نسبةً إلى prefix (وقد يعيده كاملاً)؛ نوحّده.
+        const name = item.name.replace(/^bundles\//, '');
+        if (name) names.push(name);
+      }
     }
     if (page.length < limit) break;
   }
