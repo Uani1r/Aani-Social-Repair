@@ -206,9 +206,11 @@ test('SignedImage وSignedVideo يعيدان محاولة واحدة محدود�
   assert.equal(signedMedia.includes('if (autoRetriedRef.current) {'), true, 'إعادة محاولة الصورة غير محدودة');
   assert.equal(signedMedia.includes('onFinalError?.(event);'), true, 'الصورة لا تعلن الفشل النهائي');
   // SignedVideo
-  const videoStart = signedMedia.indexOf('export function SignedVideo');
-  const videoSource = signedMedia.slice(videoStart);
-  assert.ok(videoStart > -1, 'SignedVideo غير موجود');
+  const videoStart = signedMedia.indexOf('function SignedVideoImmediate');
+  const videoEnd = signedMedia.indexOf('\nexport function SignedVideo', videoStart);
+  assert.ok(videoStart > -1, 'SignedVideoImmediate غير موجود');
+  assert.ok(videoEnd > videoStart, 'نهاية SignedVideoImmediate غير موجودة');
+  const videoSource = signedMedia.slice(videoStart, videoEnd);
   assert.equal(videoSource.includes('videoRetriedRef'), true, 'حارس إعادة محاولة الفيديو غائب');
   assert.equal(videoSource.includes('if (videoRetriedRef.current) {'), true, 'إعادة محاولة الفيديو غير محدودة');
   assert.equal(videoSource.includes('forgetMediaFailure(src);'), true, 'الفيديو لا يمسح الرابط الفاشل');

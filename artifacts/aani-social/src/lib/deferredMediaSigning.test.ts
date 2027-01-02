@@ -41,12 +41,19 @@ const { act } = require('react');
 // تتبع استدعاءات useMediaUrlState لإثبات أن التوقيع لا يبدأ قبل التقاطع.
 const mediaAccessPath = require.resolve('../lib/mediaAccess');
 const realMediaAccess = require(mediaAccessPath);
-const maCalls = { useMediaUrlState: 0 };
+const maCalls = { useMediaUrlState: 0, useMediaUrl: 0, args: [] as any[], urlArgs: [] as any[] };
 const trackedMediaAccess: any = {};
 for (const key of Object.keys(realMediaAccess)) {
   if (key === 'useMediaUrlState') {
     trackedMediaAccess[key] = (...args: any[]) => {
       maCalls.useMediaUrlState += 1;
+      maCalls.args.push(args);
+      return realMediaAccess[key](...args);
+    };
+  } else if (key === 'useMediaUrl') {
+    trackedMediaAccess[key] = (...args: any[]) => {
+      maCalls.useMediaUrl += 1;
+      maCalls.urlArgs.push(args);
       return realMediaAccess[key](...args);
     };
   } else {
@@ -61,7 +68,7 @@ const ProfileAvatarMod = require('../components/ProfileAvatar');
 const { useDeferredVisibility } = require('../hooks/useDeferredVisibility');
 
 function resetIo() { ioInstances.length = 0; }
-function resetMa() { maCalls.useMediaUrlState = 0; }
+function resetMa() { maCalls.useMediaUrlState = 0; maCalls.useMediaUrl = 0; maCalls.args = []; maCalls.urlArgs = []; }
 
 test('deferred: SignedImage shows pending placeholder before visibility', () => {
   const container = document.getElementById('root')!;
@@ -265,6 +272,122 @@ test('deferred unmount cleans up observer', () => {
   const obs = ioInstances[ioInstances.length - 1];
   root.unmount();
   assert.equal(obs.observer.disconnected, true, 'observer disconnected on unmount');
+});
+
+// SignedVideo eager: starts signing src and poster immediately, no observer.
+test('SignedVideo eager: starts signing src and poster immediately', () => {
+  const container = document.getElementById('root')!;
+  container.innerHTML = '';
+  const root = createRoot(container);
+  resetIo();
+  resetMa();
+  const beforeIo = ioInstances.length;
+  act(() => {
+    root.render(React.createElement(SignedMedia.SignedVideo, { src: 'https://example.com/v.mp4', poster: 'https://example.com/p.jpg', deferUntilVisible: false }));
+  });
+  assert.ok(maCalls.useMediaUrlState >= 2, 'src و poster يُوقَّعان فوراً');
+  const srcArgs = maCalls.args.map((a: any) => a[0]);
+  assert.ok(srcArgs.includes('https://example.com/v.mp4'), 'وسيط src متبّع');
+  assert.ok(srcArgs.includes('https://example.com/p.jpg'), 'وسيط poster متبّع');
+  assert.equal(ioInstances.length, beforeIo, 'لا IntersectionObserver في المسار الفوري');
+  root.unmount();
+});
+
+// SignedImage deferred layout: observed element carries layout props.
+test('SignedImage deferred layout: observed element carries layout props', () => {
+  const container = document.getElementById('root')!;
+  container.innerHTML = '';
+  const root = createRoot(container);
+  resetIo();
+  const className = 'absolute inset-0 h-full w-full object-cover';
+  act(() => {
+    root.render(React.createElement(SignedMedia.SignedImage, { src: 'https://example.com/img.jpg', deferUntilVisible: true, alt: 'x', className, style: { width: '100%' } }));
+  });
+  const el = container.querySelector('[data-aani-media-state="pending"]');
+  assert.ok(el, 'عنصر انتظار موجود');
+  assert.equal(el!.tagName, 'IMG', 'عنصر المراقبة هو img نفسه');
+  assert.ok(String(el!.className).includes('absolute inset-0 h-full w-full object-cover'), 'className محفوظ');
+  assert.equal((el as any).style.width, '100%', 'style محفوظ');
+  assert.equal(container.querySelector('span > img[data-aani-media-state="pending"]'), null, 'لا غلاف span منفصل');
+  root.unmount();
+});
+
+// SignedVideo deferred layout.
+test('SignedVideo deferred layout: retains box and defers signing', () => {
+  const container = document.getElementById('root')!;
+
+  // case with className and style
+  container.innerHTML = '';
+  let root = createRoot(container);
+  resetIo();
+  resetMa();
+  const className = 'absolute inset-0 h-full w-full object-cover';
+  act(() => {
+    root.render(React.createElement(SignedMedia.SignedVideo, { src: 'https://example.com/v.mp4', poster: 'https://example.com/p.jpg', deferUntilVisible: true, className, style: { objectFit: 'cover' } }));
+  });
+  let el = container.querySelector('[data-aani-media-state="pending"]');
+  assert.ok(el, 'عنصر انتظار موجود');
+  assert.equal(el!.tagName, 'VIDEO', 'عنصر المراقبة video');
+  assert.ok(String(el!.className).includes('absolute inset-0 h-full w-full object-cover'), 'className محفوظ');
+  assert.equal(maCalls.useMediaUrlState, 0, 'لا توقيع قبل التقاطع');
+  const obs = ioInstances[ioInstances.length - 1];
+  act(() => { obs.trigger(true); });
+  assert.ok(maCalls.useMediaUrlState >= 2, 'بعد التقاطع: src و poster');
+  root.unmount();
+
+  // SharedPostPreview case without className/style
+  container.innerHTML = '';
+  root = createRoot(container);
+  resetIo();
+  resetMa();
+  act(() => {
+    root.render(React.createElement(SignedMedia.SignedVideo, { src: 'https://example.com/v.mp4', poster: 'https://example.com/p.jpg', deferUntilVisible: true, 'aria-label': 'فيديو من المشاركة' }));
+  });
+  el = container.querySelector('[data-aani-media-state="pending"]');
+  assert.ok(el, 'عنصر انتظار موجود (preview)');
+  assert.equal(el!.tagName, 'VIDEO', 'عنصر المراقبة video (preview)');
+  assert.equal(maCalls.useMediaUrlState, 0, 'لا توقيع قبل التقاطع (preview)');
+  const obs2 = ioInstances[ioInstances.length - 1];
+  act(() => { obs2.trigger(true); });
+  assert.ok(maCalls.useMediaUrlState >= 2, 'بعد التقاطع (preview)');
+  root.unmount();
+});
+
+// Avatar deferred.
+test('Avatar deferred: no useMediaUrl before intersection, starts after', () => {
+  const container = document.getElementById('root')!;
+  container.innerHTML = '';
+  const root = createRoot(container);
+  resetIo();
+  resetMa();
+  act(() => {
+    root.render(React.createElement(AvatarMod.default, { profile: { avatar_url: 'https://example.com/a.jpg' }, deferUntilVisible: true }));
+  });
+  assert.equal(maCalls.useMediaUrl, 0, 'لا توقيع قبل التقاطع');
+  const obs = ioInstances[ioInstances.length - 1];
+  act(() => { obs.trigger(true); });
+  assert.ok(maCalls.useMediaUrl > 0, 'بعد التقاطع يبدأ التوقيع');
+  root.unmount();
+});
+
+// ProfileAvatar deferred: single observer, no signing before intersection.
+test('ProfileAvatar deferred: single observer and deferred signing', () => {
+  const container = document.getElementById('root')!;
+  container.innerHTML = '';
+  const root = createRoot(container);
+  resetIo();
+  resetMa();
+  const beforeIo = ioInstances.length;
+  act(() => {
+    root.render(React.createElement(ProfileAvatarMod.default, { src: 'https://example.com/a.jpg', deferUntilVisible: true }));
+  });
+  assert.equal(maCalls.useMediaUrlState, 0, 'لا توقيع SignedImage قبل التقاطع');
+  // single observer added
+  assert.equal(ioInstances.length - beforeIo, 1, 'مراقب واحد فقط');
+  const obs = ioInstances[ioInstances.length - 1];
+  act(() => { obs.trigger(true); });
+  assert.ok(maCalls.useMediaUrlState > 0, 'بعد التقاطع يبدأ التوقيع');
+  root.unmount();
 });
 
 after(() => { dom.window.close(); setTimeout(() => process.exit(0), 50); });

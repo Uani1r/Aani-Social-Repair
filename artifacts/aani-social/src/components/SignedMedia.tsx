@@ -66,7 +66,7 @@ type SignedVideoProps = Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src' | 'pos
  * + ضغط واحد لإعادة المحاولة، فلا يبقى بكسل شفاف يوهم بأن الصورة وصلت.
  * تُستخدم داخل الخرائط (map) حيث لا يصح استدعاء الخطافات مباشرة.
  */
-function SignedImageImmediate({ src, onFinalError, onUnavailable, ...rest }: SignedImageProps) {
+function SignedImageImmediate({ src, onFinalError, onUnavailable, deferUntilVisible: _deferUntilVisible, ...rest }: SignedImageProps) {
   const [nonce, setNonce] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   // إعادة تحميل تلقائية واحدة لصورة فشل تحميل رابطها الموقّع (رابط انتهى أو
@@ -182,7 +182,7 @@ export function SignedImage(props: SignedImageProps) {
 
 function SignedImageDeferred(props: Omit<SignedImageProps, 'deferUntilVisible'> & { deferUntilVisible?: boolean }) {
   const { onFinalError, onUnavailable, deferUntilVisible: _defer, ...imgProps } = props;
-  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const hostRef = useRef<HTMLImageElement | null>(null);
   const visible = useDeferredVisibility(
     hostRef as unknown as { current: HTMLElement | null },
     true,
@@ -190,16 +190,15 @@ function SignedImageDeferred(props: Omit<SignedImageProps, 'deferUntilVisible'> 
   );
   if (!visible) {
     return (
-      <span ref={hostRef} className="relative inline-block">
-        <img
-          {...imgProps}
-          src={MEDIA_PENDING_PLACEHOLDER}
-          alt={imgProps.alt ?? ''}
-          aria-busy
-          data-aani-media-state="pending"
-          data-aani-media-pending=""
-        />
-      </span>
+      <img
+        ref={hostRef}
+        {...imgProps}
+        src={MEDIA_PENDING_PLACEHOLDER}
+        alt={imgProps.alt ?? ''}
+        aria-busy
+        data-aani-media-state="pending"
+        data-aani-media-pending=""
+      />
     );
   }
   return <SignedImageImmediate {...props} deferUntilVisible={false} />;
@@ -324,7 +323,7 @@ export function SignedVideo(props: SignedVideoProps) {
 }
 
 function SignedVideoDeferred(props: Omit<SignedVideoProps, 'deferUntilVisible'> & { deferUntilVisible?: boolean }) {
-  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const hostRef = useRef<HTMLVideoElement | null>(null);
   const visible = useDeferredVisibility(
     hostRef as unknown as { current: HTMLElement | null },
     true,
@@ -332,10 +331,12 @@ function SignedVideoDeferred(props: Omit<SignedVideoProps, 'deferUntilVisible'> 
   );
   if (!visible) {
     return (
-      <span
+      <video
         ref={hostRef}
         className={props.className}
         style={props.style}
+        aria-hidden={props['aria-hidden']}
+        aria-label={props['aria-label']}
         data-aani-media-state="pending"
         aria-busy
       />
