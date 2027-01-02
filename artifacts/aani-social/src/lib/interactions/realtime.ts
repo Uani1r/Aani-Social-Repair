@@ -206,23 +206,31 @@ export function buildChannel(
 
   let channel: RealtimeChannel = createChannel(`aani-interactions-${userId}`);
 
-  // post_feedback وpost_shares أُزيلتا من الاشتراك لتوفير اتصالات Realtime المجانية:
-  // عدّاداتهما تصلك عبر تحديثات جدول posts نفسه، والتغذية الراجعة الخاصة
-  // بالمستخدم ومؤشر "شاركتُ" لا يحتاجان تحديثاً حياً لحظياً.
-  // saved_posts هو جدول قديم اختياري؛ bookmarks هو المرجع القانوني.
-  (["posts", "likes", "comments", "reposts", "bookmarks"] as const).forEach(
-    (table) => {
-      channel = channel.on(
-        "postgres_changes",
-        { event: "*", schema: "public", table },
-        (payload) =>
-          processor.handleChange(
-            payload as unknown as ChangePayload,
-            table,
-          ),
-      );
-    },
-  );
+  // اشترك فقط في الأحداث التي تؤثر فعلياً في عدادات وتفاعلات المنشورات.
+  // posts: تحديث العدادات يصل عبر UPDATE.
+  // likes/comments/reposts/bookmarks: التغيير المؤثر هو INSERT أو DELETE.
+  const realtimeSubscriptions = [
+    { table: "posts", event: "UPDATE" },
+    { table: "likes", event: "INSERT" },
+    { table: "likes", event: "DELETE" },
+    { table: "comments", event: "INSERT" },
+    { table: "comments", event: "DELETE" },
+    { table: "reposts", event: "INSERT" },
+    { table: "reposts", event: "DELETE" },
+    { table: "bookmarks", event: "INSERT" },
+    { table: "bookmarks", event: "DELETE" },
+  ] as const;
+  realtimeSubscriptions.forEach(({ table, event }) => {
+    channel = channel.on(
+      "postgres_changes",
+      { event, schema: "public", table },
+      (payload) =>
+        processor.handleChange(
+          payload as unknown as ChangePayload,
+          table,
+        ),
+    );
+  });
 
   channel.subscribe((status) => {
     if (status === "SUBSCRIBED") {
