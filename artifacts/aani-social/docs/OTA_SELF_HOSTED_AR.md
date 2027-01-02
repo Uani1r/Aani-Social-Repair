@@ -35,14 +35,24 @@ on conflict (id) do update set public = true;
 
 ## 2) نشر Edge Function مرة واحدة
 
-من جذر المستودع (أو من Dashboard → Edge Functions):
+يتطلب Supabase CLI مثبتاً ومسجّلاً (`supabase login`) ومربوطاً بالمشروع
+`auqqqwfjxrxizlmeweka`. نفّذ الأمر من مجلد التطبيق `artifacts/aani-social` لأن
+ملف `supabase/config.toml` موجود هناك:
 
 ```sh
-pnpm exec supabase functions deploy aani-ota-updates
+cd artifacts/aani-social
+supabase functions deploy aani-ota-updates --project-ref auqqqwfjxrxizlmeweka
 ```
 
-التحقق من JWT معطّل لهذه الدالة وحدها في `supabase/config.toml`
-(`verify_jwt = false`) لأن فحص التحديث يحدث بلا جلسة مستخدم.
+أو من جذر المستودع بأمر واحد بلا تغيير المجلد الحالي:
+
+```sh
+(cd artifacts/aani-social && supabase functions deploy aani-ota-updates --project-ref auqqqwfjxrxizlmeweka)
+```
+
+ويمكن أيضاً النشر من Dashboard → Edge Functions. التحقق من JWT معطّل لهذه الدالة
+وحدها في `supabase/config.toml` (`verify_jwt = false`) لأن فحص التحديث يحدث بلا
+جلسة مستخدم.
 
 الدالة:
 
@@ -78,7 +88,7 @@ pnpm run package
 ```sh
 SUPABASE_URL="https://auqqqwfjxrxizlmeweka.supabase.co" \
 SUPABASE_SERVICE_ROLE_KEY="<service_role_key>" \
-pnpm --filter @workspace/aani-social package
+pnpm --filter @workspace/aani-social run package
 ```
 
 السكربت يقوم بالترتيب:
@@ -96,6 +106,9 @@ pnpm --filter @workspace/aani-social package
 8. لا يطبع أي مفتاح أو سر في السجلات.
 
 ## 5) زيادة الإصدار
+
+الأوامر التالية تُنفَّذ من مجلد التطبيق `artifacts/aani-social` (ومن جذر
+المستودع أضف `--filter @workspace/aani-social run` قبل `package`).
 
 - افتراضياً يرفع السكربت رقم `patch` تلقائياً (مثلاً `1.0.0` → `1.0.1`)، وأول
   نشر يكون `1.0.0`.
@@ -115,7 +128,8 @@ pnpm run package -- --version 1.2.0
 
 الطريقة الآمنة والمعتمدة: أعد بناء الكود السابق وانشره **برقم إصدار أحدث**:
 
-1. ارجع إلى الالتزام/الوسم السابق في المشروع وابنِ الواجهة.
+1. ارجع إلى الالتزام/الوسم السابق في المشروع ثم شغّل سكربت النشر من
+   `artifacts/aani-social` (هو يبني الواجهة بنفسه).
 2. انشر بـ`--version` أحدث من الإصدار النشط، مثلاً إن كان النشط `1.0.3`:
    ```sh
    pnpm run package -- --version 1.0.4

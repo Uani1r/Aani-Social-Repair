@@ -11,7 +11,9 @@
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   AANI_OTA_APP_ID,
+  compareSemver,
   createAaniOtaUpdatesHandler,
+  parseSemver,
 } from "../aani-ota-updates/index.ts";
 
 const SUPABASE_URL = "https://test.supabase.local";
@@ -73,6 +75,31 @@ function request(
     body: hasBody ? JSON.stringify(body) : undefined,
   });
 }
+
+Deno.test("OTA: مقارنة SemVer 2.0.0 للـprerelease مطابقة لسكربت النشر", async () => {
+  const compare = (a: string, b: string) =>
+    compareSemver(parseSemver(a)!, parseSemver(b)!);
+  assert(compare("1.0.0-beta.10", "1.0.0-beta.2") === 1);
+  assert(compare("1.0.0-beta.2", "1.0.0-beta.10") === -1);
+  assert(compare("1.0.0-alpha", "1.0.0-beta") === -1);
+  assert(compare("1.0.0", "1.0.0-beta.10") === 1);
+  assert(compare("1.0.0+git.1", "1.0.0+git.2") === 0);
+
+  const fixtureUrl = new URL(
+    "../../../scripts/tests/semver-cases.json",
+    import.meta.url,
+  );
+  const cases = JSON.parse(await Deno.readTextFile(fixtureUrl)) as Array<{
+    a: string;
+    b: string;
+    expected: number;
+  }>;
+  assert(cases.length > 0);
+  for (const { a, b, expected } of cases) {
+    assertEquals(compare(a, b), expected, `${a} vs ${b}`);
+    assertEquals(compare(b, a), -expected, `${b} vs ${a}`);
+  }
+});
 
 Deno.test("OTA: إصدار أحدث يعيد version وurl وchecksum", async () => {
   const d = deps(release());

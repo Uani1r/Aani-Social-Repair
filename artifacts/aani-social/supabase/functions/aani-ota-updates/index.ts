@@ -13,7 +13,7 @@ export const AANI_OTA_BUCKET = "aani-ota";
 export const AANI_OTA_LATEST_OBJECT = "latest.json";
 
 const SEMVER_RE =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 const CORS_ALLOWED_HEADERS = [
   "content-type",
@@ -71,7 +71,7 @@ function noNewVersionResponse(): Response {
 
 type Semver = { core: [number, number, number]; prerelease: string | null };
 
-function parseSemver(value: unknown): Semver | null {
+export function parseSemver(value: unknown): Semver | null {
   if (typeof value !== "string" || !SEMVER_RE.test(value)) return null;
   const [withoutBuild] = value.split("+");
   const dash = withoutBuild.indexOf("-");
@@ -81,14 +81,39 @@ function parseSemver(value: unknown): Semver | null {
   return { core: [major, minor, patch], prerelease };
 }
 
-function compareSemver(a: Semver, b: Semver): number {
+function comparePrerelease(leftPrerelease: string, rightPrerelease: string): number {
+  const left = leftPrerelease.split(".");
+  const right = rightPrerelease.split(".");
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i += 1) {
+    const leftPart = left[i];
+    const rightPart = right[i];
+    if (leftPart === undefined) return -1;
+    if (rightPart === undefined) return 1;
+    if (leftPart === rightPart) continue;
+    const leftNumeric = /^\d+$/.test(leftPart);
+    const rightNumeric = /^\d+$/.test(rightPart);
+    if (leftNumeric && rightNumeric) {
+      const leftNumber = BigInt(leftPart);
+      const rightNumber = BigInt(rightPart);
+      if (leftNumber !== rightNumber) return leftNumber < rightNumber ? -1 : 1;
+      continue;
+    }
+    if (leftNumeric) return -1;
+    if (rightNumeric) return 1;
+    return leftPart < rightPart ? -1 : 1;
+  }
+  return 0;
+}
+
+export function compareSemver(a: Semver, b: Semver): number {
   for (let i = 0; i < 3; i += 1) {
     if (a.core[i] !== b.core[i]) return a.core[i] < b.core[i] ? -1 : 1;
   }
   if (a.prerelease === b.prerelease) return 0;
   if (a.prerelease === null) return 1;
   if (b.prerelease === null) return -1;
-  return a.prerelease < b.prerelease ? -1 : 1;
+  return comparePrerelease(a.prerelease, b.prerelease);
 }
 
 function trimTrailingSlashes(value: string): string {
