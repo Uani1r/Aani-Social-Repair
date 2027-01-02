@@ -55,6 +55,8 @@ type SignedVideoProps = Omit<VideoHTMLAttributes<HTMLVideoElement>, 'src' | 'pos
   onFinalError?: VideoHTMLAttributes<HTMLVideoElement>['onError'];
   /** يُستدعى عند فشل التوقيع نفسه (لا يوجد عنصر فيديو ليرسل حدث خطأ). */
   onUnavailable?: () => void;
+  /** تأجيل بدء التوقيع/التحميل حتى دخول العنصر مجال العرض (اختياري، افتراضي false). */
+  deferUntilVisible?: boolean;
 };
 
 /**
@@ -179,6 +181,7 @@ export function SignedImage(props: SignedImageProps) {
 }
 
 function SignedImageDeferred(props: Omit<SignedImageProps, 'deferUntilVisible'> & { deferUntilVisible?: boolean }) {
+  const { onFinalError, onUnavailable, deferUntilVisible: _defer, ...imgProps } = props;
   const hostRef = useRef<HTMLSpanElement | null>(null);
   const visible = useDeferredVisibility(
     hostRef as unknown as { current: HTMLElement | null },
@@ -189,9 +192,9 @@ function SignedImageDeferred(props: Omit<SignedImageProps, 'deferUntilVisible'> 
     return (
       <span ref={hostRef} className="relative inline-block">
         <img
-          {...props}
+          {...imgProps}
           src={MEDIA_PENDING_PLACEHOLDER}
-          alt={props.alt ?? ''}
+          alt={imgProps.alt ?? ''}
           aria-busy
           data-aani-media-state="pending"
           data-aani-media-pending=""
@@ -202,7 +205,7 @@ function SignedImageDeferred(props: Omit<SignedImageProps, 'deferUntilVisible'> 
   return <SignedImageImmediate {...props} deferUntilVisible={false} />;
 }
 
-export function SignedVideo({
+function SignedVideoImmediate({
   src,
   poster,
   videoRef,
@@ -211,6 +214,7 @@ export function SignedVideo({
   onError,
   onLoadedData,
   onPlaying,
+  deferUntilVisible: _deferUntilVisible,
   ...rest
 }: SignedVideoProps) {
   const [nonce, setNonce] = useState(0);
@@ -309,4 +313,33 @@ export function SignedVideo({
       setNonce(value => value + 1);
     }}
   />;
+}
+
+export function SignedVideo(props: SignedVideoProps) {
+  const { deferUntilVisible, ...restProps } = props;
+  if (!deferUntilVisible) {
+    return <SignedVideoImmediate {...props} />;
+  }
+  return <SignedVideoDeferred {...restProps} deferUntilVisible />;
+}
+
+function SignedVideoDeferred(props: Omit<SignedVideoProps, 'deferUntilVisible'> & { deferUntilVisible?: boolean }) {
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const visible = useDeferredVisibility(
+    hostRef as unknown as { current: HTMLElement | null },
+    true,
+    props.src,
+  );
+  if (!visible) {
+    return (
+      <span
+        ref={hostRef}
+        className={props.className}
+        style={props.style}
+        data-aani-media-state="pending"
+        aria-busy
+      />
+    );
+  }
+  return <SignedVideoImmediate {...props} deferUntilVisible={false} />;
 }

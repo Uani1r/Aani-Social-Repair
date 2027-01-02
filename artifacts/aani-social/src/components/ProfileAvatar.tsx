@@ -39,7 +39,6 @@ export default function ProfileAvatar({ src, alt = '', className = '', deferUnti
       src={url}
       alt={alt}
       className={className}
-      deferUntilVisible={deferUntilVisible}
       onFinalError={() => setFailed(true)}
       onUnavailable={() => setFailed(true)}
     />

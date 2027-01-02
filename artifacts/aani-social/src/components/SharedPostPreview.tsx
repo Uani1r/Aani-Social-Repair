@@ -173,7 +173,7 @@ export default function SharedPostPreview({
         {loading ? (
           <SkeletonBlock className="absolute inset-2 rounded-xl" />
         ) : hasMedia && isGalleryVideo ? (
-          <SignedVideo src={info?.media || ''} muted playsInline preload="metadata" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />
+          <SignedVideo src={info?.media || ''} muted playsInline preload="metadata" deferUntilVisible aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />
         ) : hasMedia ? (
           <SignedImage src={info?.media} alt="معاينة منشور مشترك" loading="lazy" decoding="async" deferUntilVisible className="absolute inset-0 h-full w-full object-cover" />
         ) : (
@@ -233,7 +233,7 @@ export default function SharedPostPreview({
             {info.mediaUrls.length > 0 && (
               <div className="messages-shared-post-preview-media">
                 {info.mediaUrls.map((url, index) => isGalleryVideo ? (
-                  <SignedVideo key={`${url}-${index}`} src={url} controls playsInline preload="metadata" aria-label="فيديو من المشاركة" />
+                  <SignedVideo key={`${url}-${index}`} src={url} controls playsInline preload="metadata" deferUntilVisible aria-label="فيديو من المشاركة" />
                 ) : (
                   <SignedImage key={`${url}-${index}`} src={url} alt="صورة من المشاركة" deferUntilVisible />
                 ))}
