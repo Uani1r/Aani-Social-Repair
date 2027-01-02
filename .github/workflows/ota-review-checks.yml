@@ -38,7 +38,13 @@ jobs:
         run: pnpm --filter @workspace/aani-social run build
 
       - name: OTA publisher tests
-        run: pnpm --filter @workspace/aani-social run test:ota
+        run: |
+          set +e
+          pnpm --filter @workspace/aani-social run test:ota > "$RUNNER_TEMP/ota.log" 2>&1
+          rc=$?
+          grep -n -A 80 "^not ok" "$RUNNER_TEMP/ota.log" | head -160 || true
+          tail -n 40 "$RUNNER_TEMP/ota.log" || true
+          exit $rc
 
       - name: Set up Deno 2
         uses: denoland/setup-deno@v2
