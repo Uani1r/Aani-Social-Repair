@@ -63,5 +63,17 @@ services:
         sync: false
       - key: IMAGEKIT_PRIVATE_KEY
         sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_PUBLIC_BUCKET
+        value: ani
+      - key: R2_PUBLIC_URL
+        value: https://pub-03dd51b34138430fba0f72c20abf53aa.r2.dev
+      - key: R2_PRIVATE_BUCKET
+        value: ""
       - key: SUPABASE_STORAGE_BUCKET
         value: aani-media
