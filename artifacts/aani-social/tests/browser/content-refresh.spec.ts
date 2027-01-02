@@ -2279,6 +2279,9 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toBeVisible({ timeout: 15_000 });
     await page.locator('[role="dialog"][aria-label="إنشاء منشور"] button[aria-label="إغلاق إنشاء المنشور"]').click();
     await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toHaveCount(0, { timeout: 10_000 });
+    // إعادة فتح التطبيق بعد إغلاق النافذة: إغلاق تراكب النشر يستعيد مدخل التاريخ،
+    // فلا نعتمد على بقاء الصفحة نفسها قبل اختبار المسار التالي.
+    await openApp(page, '/feed');
 
     // 3) نشر الصور: زر «صورة» يفتح منتقي الملفات ثم معاينة الصور.
     await openPublishSheet();
@@ -2294,6 +2297,7 @@ test.describe('مؤشر تحديث Ani الموحّد', () => {
     await expect(page.locator('textarea[aria-label="اكتب وصفاً للمنشور"]')).toBeVisible({ timeout: 15_000 });
     await page.locator('[aria-label="إلغاء إنشاء المنشور"]').click();
     await expect(page.locator('[role="dialog"][aria-label="إنشاء منشور"]')).toHaveCount(0, { timeout: 10_000 });
+    await openApp(page, '/feed');
 
     // 4) نشر الفيديو: زر «فيديو» يفتح منتقي الملفات ثم معاينة الفيديو.
     await openPublishSheet();
